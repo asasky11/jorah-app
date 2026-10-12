@@ -1,0 +1,360 @@
+import Foundation
+import Observation
+import AuthenticationServices
+import CryptoKit
+
+#if canImport(FirebaseAuth)
+import FirebaseAuth
+#endif
+#if canImport(GoogleSignIn)
+import GoogleSignIn
+#endif
+#if canImport(UIKit)
+import UIKit
+#endif
+
+/// حالة تسجيل الدخول ومصادر المصادقة (Apple، Google، البريد).
+///
+/// عند تهيئة Firebase تُستخدم Firebase Auth لكل الطرق ويحصل الحساب على معرّف سحابي
+/// تُحفظ به بياناته في Firestore. وبدونه يعمل Apple محلياً، ويبقى البريد تحققاً محلياً،
+/// ويعرض Google تعليمات الإعداد.
+@Observable
+final class AuthModel {
+    enum Provider: String, Codable, Equatable {
+        case apple
+        case google
+        case email
+        /// دخول دون حساب عبر زر «تخطي»؛ البيانات تبقى على الجهاز فقط.
+        case guest
+    }
+
+    struct Account: Codable, Equatable {
+        var userID: String
+        var displayName: String
+        var email: String?
+        var provider: Provider
+        /// معرّف المستخدم في Firebase؛ وجوده يعني أن المزامنة السحابية متاحة لهذا الحساب.
+        var firebaseUID: String?
+
+        init(userID: String, displayName: String, email: String?, provider: Provider, firebaseUID: String? = nil) {
+            self.userID = userID
+            self.displayName = displayName
+            self.email = email
+            self.provider = provider
+            self.firebaseUID = firebaseUID
+        }
+
+        private enum CodingKeys: String, CodingKey { case userID, displayName, email, provider, firebaseUID }
+
+        init(from decoder: any Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            userID = try container.decode(String.self, forKey: .userID)
+            displayName = try container.decode(String.self, forKey: .displayName)
+            email = try container.decodeIfPresent(String.self, forKey: .email)
+            provider = try container.decode(Provider.self, forKey: .provider)
+            firebaseUID = try container.decodeIfPresent(String.self, forKey: .firebaseUID)
+        }
+    }
+
+    private(set) var account: Account?
+    /// رسالة خطأ تُعرض في نافذة مركزية، وتُمسح بعد الإغلاق.
+    var errorMessage: String?
+    private(set) var isBusy = false
+
+    var isSignedIn: Bool { account != nil }
+    /// هل Firebase مهيأ لتعمل المصادقة والمزامنة سحابياً؟
+    var isCloudAvailable: Bool { FirebaseBootstrap.isConfigured }
+
+    private let storageKey = "jorah.account"
+    private let defaults: UserDefaults
+    /// القيمة العشوائية الخام لطلب Apple الحالي، تُرسل مشفّرة إلى Apple وخاماً إلى Firebase.
+    private var currentAppleNonce: String?
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        if let data = defaults.data(forKey: storageKey),
+           let saved = try? JSONDecoder().decode(Account.self, from: data) {
+            account = saved
+        }
+    }
+
+    // MARK: - Apple
+
+    /// يضبط طلب Apple: النطاقات المطلوبة وقيمة nonce لربط الهوية بـ Firebase.
+    func prepareAppleRequest(_ request: ASAuthorizationAppleIDRequest) {
+        request.requestedScopes = [.fullName, .email]
+        let nonce = Self.randomNonce()
+        currentAppleNonce = nonce
+        request.nonce = Self.sha256(nonce)
+    }
+
+    func handleAppleAuthorization(_ result: Result<ASAuthorization, any Error>) {
+        switch result {
+        case .success(let authorization):
+            guard let credential = authorization.credential as? ASAuthorizationAppleIDCredential else {
+                errorMessage = "تعذر قراءة بيانات حساب Apple."
+                return
+            }
+            // Apple ترسل الاسم في أول تسجيل فقط، فنحتفظ بالاسم السابق إن وُجد.
+            let formattedName = credential.fullName.flatMap { PersonNameComponentsFormatter().string(from: $0) }?
+                .trimmingCharacters(in: .whitespaces)
+            let name = (formattedName?.isEmpty == false ? formattedName : nil)
+                ?? account?.displayName
+                ?? "مستخدم جرعة"
+            let localAccount = Account(
+                userID: credential.user,
+                displayName: name,
+                email: credential.email ?? account?.email,
+                provider: .apple
+            )
+            save(localAccount)
+            linkAppleWithFirebase(credential: credential, fullName: credential.fullName, baseAccount: localAccount)
+
+        case .failure(let error):
+            let nsError = error as NSError
+            // الإلغاء من المستخدم ليس خطأً يستحق رسالة.
+            if nsError.domain == ASAuthorizationError.errorDomain,
+               nsError.code == ASAuthorizationError.canceled.rawValue {
+                return
+            }
+            errorMessage = "تعذر تسجيل الدخول عبر Apple. تأكد من تسجيل الدخول إلى iCloud على الجهاز ثم أعد المحاولة."
+        }
+    }
+
+    /// يبادل رمز Apple بهوية Firebase ليحصل الحساب على معرّف سحابي.
+    private func linkAppleWithFirebase(credential: ASAuthorizationAppleIDCredential, fullName: PersonNameComponents?, baseAccount: Account) {
+        #if canImport(FirebaseAuth)
+        guard isCloudAvailable,
+              let nonce = currentAppleNonce,
+              let tokenData = credential.identityToken,
+              let token = String(data: tokenData, encoding: .utf8) else { return }
+        let firebaseCredential = OAuthProvider.appleCredential(withIDToken: token, rawNonce: nonce, fullName: fullName)
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            isBusy = true
+            defer { isBusy = false }
+            do {
+                let result = try await Auth.auth().signIn(with: firebaseCredential)
+                var cloudAccount = baseAccount
+                cloudAccount.firebaseUID = result.user.uid
+                if cloudAccount.email == nil { cloudAccount.email = result.user.email }
+                save(cloudAccount)
+            } catch {
+                // الدخول المحلي نجح؛ نكتفي بتسجيل أن السحاب غير متاح لهذا الحساب.
+                errorMessage = "تم الدخول، لكن تعذر تفعيل المزامنة السحابية: \(error.localizedDescription)"
+            }
+        }
+        #endif
+    }
+
+    // MARK: - Google
+
+    /// تسجيل الدخول عبر Google ثم Firebase. يتطلب حزمة GoogleSignIn وملف الإعدادات.
+    func signInWithGoogle() {
+        #if canImport(GoogleSignIn) && canImport(FirebaseAuth)
+        guard isCloudAvailable else {
+            errorMessage = "تسجيل الدخول عبر Google يحتاج ملف GoogleService-Info.plist داخل المشروع. راجع دليل الإعداد FIREBASE_SETUP.md."
+            return
+        }
+        guard let clientID = FirebaseBootstrap.googleClientID else {
+            // الملف موجود لكنه نُزّل قبل تفعيل مزود Google، فلا يحتوي CLIENT_ID.
+            errorMessage = "ملف GoogleService-Info.plist الحالي لا يحتوي معرّف عميل Google. فعّل Google في Firebase ← Authentication ثم أعد تنزيل الملف واستبدله في المشروع."
+            return
+        }
+        #if canImport(UIKit)
+        guard let presenter = Self.topViewController() else {
+            errorMessage = "تعذر عرض نافذة Google. أعد المحاولة."
+            return
+        }
+        GIDSignIn.sharedInstance.configuration = GIDConfiguration(clientID: clientID)
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            isBusy = true
+            defer { isBusy = false }
+            do {
+                let result = try await GIDSignIn.sharedInstance.signIn(withPresenting: presenter)
+                guard let idToken = result.user.idToken?.tokenString else {
+                    errorMessage = "لم يُستلم رمز الهوية من Google."
+                    return
+                }
+                let credential = GoogleAuthProvider.credential(withIDToken: idToken, accessToken: result.user.accessToken.tokenString)
+                let authResult = try await Auth.auth().signIn(with: credential)
+                let name = result.user.profile?.name ?? authResult.user.displayName ?? "مستخدم جرعة"
+                save(Account(
+                    userID: "google:\(authResult.user.uid)",
+                    displayName: name,
+                    email: result.user.profile?.email ?? authResult.user.email,
+                    provider: .google,
+                    firebaseUID: authResult.user.uid
+                ))
+            } catch {
+                let nsError = error as NSError
+                // إلغاء المستخدم (GIDSignInError.canceled = -5) لا يستحق رسالة.
+                if nsError.domain == "com.google.GIDSignIn", nsError.code == -5 { return }
+                errorMessage = "تعذر تسجيل الدخول عبر Google: \(error.localizedDescription)"
+            }
+        }
+        #else
+        errorMessage = "تسجيل الدخول عبر Google متاح على iPhone وiPad فقط."
+        #endif
+        #else
+        errorMessage = "تسجيل الدخول عبر Google يتطلب إضافة حزمتي Firebase وGoogleSignIn إلى المشروع. راجع دليل الإعداد FIREBASE_SETUP.md."
+        #endif
+    }
+
+    // MARK: - البريد وكلمة المرور
+
+    func signIn(email: String, password: String) async {
+        guard let validEmail = validatedEmail(email) else { return }
+        guard password.count >= 6 else {
+            errorMessage = "كلمة المرور يجب ألا تقل عن ٦ أحرف."
+            return
+        }
+        #if canImport(FirebaseAuth)
+        if isCloudAvailable {
+            isBusy = true
+            defer { isBusy = false }
+            do {
+                let result = try await Auth.auth().signIn(withEmail: validEmail, password: password)
+                let name = result.user.displayName ?? validEmail.split(separator: "@").first.map(String.init) ?? "مستخدم جرعة"
+                save(Account(userID: "email:\(validEmail)", displayName: name, email: validEmail, provider: .email, firebaseUID: result.user.uid))
+            } catch {
+                errorMessage = Self.arabicMessage(for: error)
+            }
+            return
+        }
+        #endif
+        let name = validEmail.split(separator: "@").first.map(String.init) ?? "مستخدم جرعة"
+        save(Account(userID: "email:\(validEmail)", displayName: name, email: validEmail, provider: .email))
+    }
+
+    func register(name: String, email: String, password: String, confirmation: String) async {
+        let trimmedName = name.trimmingCharacters(in: .whitespaces)
+        guard !trimmedName.isEmpty else {
+            errorMessage = "يرجى كتابة الاسم."
+            return
+        }
+        guard let validEmail = validatedEmail(email) else { return }
+        guard password.count >= 6 else {
+            errorMessage = "كلمة المرور يجب ألا تقل عن ٦ أحرف."
+            return
+        }
+        guard password == confirmation else {
+            errorMessage = "كلمتا المرور غير متطابقتين."
+            return
+        }
+        #if canImport(FirebaseAuth)
+        if isCloudAvailable {
+            isBusy = true
+            defer { isBusy = false }
+            do {
+                let result = try await Auth.auth().createUser(withEmail: validEmail, password: password)
+                let change = result.user.createProfileChangeRequest()
+                change.displayName = trimmedName
+                try? await change.commitChanges()
+                save(Account(userID: "email:\(validEmail)", displayName: trimmedName, email: validEmail, provider: .email, firebaseUID: result.user.uid))
+            } catch {
+                errorMessage = Self.arabicMessage(for: error)
+            }
+            return
+        }
+        #endif
+        save(Account(userID: "email:\(validEmail)", displayName: trimmedName, email: validEmail, provider: .email))
+    }
+
+    /// المتابعة كضيف من زر «تخطي» في شاشة الدخول.
+    func continueAsGuest() {
+        save(Account(userID: "guest", displayName: "ضيف", email: nil, provider: .guest))
+    }
+
+    /// يرسل رابط إعادة التعيين عبر Firebase إن كان مهيأً، ويعيد ما إذا كان البريد صالحاً.
+    func requestPasswordReset(email: String) async -> Bool {
+        guard let validEmail = validatedEmail(email) else { return false }
+        #if canImport(FirebaseAuth)
+        if isCloudAvailable {
+            do {
+                try await Auth.auth().sendPasswordReset(withEmail: validEmail)
+            } catch {
+                errorMessage = Self.arabicMessage(for: error)
+                return false
+            }
+        }
+        #endif
+        return true
+    }
+
+    func signOut() {
+        account = nil
+        defaults.removeObject(forKey: storageKey)
+        #if canImport(FirebaseAuth)
+        try? Auth.auth().signOut()
+        #endif
+        #if canImport(GoogleSignIn)
+        GIDSignIn.sharedInstance.signOut()
+        #endif
+    }
+
+    // MARK: - مساعدات
+
+    private func validatedEmail(_ raw: String) -> String? {
+        let email = raw.trimmingCharacters(in: .whitespaces).lowercased()
+        let parts = email.split(separator: "@")
+        guard parts.count == 2, parts[1].contains(".") else {
+            errorMessage = "يرجى إدخال بريد إلكتروني صحيح."
+            return nil
+        }
+        return email
+    }
+
+    private func save(_ newAccount: Account) {
+        account = newAccount
+        if let data = try? JSONEncoder().encode(newAccount) {
+            defaults.set(data, forKey: storageKey)
+        }
+    }
+
+    private static func randomNonce(length: Int = 32) -> String {
+        let charset = Array("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-._")
+        return String((0..<length).map { _ in charset[Int.random(in: 0..<charset.count)] })
+    }
+
+    private static func sha256(_ input: String) -> String {
+        SHA256.hash(data: Data(input.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+
+    #if canImport(UIKit)
+    /// أعلى متحكم عرض ظاهر، لعرض نافذة Google فوقه.
+    private static func topViewController() -> UIViewController? {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        guard let window = scenes.flatMap(\.windows).first(where: \.isKeyWindow) else { return nil }
+        var top = window.rootViewController
+        while let presented = top?.presentedViewController { top = presented }
+        return top
+    }
+    #endif
+
+    #if canImport(FirebaseAuth)
+    /// رسائل عربية لأشهر أخطاء Firebase Auth.
+    private static func arabicMessage(for error: any Error) -> String {
+        // المقارنة بالقيمة الخام تعمل مع إصدارات Firebase 10 و11 على السواء.
+        switch (error as NSError).code {
+        case AuthErrorCode.wrongPassword.rawValue, AuthErrorCode.invalidCredential.rawValue:
+            return "كلمة المرور غير صحيحة."
+        case AuthErrorCode.userNotFound.rawValue:
+            return "لا يوجد حساب بهذا البريد. اختر «إنشاء حساب جديد»."
+        case AuthErrorCode.emailAlreadyInUse.rawValue:
+            return "هذا البريد مسجّل مسبقاً. اختر «تسجيل الدخول»."
+        case AuthErrorCode.weakPassword.rawValue:
+            return "كلمة المرور ضعيفة، استخدم ٦ أحرف فأكثر."
+        case AuthErrorCode.invalidEmail.rawValue:
+            return "صيغة البريد الإلكتروني غير صحيحة."
+        case AuthErrorCode.networkError.rawValue:
+            return "لا يوجد اتصال بالإنترنت."
+        case AuthErrorCode.tooManyRequests.rawValue:
+            return "محاولات كثيرة، انتظر قليلاً ثم أعد المحاولة."
+        default:
+            return error.localizedDescription
+        }
+    }
+    #endif
+}

@@ -1,0 +1,563 @@
+import SwiftUI
+
+/// شاشة تفاصيل الدواء: الحبة والجرعة، مخزون العلبة مع إعادة التعبئة، التكرار والتعليمات،
+/// سجل الالتزام للأيام السابقة، وسجل الجرعات التفاعلي.
+struct MedicationDetailsView: View {
+    let model: HomeModel
+    let medicationName: String
+
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var isEditing = false
+    @State private var isRefilling = false
+    @State private var isConfirmingDelete = false
+
+    private var isShowingWindow: Bool { isEditing || isRefilling }
+
+    var body: some View {
+        ZStack {
+            AmbientBackground()
+
+            if let info = model.medicationInfo(named: medicationName) {
+                let doses = model.doses(of: medicationName)
+                ScrollView {
+                    VStack(spacing: JorahMetrics.cardSpacing) {
+                        MedicationHeroCard(info: info, nextDose: doses.first { $0.status == .pending }?.time)
+
+                        StockCard(info: info) { isRefilling = true }
+
+                        ScheduleCard(info: info, doses: doses)
+
+                        AdherenceHistoryCard(history: model.adherenceHistory(of: medicationName))
+
+                        DoseLogCard(doses: doses, model: model)
+                    }
+                    .padding(.horizontal, JorahMetrics.screenMargin)
+                    .padding(.top, 8)
+                    .padding(.bottom, 16)
+                    .frame(maxWidth: 560)
+                    .frame(maxWidth: .infinity)
+                }
+                .scrollIndicators(.hidden)
+                .safeAreaInset(edge: .bottom) {
+                    MedicationActionBar(
+                        onEdit: { isEditing = true },
+                        onRefill: { isRefilling = true },
+                        onDelete: { isConfirmingDelete = true }
+                    )
+                }
+            } else {
+                ContentUnavailableView("تم حذف هذا الدواء", systemImage: "pills")
+            }
+        }
+        .navigationTitle("تفاصيل الدواء")
+        .toolbarTitleDisplayMode(.inline)
+        .toolbar(isShowingWindow ? .hidden : .visible, for: .navigationBar)
+        .centeredModal(isPresented: $isEditing) {
+            if let info = model.medicationInfo(named: medicationName) {
+                MedicationEditorWindow(info: info, onSave: { updated in
+                    model.updateMedication(updated)
+                    isEditing = false
+                }, onDismiss: { isEditing = false })
+            }
+        }
+        .centeredModal(isPresented: $isRefilling) {
+            if let info = model.medicationInfo(named: medicationName) {
+                RefillWindow(info: info, onSave: { updated in
+                    model.updateMedication(updated)
+                    isRefilling = false
+                }, onDismiss: { isRefilling = false })
+            }
+        }
+        .alert("حذف الدواء؟", isPresented: $isConfirmingDelete) {
+            Button("حذف الدواء", role: .destructive) {
+                model.removeMedication(named: medicationName)
+                dismiss()
+            }
+            Button("تراجع", role: .cancel) {}
+        } message: {
+            Text("سيُحذف الدواء وكل جرعاته المجدولة وسجل التزامه.")
+        }
+        .tint(JorahColor.tint)
+    }
+}
+
+// MARK: - البطاقات
+
+/// البطاقة العلوية: الحبة بحجم كبير، الاسم والجرعة، شارة الحرج، والجرعة التالية.
+private struct MedicationHeroCard: View {
+    let info: MedicationInfo
+    let nextDose: Date?
+
+    var body: some View {
+        HStack(spacing: 14) {
+            PillVisual(shape: info.shape, color: info.color, size: 64)
+                .frame(width: 80, height: 80)
+                .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text(info.name)
+                    .font(.title3.weight(.bold))
+                    .foregroundStyle(JorahColor.textPrimary)
+                if !info.dosage.isEmpty {
+                    Text(info.dosage)
+                        .font(.subheadline)
+                        .foregroundStyle(JorahColor.textSecondary)
+                }
+                HStack(spacing: 6) {
+                    if info.isCritical {
+                        Text("دواء حرج")
+                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(JorahColor.alert)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(JorahColor.alert.opacity(0.14), in: Capsule())
+                    }
+                    if let nextDose {
+                        Label {
+                            Text("التالية \(Text(nextDose, format: .dateTime.hour().minute()))")
+                        } icon: {
+                            Image(systemName: "clock")
+                        }
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(JorahColor.warning)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(JorahColor.warning.opacity(0.14), in: Capsule())
+                    }
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(JorahMetrics.cardPadding)
+        .glassCard()
+    }
+}
+
+/// مخزون العلبة: العدد المتبقي، شريط النسبة، وزر تأكيد إعادة التعبئة.
+private struct StockCard: View {
+    let info: MedicationInfo
+    let onRefill: () -> Void
+
+    var body: some View {
+        FormCard(title: "مخزون العلبة", symbolName: "shippingbox.fill", tint: info.isLowStock ? JorahColor.alert : JorahColor.success) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text("\(info.remainingCount)")
+                    .font(.system(size: 40, weight: .bold, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(info.isLowStock ? JorahColor.alert : JorahColor.textPrimary)
+                Text("حبة متبقية من \(info.packageSize)")
+                    .font(.subheadline)
+                    .foregroundStyle(JorahColor.textSecondary)
+                Spacer()
+            }
+            StockBar(info: info)
+                .padding(.top, 6)
+            Text(info.isLowStock
+                 ? "اقترب نفاد العلبة. ستصلك رسالة تذكير لإعادة التعبئة."
+                 : "سيصلك تنبيه عندما يتبقى \(info.lowStockThreshold) حبات أو أقل.")
+                .font(.footnote)
+                .foregroundStyle(JorahColor.textSecondary)
+                .padding(.top, 8)
+            PrimaryButton(title: "تأكيد إعادة التعبئة", symbolName: "arrow.clockwise", tint: JorahColor.success, height: 48) {
+                onRefill()
+            }
+            .padding(.top, 12)
+        }
+    }
+}
+
+/// التكرار والأوقات وتعليمات التناول.
+private struct ScheduleCard: View {
+    let info: MedicationInfo
+    let doses: [ReminderItem]
+
+    private var distinctTimes: [Date] {
+        var seen: Set<String> = []
+        return doses.filter { dose in
+            let components = Calendar.current.dateComponents([.hour, .minute], from: dose.time)
+            return seen.insert("\(components.hour ?? 0):\(components.minute ?? 0)").inserted
+        }.map(\.time)
+    }
+
+    var body: some View {
+        FormCard(title: "التكرار والتعليمات", symbolName: "repeat", tint: JorahColor.warning) {
+            FormRow(symbolName: "clock", title: "أوقات الجرعات") {
+                HStack(spacing: 6) {
+                    ForEach(Array(distinctTimes.prefix(4).enumerated()), id: \.offset) { _, time in
+                        Text(time, format: .dateTime.hour().minute())
+                            .font(.caption.weight(.semibold))
+                            .monospacedDigit()
+                            .foregroundStyle(JorahColor.textPrimary)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(Color.primary.opacity(0.06), in: Capsule())
+                    }
+                }
+            }
+            FormDivider()
+            FormRow(symbolName: "calendar", title: "الجرعات المجدولة") {
+                Text("\(doses.count) جرعة")
+                    .font(.subheadline.weight(.semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(JorahColor.textSecondary)
+            }
+            FormDivider()
+            FormRow(symbolName: info.instruction.symbolName, title: "طريقة التناول") {
+                Text(info.instruction.title)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(JorahColor.warning)
+            }
+        }
+    }
+}
+
+/// سجل الالتزام لآخر سبعة أيام: مربع لكل يوم بلون حالته.
+private struct AdherenceHistoryCard: View {
+    let history: [DayAdherence]
+
+    private var totals: (taken: Int, total: Int) {
+        (history.reduce(0) { $0 + $1.taken }, history.reduce(0) { $0 + $1.total })
+    }
+
+    var body: some View {
+        FormCard(title: "الالتزام في آخر ٧ أيام", symbolName: "chart.bar.fill", tint: JorahColor.appointment) {
+            HStack(spacing: 8) {
+                ForEach(history) { day in
+                    VStack(spacing: 6) {
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(color(for: day))
+                            .frame(height: 34)
+                            .overlay(
+                                Group {
+                                    if day.total > 0 {
+                                        Text("\(day.taken)/\(day.total)")
+                                            .font(.caption2.weight(.bold))
+                                            .monospacedDigit()
+                                            .foregroundStyle(.white)
+                                    }
+                                }
+                            )
+                        Text(day.day, format: .dateTime.weekday(.narrow))
+                            .font(.caption2)
+                            .foregroundStyle(JorahColor.textSecondary)
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+            }
+            .padding(.top, 4)
+
+            HStack(spacing: 12) {
+                LegendDot(color: JorahColor.success, title: "تم")
+                LegendDot(color: JorahColor.warning, title: "جزئي")
+                LegendDot(color: JorahColor.alert, title: "فائت")
+                Spacer()
+                if totals.total > 0 {
+                    Text("\(totals.taken) من \(totals.total)")
+                        .font(.caption.weight(.bold))
+                        .monospacedDigit()
+                        .foregroundStyle(JorahColor.textPrimary)
+                }
+            }
+            .padding(.top, 10)
+        }
+    }
+
+    private func color(for day: DayAdherence) -> Color {
+        guard day.total > 0 else { return Color.primary.opacity(0.06) }
+        if day.taken == day.total { return JorahColor.success }
+        if day.taken == 0 { return JorahColor.alert }
+        return JorahColor.warning
+    }
+}
+
+private struct LegendDot: View {
+    let color: Color
+    let title: LocalizedStringKey
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Circle().fill(color).frame(width: 8, height: 8)
+            Text(title)
+                .font(.caption2)
+                .foregroundStyle(JorahColor.textSecondary)
+        }
+    }
+}
+
+/// سجل الجرعات: الأحدث أولاً، مع إجراءات سريعة للجرعات المعلّقة التي حان وقتها.
+private struct DoseLogCard: View {
+    let doses: [ReminderItem]
+    let model: HomeModel
+
+    private static let dayStyle = Date.FormatStyle(calendar: Calendar(identifier: .gregorian)).weekday(.abbreviated).day().month(.abbreviated)
+
+    var body: some View {
+        FormCard(title: "سجل الجرعات", symbolName: "list.clipboard.fill", tint: JorahColor.tint) {
+            let recent = Array(doses.sorted { $0.time > $1.time }.prefix(14))
+            ForEach(Array(recent.enumerated()), id: \.element.id) { index, dose in
+                HStack(spacing: 12) {
+                    StatusBadge(status: dose.status, isCritical: dose.isCritical)
+                        .scaleEffect(0.8)
+                        .frame(width: 32, height: 32)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(dose.time, format: Self.dayStyle)
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(JorahColor.textPrimary)
+                        Text(dose.time, format: .dateTime.hour().minute())
+                            .font(.caption)
+                            .monospacedDigit()
+                            .foregroundStyle(JorahColor.textSecondary)
+                    }
+                    Spacer()
+                    if dose.status == .pending && dose.time <= .now {
+                        IconButton(symbolName: "checkmark.circle.fill", label: "تم التناول", tint: JorahColor.success) {
+                            model.markTaken(dose.id)
+                        }
+                        IconButton(symbolName: "xmark.circle", label: "تخطي", tint: JorahColor.textSecondary) {
+                            model.skip(dose.id)
+                        }
+                    } else {
+                        DoseStatusText(status: dose.status, isUpcoming: dose.time > .now)
+                    }
+                }
+                .frame(minHeight: JorahMetrics.minTouchTarget)
+                if index < recent.count - 1 { FormDivider() }
+            }
+        }
+    }
+}
+
+private struct DoseStatusText: View {
+    let status: DoseStatus
+    let isUpcoming: Bool
+
+    var body: some View {
+        let (title, tint): (LocalizedStringKey, Color) = switch status {
+        case .taken: ("تم التناول", JorahColor.success)
+        case .skipped: ("تم التخطي", JorahColor.textSecondary)
+        case .pending: (isUpcoming ? "قادمة" : "فائتة", isUpcoming ? JorahColor.warning : JorahColor.alert)
+        }
+        Text(title)
+            .font(.caption.weight(.bold))
+            .foregroundStyle(tint)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background(tint.opacity(0.14), in: Capsule())
+    }
+}
+
+/// شريط الإجراءات السفلي: تعديل، إعادة تعبئة، حذف.
+private struct MedicationActionBar: View {
+    let onEdit: () -> Void
+    let onRefill: () -> Void
+    let onDelete: () -> Void
+
+    var body: some View {
+        HStack(spacing: 0) {
+            BarButton(symbolName: "pencil", title: "تعديل", tint: JorahColor.tint, action: onEdit)
+            BarButton(symbolName: "arrow.clockwise", title: "إعادة تعبئة", tint: JorahColor.success, action: onRefill)
+            BarButton(symbolName: "trash", title: "حذف", tint: JorahColor.alert, action: onDelete)
+        }
+        .padding(.vertical, 8)
+        .padding(.horizontal, 8)
+        .glassCard(cornerRadius: 24)
+        .padding(.horizontal, JorahMetrics.screenMargin)
+        .padding(.bottom, 8)
+    }
+}
+
+private struct BarButton: View {
+    let symbolName: String
+    let title: LocalizedStringKey
+    let tint: Color
+    let action: () -> Void
+
+    var body: some View {
+        Button {
+            action()
+        } label: {
+            VStack(spacing: 4) {
+                Image(systemName: symbolName)
+                    .font(.system(size: 20, weight: .semibold))
+                    .foregroundStyle(tint)
+                Text(title)
+                    .font(.caption2.weight(.medium))
+                    .foregroundStyle(JorahColor.textPrimary)
+            }
+            .frame(maxWidth: .infinity)
+            .frame(height: 56)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.pressable)
+    }
+}
+
+// MARK: - النوافذ
+
+/// نافذة تعديل بيانات الدواء: الجرعة، التعليمات، الأهمية، وشكل الحبة ولونها.
+private struct MedicationEditorWindow: View {
+    let info: MedicationInfo
+    let onSave: (MedicationInfo) -> Void
+    let onDismiss: () -> Void
+
+    @State private var dosage: String
+    @State private var instruction: IntakeInstruction
+    @State private var isCritical: Bool
+    @State private var shape: PillShape
+    @State private var color: PillColor
+
+    init(info: MedicationInfo, onSave: @escaping (MedicationInfo) -> Void, onDismiss: @escaping () -> Void) {
+        self.info = info
+        self.onSave = onSave
+        self.onDismiss = onDismiss
+        _dosage = State(initialValue: info.dosage)
+        _instruction = State(initialValue: info.instruction)
+        _isCritical = State(initialValue: info.isCritical)
+        _shape = State(initialValue: info.shape)
+        _color = State(initialValue: info.color)
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ModalHeader(title: "تعديل الدواء", onCancel: onDismiss)
+
+            FitOrScroll {
+                VStack(spacing: JorahMetrics.cardSpacing) {
+                    FormCard(title: LocalizedStringKey(info.name), symbolName: "pills.fill", tint: JorahColor.success) {
+                        IconTextField(symbolName: "scalemass", placeholder: "الجرعة (مثال: قرص واحد بعد الأكل)", text: $dosage)
+                        FormDivider()
+                        FormRow(symbolName: "fork.knife", title: "طريقة التناول") {
+                            Picker("طريقة التناول", selection: $instruction) {
+                                ForEach(IntakeInstruction.allCases) { option in
+                                    Text(option.title).tag(option)
+                                }
+                            }
+                            .labelsHidden()
+                        }
+                        FormDivider()
+                        Toggle(isOn: $isCritical) {
+                            Label("دواء حرج", systemImage: "exclamationmark.circle")
+                                .foregroundStyle(JorahColor.textPrimary)
+                        }
+                        .tint(JorahColor.alert)
+                        .frame(minHeight: JorahMetrics.minTouchTarget)
+                    }
+
+                    FormCard(title: "شكل الحبة ولونها", symbolName: "circle.hexagongrid.circle", tint: JorahColor.warning) {
+                        PillPicker(shape: $shape, color: $color)
+                    }
+                }
+                .padding(JorahMetrics.screenMargin)
+            }
+
+            PrimaryButton(title: "حفظ التعديلات", symbolName: "checkmark") {
+                var updated = info
+                updated.dosage = dosage.trimmingCharacters(in: .whitespaces)
+                updated.instruction = instruction
+                updated.isCritical = isCritical
+                updated.shape = shape
+                updated.color = color
+                onSave(updated)
+            }
+            .padding(.horizontal, JorahMetrics.screenMargin)
+            .padding(.bottom, JorahMetrics.screenMargin)
+        }
+    }
+}
+
+/// نافذة إعادة التعبئة: حجم العلبة والمتبقي بعدّادات، أو تعبئة كاملة بضغطة.
+private struct RefillWindow: View {
+    let info: MedicationInfo
+    let onSave: (MedicationInfo) -> Void
+    let onDismiss: () -> Void
+
+    @State private var packageSize: Int
+    @State private var remaining: Int
+
+    init(info: MedicationInfo, onSave: @escaping (MedicationInfo) -> Void, onDismiss: @escaping () -> Void) {
+        self.info = info
+        self.onSave = onSave
+        self.onDismiss = onDismiss
+        _packageSize = State(initialValue: info.packageSize)
+        _remaining = State(initialValue: info.remainingCount)
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ModalHeader(title: "إعادة التعبئة", onCancel: onDismiss)
+
+            VStack(spacing: JorahMetrics.cardSpacing) {
+                FormCard(title: LocalizedStringKey(info.name), symbolName: "shippingbox.fill", tint: JorahColor.success) {
+                    Stepper(value: $packageSize, in: 1...365) {
+                        FormLabel(symbolName: "cube.box", title: "حبات العلبة الكاملة", value: packageSize)
+                    }
+                    .frame(minHeight: JorahMetrics.minTouchTarget)
+                    FormDivider()
+                    Stepper(value: $remaining, in: 0...packageSize) {
+                        FormLabel(symbolName: "number", title: "المتبقي الآن", value: remaining)
+                    }
+                    .frame(minHeight: JorahMetrics.minTouchTarget)
+                }
+                .onChange(of: packageSize) { remaining = min(remaining, packageSize) }
+
+                PrimaryButton(title: "تعبئة كاملة (\(packageSize))", symbolName: "arrow.clockwise", tint: JorahColor.success, height: 48) {
+                    remaining = packageSize
+                    save()
+                }
+
+                Button {
+                    save()
+                } label: {
+                    Text("حفظ الكمية المدخلة")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(JorahColor.textPrimary)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: JorahMetrics.minTouchTarget)
+                }
+                .buttonStyle(.pressable)
+            }
+            .padding(JorahMetrics.screenMargin)
+        }
+        .tint(JorahColor.tint)
+    }
+
+    private func save() {
+        var updated = info
+        updated.packageSize = packageSize
+        updated.remainingCount = min(remaining, packageSize)
+        onSave(updated)
+    }
+}
+
+private struct FormLabel: View {
+    let symbolName: String
+    let title: LocalizedStringKey
+    let value: Int
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: symbolName)
+                .font(.body)
+                .foregroundStyle(JorahColor.textSecondary)
+                .frame(width: 24)
+            Text(title)
+                .font(.body)
+                .foregroundStyle(JorahColor.textPrimary)
+            Text("\(value)")
+                .font(.body.weight(.bold))
+                .monospacedDigit()
+                .foregroundStyle(JorahColor.success)
+        }
+    }
+}
+
+#Preview {
+    let model = HomeModel(items: ReminderItem.sampleItems())
+    NavigationStack {
+        MedicationDetailsView(model: model, medicationName: "كونكور ٥ ملغ")
+    }
+    .environment(\.layoutDirection, .rightToLeft)
+    .environment(\.locale, Locale(identifier: "ar"))
+    .preferredColorScheme(.dark)
+}

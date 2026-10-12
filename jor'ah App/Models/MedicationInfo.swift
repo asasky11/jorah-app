@@ -1,0 +1,176 @@
+import Foundation
+
+/// شكل حبة الدواء كما يختارها المستخدم ليتعرف عليها بصرياً.
+enum PillShape: String, Codable, CaseIterable, Identifiable, Equatable {
+    case round, oval, tablet, capsule
+
+    var id: Self { self }
+
+    var title: String {
+        switch self {
+        case .round: "دائرية"
+        case .oval: "بيضاوية"
+        case .tablet: "قرص"
+        case .capsule: "كبسولة"
+        }
+    }
+}
+
+/// لون حبة الدواء بقيم سداسية ثابتة.
+enum PillColor: String, Codable, CaseIterable, Identifiable, Equatable {
+    case white, yellow, blue, red, green, orange, pink
+
+    var id: Self { self }
+
+    var title: String {
+        switch self {
+        case .white: "أبيض"
+        case .yellow: "أصفر"
+        case .blue: "أزرق"
+        case .red: "أحمر"
+        case .green: "أخضر"
+        case .orange: "برتقالي"
+        case .pink: "وردي"
+        }
+    }
+
+    /// الصيغة المؤنثة لوصف الحبة في وضع الزهايمر: «حبة الصباح (الصفراء)».
+    var feminineTitle: String {
+        switch self {
+        case .white: "البيضاء"
+        case .yellow: "الصفراء"
+        case .blue: "الزرقاء"
+        case .red: "الحمراء"
+        case .green: "الخضراء"
+        case .orange: "البرتقالية"
+        case .pink: "الوردية"
+        }
+    }
+
+    var hex: UInt32 {
+        switch self {
+        case .white: 0xF2F2F2
+        case .yellow: 0xF2C94C
+        case .blue: 0x5B9BD5
+        case .red: 0xE06464
+        case .green: 0x6CBF84
+        case .orange: 0xF2994A
+        case .pink: 0xF08BB4
+        }
+    }
+}
+
+/// تعليمات تناول الدواء.
+enum IntakeInstruction: String, Codable, CaseIterable, Identifiable, Equatable {
+    case none, withFood, beforeFood, emptyStomach, beforeSleep
+
+    var id: Self { self }
+
+    var title: String {
+        switch self {
+        case .none: "بدون تعليمات"
+        case .withFood: "مع الأكل"
+        case .beforeFood: "قبل الأكل"
+        case .emptyStomach: "على الريق"
+        case .beforeSleep: "قبل النوم"
+        }
+    }
+
+    var symbolName: String {
+        switch self {
+        case .none: "minus.circle"
+        case .withFood: "fork.knife"
+        case .beforeFood: "clock.badge"
+        case .emptyStomach: "sunrise"
+        case .beforeSleep: "moon.zzz"
+        }
+    }
+}
+
+/// بطاقة تعريفية لصنف دوائي واحد: شكله ولونه، تعليماته، ومخزونه في العلبة.
+/// تُربط بجرعات `ReminderItem` عبر اسم الدواء.
+struct MedicationInfo: Identifiable, Equatable, Codable {
+    var id: String { name }
+
+    let name: String
+    var dosage: String
+    var shape: PillShape
+    var color: PillColor
+    var instruction: IntakeInstruction
+    /// عدد الحبات في العلبة الكاملة.
+    var packageSize: Int
+    /// الحبات المتبقية حالياً.
+    var remainingCount: Int
+    /// يُنبّه المستخدم عند الوصول إلى هذا العدد أو أقل.
+    var lowStockThreshold: Int
+    var isCritical: Bool
+
+    init(
+        name: String,
+        dosage: String = "",
+        shape: PillShape = .round,
+        color: PillColor = .white,
+        instruction: IntakeInstruction = .none,
+        packageSize: Int = 30,
+        remainingCount: Int? = nil,
+        lowStockThreshold: Int = 5,
+        isCritical: Bool = false
+    ) {
+        self.name = name
+        self.dosage = dosage
+        self.shape = shape
+        self.color = color
+        self.instruction = instruction
+        self.packageSize = max(packageSize, 1)
+        self.remainingCount = min(remainingCount ?? packageSize, max(packageSize, 1))
+        self.lowStockThreshold = lowStockThreshold
+        self.isCritical = isCritical
+    }
+
+    var isLowStock: Bool { remainingCount <= lowStockThreshold }
+    var isOutOfStock: Bool { remainingCount == 0 }
+
+    /// نسبة المتبقي من العلبة بين 0 و1.
+    var stockFraction: Double {
+        guard packageSize > 0 else { return 0 }
+        return min(1, max(0, Double(remainingCount) / Double(packageSize)))
+    }
+
+    mutating func refill() {
+        remainingCount = packageSize
+    }
+
+    mutating func consumeOne() {
+        remainingCount = max(0, remainingCount - 1)
+    }
+}
+
+extension MedicationInfo {
+    /// بيانات عرض أولية لأدوية البيانات التجريبية؛ أي اسم آخر يحصل على قيم افتراضية.
+    static func sample(for name: String, isCritical: Bool, dosage: String) -> MedicationInfo {
+        switch name {
+        case "كونكور ٥ ملغ":
+            MedicationInfo(name: name, dosage: dosage, shape: .round, color: .white, instruction: .beforeFood, packageSize: 30, remainingCount: 12, isCritical: true)
+        case "بنادول ٥٠٠ ملغ":
+            MedicationInfo(name: name, dosage: dosage, shape: .tablet, color: .white, instruction: .withFood, packageSize: 20, remainingCount: 8)
+        case "فيتامين د":
+            MedicationInfo(name: name, dosage: dosage, shape: .capsule, color: .yellow, instruction: .withFood, packageSize: 30, remainingCount: 25)
+        case "أوميغا ٣":
+            MedicationInfo(name: name, dosage: dosage, shape: .oval, color: .orange, instruction: .beforeSleep, packageSize: 60, remainingCount: 4)
+        default:
+            MedicationInfo(name: name, dosage: dosage, isCritical: isCritical)
+        }
+    }
+}
+
+/// ملخص دواء واحد لقائمة الأدوية: معلوماته، جرعته التالية، أوقاته، ونمط تكراره.
+struct MedicationOverview: Identifiable, Equatable {
+    var id: String { info.id }
+    let info: MedicationInfo
+    let nextDose: Date?
+    /// أوقات اليوم المميزة (ساعة ودقيقة) ممثلة بتاريخ واحد لكل وقت.
+    let dailyTimes: [Date]
+    let repeatSummary: String
+    let totalDoses: Int
+    let takenDoses: Int
+}

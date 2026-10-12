@@ -1,0 +1,271 @@
+import Foundation
+
+/// نوع التذكير: دواء أو موعد طبي.
+enum ReminderType: String, Equatable, Codable, CaseIterable, Identifiable {
+    case medication
+    case appointment
+
+    var id: String { rawValue }
+
+    /// العنوان المعروض في قوائم الاختيار.
+    var title: String {
+        switch self {
+        case .medication: "دواء / جرعة"
+        case .appointment: "موعد عيادة / طبيب"
+        }
+    }
+
+    var symbolName: String {
+        switch self {
+        case .medication: "pills.fill"
+        case .appointment: "stethoscope"
+        }
+    }
+}
+
+/// حالة الجرعة أو الموعد.
+enum DoseStatus: String, Equatable, Codable {
+    case pending
+    case taken
+    case skipped
+}
+
+/// فترة اليوم المشتقة من وقت التذكير، تُستخدم للأيقونة الدلالية في البطاقات.
+enum DayPeriod: Equatable {
+    case morning
+    case afternoon
+    case evening
+    case night
+
+    init(date: Date, calendar: Calendar = .current) {
+        let hour = calendar.component(.hour, from: date)
+        switch hour {
+        case 5..<12: self = .morning
+        case 12..<17: self = .afternoon
+        case 17..<21: self = .evening
+        default: self = .night
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .morning: "الصباح"
+        case .afternoon: "الظهيرة"
+        case .evening: "المساء"
+        case .night: "الليل"
+        }
+    }
+
+    var symbolName: String {
+        switch self {
+        case .morning: "sunrise.fill"
+        case .afternoon: "sun.max.fill"
+        case .evening: "sunset.fill"
+        case .night: "moon.stars.fill"
+        }
+    }
+
+    /// صيغة ظرفية للتوجيه الزمني البسيط: «الأحد صباحاً».
+    var adverb: String {
+        switch self {
+        case .morning: "صباحاً"
+        case .afternoon: "ظهراً"
+        case .evening: "مساءً"
+        case .night: "ليلاً"
+        }
+    }
+}
+
+/// عنصر واحد في جدول اليوم: جرعة دواء أو موعد طبي.
+struct ReminderItem: Identifiable, Equatable {
+    let id: UUID
+    var title: String
+    /// الجرعة (مثل: قرص واحد بعد الأكل) أو اسم الطبيب والتخصص للمواعيد.
+    var detail: String
+    var time: Date
+    var type: ReminderType
+    var status: DoseStatus
+    /// عنوان العيادة أو المستشفى للمواعيد فقط.
+    var location: String?
+    /// الأدوية الحرجة (قلب، أنسولين) تُعرض بلون التنبيه.
+    var isCritical: Bool
+    /// تعليمات إضافية مثل "صيام ٨ ساعات قبل الموعد".
+    var notes: String?
+    /// المدة التي يُرسل قبلها تنبيه مسبق للموعد (بالثواني)، أو لا شيء.
+    var reminderLeadTime: TimeInterval?
+    /// المرفقات الطبية (صور، تقارير PDF) المربوطة بهذا العنصر.
+    var attachments: [Attachment]
+    /// وقت تأكيد التناول أو التخطي فعلياً، لدراسة التأخر عن الموعد.
+    var completedAt: Date?
+    /// عدد مرات تأجيل هذه الجرعة.
+    var snoozeCount: Int
+
+    init(
+        id: UUID = UUID(),
+        title: String,
+        detail: String,
+        time: Date,
+        type: ReminderType,
+        status: DoseStatus = .pending,
+        location: String? = nil,
+        isCritical: Bool = false,
+        notes: String? = nil,
+        reminderLeadTime: TimeInterval? = nil,
+        attachments: [Attachment] = [],
+        completedAt: Date? = nil,
+        snoozeCount: Int = 0
+    ) {
+        self.id = id
+        self.title = title
+        self.detail = detail
+        self.time = time
+        self.type = type
+        self.status = status
+        self.location = location
+        self.isCritical = isCritical
+        self.notes = notes
+        self.reminderLeadTime = reminderLeadTime
+        self.attachments = attachments
+        self.completedAt = completedAt
+        self.snoozeCount = snoozeCount
+    }
+
+    /// التأخر بالدقائق بين موعد الجرعة وتأكيد تناولها (للجرعات المتناولة فقط).
+    var delayMinutes: Double? {
+        guard status == .taken, let completedAt else { return nil }
+        return completedAt.timeIntervalSince(time) / 60
+    }
+
+    var period: DayPeriod { DayPeriod(date: time) }
+}
+
+// MARK: - الترميز للمزامنة السحابية
+
+/// ترميز خالٍ من المرفقات (الصور وملفات PDF تبقى على الجهاز لحجمها).
+extension ReminderItem: Codable {
+    private enum CodingKeys: String, CodingKey {
+        case id, title, detail, time, type, status, location, isCritical, notes, reminderLeadTime, completedAt, snoozeCount
+    }
+
+    init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            id: try container.decode(UUID.self, forKey: .id),
+            title: try container.decode(String.self, forKey: .title),
+            detail: try container.decodeIfPresent(String.self, forKey: .detail) ?? "",
+            time: try container.decode(Date.self, forKey: .time),
+            type: try container.decode(ReminderType.self, forKey: .type),
+            status: try container.decodeIfPresent(DoseStatus.self, forKey: .status) ?? .pending,
+            location: try container.decodeIfPresent(String.self, forKey: .location),
+            isCritical: try container.decodeIfPresent(Bool.self, forKey: .isCritical) ?? false,
+            notes: try container.decodeIfPresent(String.self, forKey: .notes),
+            reminderLeadTime: try container.decodeIfPresent(TimeInterval.self, forKey: .reminderLeadTime),
+            completedAt: try container.decodeIfPresent(Date.self, forKey: .completedAt),
+            snoozeCount: try container.decodeIfPresent(Int.self, forKey: .snoozeCount) ?? 0
+        )
+    }
+
+    func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(id, forKey: .id)
+        try container.encode(title, forKey: .title)
+        try container.encode(detail, forKey: .detail)
+        try container.encode(time, forKey: .time)
+        try container.encode(type, forKey: .type)
+        try container.encode(status, forKey: .status)
+        try container.encodeIfPresent(location, forKey: .location)
+        try container.encode(isCritical, forKey: .isCritical)
+        try container.encodeIfPresent(notes, forKey: .notes)
+        try container.encodeIfPresent(reminderLeadTime, forKey: .reminderLeadTime)
+        try container.encodeIfPresent(completedAt, forKey: .completedAt)
+        try container.encode(snoozeCount, forKey: .snoozeCount)
+    }
+}
+
+// MARK: - بيانات تجريبية
+
+extension ReminderItem {
+    /// بيانات عرض أولية مبنية على تاريخ اليوم لتجربة الشاشة قبل ربط التخزين.
+    static func sampleItems(calendar: Calendar = .current, now: Date = .now) -> [ReminderItem] {
+        func today(_ hour: Int, _ minute: Int = 0) -> Date {
+            calendar.date(bySettingHour: hour, minute: minute, second: 0, of: now) ?? now
+        }
+        func days(_ offset: Int, hour: Int, minute: Int = 0) -> Date {
+            let day = calendar.date(byAdding: .day, value: offset, to: now) ?? now
+            return calendar.date(bySettingHour: hour, minute: minute, second: 0, of: day) ?? day
+        }
+        // جرعة حان وقتها قبل دقيقتين لإظهار حالة "مستحقة الآن" في البطاقة البارزة.
+        let dueNow = now.addingTimeInterval(-120)
+
+        // سجل الأيام الستة الماضية ليستند مساعد الرعاية الذكي إلى أنماط حقيقية:
+        // كونكور يُؤخذ متأخراً نحو نصف ساعة، وفيتامين د يُفوَّت في بعض الأمسيات.
+        var history: [ReminderItem] = []
+        for offset in 1...6 {
+            let concorTime = days(-offset, hour: 7, minute: 30)
+            history.append(ReminderItem(
+                title: "كونكور ٥ ملغ", detail: "قرص واحد قبل الإفطار", time: concorTime,
+                type: .medication, status: .taken, isCritical: true,
+                completedAt: concorTime.addingTimeInterval(Double(20 + offset * 3) * 60),
+                snoozeCount: offset % 2 == 0 ? 1 : 0
+            ))
+            let vitaminTime = days(-offset, hour: 20, minute: 30)
+            let missedEvening = offset % 2 == 1
+            history.append(ReminderItem(
+                title: "فيتامين د", detail: "كبسولة واحدة مع العشاء", time: vitaminTime,
+                type: .medication, status: missedEvening ? .skipped : .taken,
+                completedAt: missedEvening ? vitaminTime.addingTimeInterval(90 * 60) : vitaminTime.addingTimeInterval(5 * 60)
+            ))
+        }
+
+        return history + [
+            ReminderItem(
+                title: "كونكور ٥ ملغ",
+                detail: "قرص واحد قبل الإفطار",
+                time: today(7, 30),
+                type: .medication,
+                status: .taken,
+                isCritical: true,
+                completedAt: today(7, 55)
+            ),
+            ReminderItem(
+                title: "بنادول ٥٠٠ ملغ",
+                detail: "قرص واحد بعد الأكل",
+                time: dueNow,
+                type: .medication
+            ),
+            ReminderItem(
+                title: "فيتامين د",
+                detail: "كبسولة واحدة مع العشاء",
+                time: today(20, 30),
+                type: .medication
+            ),
+            ReminderItem(
+                title: "أوميغا ٣",
+                detail: "كبسولتان قبل النوم",
+                time: today(22),
+                type: .medication
+            ),
+            ReminderItem(
+                title: "مراجعة طبيب الأسنان",
+                detail: "د. أحمد الحربي – طب الأسنان",
+                time: today(16, 30),
+                type: .appointment,
+                location: "مجمع الشفاء الطبي، حي العليا"
+            ),
+            ReminderItem(
+                title: "تحليل دم شامل",
+                detail: "مختبر البرج – صيام ٨ ساعات",
+                time: days(3, hour: 9),
+                type: .appointment,
+                location: "مختبرات البرج، طريق الملك فهد"
+            ),
+            ReminderItem(
+                title: "كونكور ٥ ملغ",
+                detail: "قرص واحد قبل الإفطار",
+                time: days(1, hour: 7, minute: 30),
+                type: .medication,
+                isCritical: true
+            )
+        ]
+    }
+}
