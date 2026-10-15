@@ -1,4 +1,16 @@
+import { createContext, useContext } from 'react';
 import { useColorScheme } from 'react-native';
+
+/** تجاوز المظهر من الإعدادات (تلقائي / داكن / فاتح)؛ يضبطه جذر التطبيق. */
+export const AppearanceContext = createContext<'system' | 'dark' | 'light'>('system');
+
+/** المخطط الفعلي بعد تطبيق تفضيل المستخدم. */
+export function useScheme(): 'light' | 'dark' {
+  const system = useColorScheme();
+  const preference = useContext(AppearanceContext);
+  if (preference === 'dark' || preference === 'light') return preference;
+  return system === 'dark' ? 'dark' : 'light';
+}
 
 /** ألوان «جرعة» كما في تطبيق iOS (JorahTheme.swift و DESIGN.md). */
 const palette = {
@@ -36,7 +48,7 @@ const dark: typeof light = {
 export type Colors = typeof light;
 
 export function useColors(): Colors {
-  return useColorScheme() === 'dark' ? dark : light;
+  return useScheme() === 'dark' ? dark : light;
 }
 
 export const metrics = {

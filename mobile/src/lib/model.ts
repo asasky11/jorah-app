@@ -24,7 +24,21 @@ export interface ReminderItem {
   completedAt?: string;
   location?: string;
   notes?: string;
+  /** المدة التي يُرسل قبلها تنبيه مسبق للموعد (بالثواني). */
+  reminderLeadTime?: number;
+  /** الملف الطبي (المستشفى ورقم الملف) المرتبط بهذا الموعد. */
+  hospitalRecordID?: string;
   [key: string]: unknown;
+}
+
+/** مرفق طبي (صورة أو PDF) يُحفظ محلياً فقط على الجهاز كما في iOS؛ لا يُرفع إلى السحاب. */
+export interface Attachment {
+  id: string;
+  kind: 'image' | 'pdf';
+  title: string;
+  /** مسار الملف المحلي داخل مجلد التطبيق. */
+  uri: string;
+  createdAt: string;
 }
 
 export type PillShape = 'round' | 'oval' | 'tablet' | 'capsule';
@@ -48,6 +62,43 @@ export type AgeGroup = 'under18' | 'from18To39' | 'from40To59' | 'over60';
 export type ChronicCondition =
   | 'diabetes' | 'hypertension' | 'heart' | 'asthma' | 'kidney' | 'thyroid' | 'cholesterol' | 'alzheimer';
 
+export type BloodType = 'A+' | 'A-' | 'B+' | 'B-' | 'AB+' | 'AB-' | 'O+' | 'O-';
+export const bloodTypes: BloodType[] = ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'];
+
+/** أوقات الاستيقاظ والوجبات والنوم بالدقائق من منتصف الليل (ScheduleAdvisor.DailyRoutine في iOS). */
+export interface DailyRoutine {
+  wakeMinutes: number;
+  breakfastMinutes: number;
+  lunchMinutes: number;
+  dinnerMinutes: number;
+  bedtimeMinutes: number;
+}
+
+export const standardRoutine: DailyRoutine = {
+  wakeMinutes: 7 * 60,
+  breakfastMinutes: 8 * 60,
+  lunchMinutes: 13 * 60 + 30,
+  dinnerMinutes: 19 * 60 + 30,
+  bedtimeMinutes: 22 * 60 + 30,
+};
+
+/** ملف طبي مسجّل لدى مستشفى: اسم الجهة ورقم الملف. */
+export interface HospitalRecord {
+  id: string;
+  hospitalName: string;
+  fileNumber: string;
+  notes: string;
+}
+
+export function hospitalRecordSummary(record: HospitalRecord): string {
+  const name = record.hospitalName.trim();
+  const number = record.fileNumber.trim();
+  if (name && number) return `${name} • رقم الملف ${number}`;
+  if (name) return name;
+  if (number) return `رقم الملف ${number}`;
+  return '';
+}
+
 export interface MedicalProfile {
   name: string;
   ageGroup: AgeGroup;
@@ -55,18 +106,199 @@ export interface MedicalProfile {
   healthNotes?: string;
   isAlzheimerModeEnabled?: boolean;
   caregiverPhone?: string;
+  prefersLightInterface?: boolean;
   /** صورة مصغّرة بترميز Base64 (Data في Swift). */
   photoData?: string;
+  routine?: DailyRoutine;
+  healthClusterID?: string | null;
+  bloodType?: BloodType | null;
+  /** تاريخ الميلاد ISO 8601. */
+  birthDate?: string | null;
+  hospitalRecords?: HospitalRecord[];
+  isDemoData?: boolean;
   [key: string]: unknown;
 }
 
-/** اللقطة الكاملة؛ الحقول الأخرى (caregivers, safeZone, settings) تُمرَّر كما هي. */
+export function ageYears(profile: MedicalProfile | null | undefined, now = new Date()): number | null {
+  if (!profile?.birthDate) return null;
+  const birth = new Date(profile.birthDate);
+  let years = now.getFullYear() - birth.getFullYear();
+  const beforeBirthday = now.getMonth() < birth.getMonth() || (now.getMonth() === birth.getMonth() && now.getDate() < birth.getDate());
+  if (beforeBirthday) years -= 1;
+  return years;
+}
+
+export function ageGroupForAge(age: number): AgeGroup {
+  if (age < 18) return 'under18';
+  if (age < 40) return 'from18To39';
+  if (age < 60) return 'from40To59';
+  return 'over60';
+}
+
+// MARK: - شركاء الرعاية (Caregiver.swift)
+
+export type CaregiverRelation = 'parent' | 'son' | 'daughter' | 'spouse' | 'brother' | 'sister' | 'professional' | 'relative';
+export type CaregiverRole = 'viewOnly' | 'editor';
+export type CaregiverStatus = 'pending' | 'active';
+
+export interface CaregiverNotifications {
+  doseTaken: boolean;
+  doseLate: boolean;
+  appointments: boolean;
+  safeZoneExit: boolean;
+}
+
+export const defaultCaregiverNotifications = (): CaregiverNotifications => ({
+  doseTaken: false,
+  doseLate: true,
+  appointments: true,
+  safeZoneExit: true,
+});
+
+export interface Caregiver {
+  id: string;
+  name: string;
+  relation: CaregiverRelation;
+  phone: string;
+  role: CaregiverRole;
+  notifications: CaregiverNotifications;
+  status: CaregiverStatus;
+  addedAt: string;
+  followerUID?: string | null;
+  [key: string]: unknown;
+}
+
+export const relationTitles: Record<CaregiverRelation, string> = {
+  parent: 'أب / أم',
+  son: 'ابن',
+  daughter: 'ابنة',
+  spouse: 'زوج / زوجة',
+  brother: 'أخ',
+  sister: 'أخت',
+  relative: 'أخرى',
+  professional: 'مقدم رعاية طبي',
+};
+
+export const roleTitles: Record<CaregiverRole, string> = {
+  viewOnly: 'متابعة فقط',
+  editor: 'مشاركة موسعة (قيد التطوير)',
+};
+
+export const roleShortTitles: Record<CaregiverRole, string> = {
+  viewOnly: 'متابعة',
+  editor: 'تعديل',
+};
+
+// MARK: - النطاق الآمن (SafeZoneMonitor.swift)
+
+export interface GeoPoint {
+  latitude: number;
+  longitude: number;
+}
+
+export interface SafeZone {
+  center: GeoPoint;
+  radius: number;
+  isEnabled: boolean;
+}
+
+/** هامش الخروج: نصف القطر زائد خمسين متراً. */
+export const SAFE_ZONE_EXIT_MARGIN = 50;
+
+export interface ZoneEvent {
+  id: string;
+  date: string;
+  kind: 'exit' | 'returned';
+  point: GeoPoint;
+  wasCaregiverNotified: boolean;
+}
+
+/** المسافة بالأمتار بين نقطتين (هافرسين). */
+export function distanceMeters(a: GeoPoint, b: GeoPoint): number {
+  const R = 6371000;
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  const dLat = toRad(b.latitude - a.latitude);
+  const dLon = toRad(b.longitude - a.longitude);
+  const lat1 = toRad(a.latitude);
+  const lat2 = toRad(b.latitude);
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(lat1) * Math.cos(lat2) * Math.sin(dLon / 2) ** 2;
+  return 2 * R * Math.asin(Math.min(1, Math.sqrt(h)));
+}
+
+export function mapsLink(point: GeoPoint, label = 'موقع المريض'): string {
+  return `https://maps.google.com/?q=${point.latitude},${point.longitude}(${encodeURIComponent(label)})`;
+}
+
+// MARK: - الإعدادات (SettingsModel.swift)
+
+export type AppAppearance = 'system' | 'dark' | 'light';
+export type NotificationTone = 'system' | 'gentleBell' | 'waterDrops' | 'softChime' | 'familiarVoice';
+
+export interface AppSettings {
+  appearance: AppAppearance;
+  medicationNotifications: boolean;
+  appointmentNotifications: boolean;
+  refillReminders: boolean;
+  timeSensitiveAlerts: boolean;
+  tone: NotificationTone;
+  appleCalendarSync: boolean;
+  googleCalendarSync: boolean;
+  autoSync: boolean;
+  travelTimeZoneAlerts: boolean;
+  appLockWithBiometrics: boolean;
+  shareAnonymousAnalytics: boolean;
+  iCloudBackup: boolean;
+  homeAddress: string;
+  assistantNotifications: boolean;
+  shareLocationWithCaregivers: boolean;
+  awarenessCampaigns: boolean;
+  shareHealthWithCaregivers: boolean;
+  waterReminders: boolean;
+  waterIntervalHours: number;
+  [key: string]: unknown;
+}
+
+export const defaultSettings = (): AppSettings => ({
+  appearance: 'system',
+  medicationNotifications: true,
+  appointmentNotifications: true,
+  refillReminders: true,
+  timeSensitiveAlerts: true,
+  tone: 'gentleBell',
+  appleCalendarSync: false,
+  googleCalendarSync: false,
+  autoSync: true,
+  travelTimeZoneAlerts: true,
+  appLockWithBiometrics: false,
+  shareAnonymousAnalytics: true,
+  iCloudBackup: false,
+  homeAddress: '',
+  assistantNotifications: true,
+  shareLocationWithCaregivers: true,
+  awarenessCampaigns: true,
+  shareHealthWithCaregivers: false,
+  waterReminders: false,
+  waterIntervalHours: 2,
+});
+
+export const appearanceTitles: Record<AppAppearance, string> = { system: 'تلقائي', dark: 'داكن', light: 'فاتح' };
+export const toneTitles: Record<NotificationTone, string> = {
+  system: 'نغمة النظام',
+  gentleBell: 'جرس خفيف',
+  waterDrops: 'قطرات ماء',
+  softChime: 'رنين هادئ',
+  familiarVoice: 'تنبيه منطوق بالعربية',
+};
+
+/** اللقطة الكاملة كما يكتبها iOS (CloudSnapshot)؛ أي حقل غير معروف يُمرَّر كما هو. */
 export interface Snapshot {
   updatedAt: string;
   profile?: MedicalProfile | null;
   medications: MedicationInfo[];
   items: ReminderItem[];
-  caregivers: unknown[];
+  caregivers: Caregiver[];
+  safeZone?: SafeZone | null;
+  settings?: AppSettings | null;
   [key: string]: unknown;
 }
 
@@ -76,7 +308,25 @@ export const emptySnapshot = (): Snapshot => ({
   medications: [],
   items: [],
   caregivers: [],
+  safeZone: null,
+  settings: null,
 });
+
+/** يطبّع لقطة قادمة من السحاب أو القرص: مصفوفات مضمونة وقيم افتراضية للحقول الناقصة. */
+export function normalizeSnapshot(raw: Partial<Snapshot> | null | undefined): Snapshot {
+  const base = emptySnapshot();
+  if (!raw) return base;
+  return {
+    ...raw,
+    updatedAt: raw.updatedAt ?? base.updatedAt,
+    profile: raw.profile ?? null,
+    medications: Array.isArray(raw.medications) ? raw.medications : [],
+    items: Array.isArray(raw.items) ? raw.items : [],
+    caregivers: Array.isArray(raw.caregivers) ? (raw.caregivers as Caregiver[]) : [],
+    safeZone: raw.safeZone ?? null,
+    settings: raw.settings ?? null,
+  };
+}
 
 /** نفس صيغة JSONEncoder.iso8601 في Swift (بلا أجزاء الثانية)؛ إصدارات iOS الأقدم ترفض أجزاء الثانية فتفشل قراءة اللقطة كلها. */
 export function isoDate(date: Date): string {
@@ -222,3 +472,216 @@ export const periodTitles: Record<DayPeriod, string> = {
   evening: 'المساء',
   night: 'الليل',
 };
+
+// MARK: - مشتقات الأدوية (HomeModel.swift)
+
+export const OVERDUE_GRACE_MS = 15 * 60 * 1000;
+
+export function isLowStock(m: MedicationInfo): boolean {
+  return m.remainingCount <= m.lowStockThreshold;
+}
+
+export function stockFraction(m: MedicationInfo): number {
+  if (!m.packageSize) return 0;
+  return Math.min(1, Math.max(0, m.remainingCount / m.packageSize));
+}
+
+export function dosesOf(items: ReminderItem[], name: string): ReminderItem[] {
+  return items
+    .filter((item) => item.type === 'medication' && item.title === name)
+    .sort((a, b) => new Date(a.time).getTime() - new Date(b.time).getTime());
+}
+
+export interface MedicationOverview {
+  info: MedicationInfo;
+  nextDose: Date | null;
+  /** أوقات اليوم المميزة بالدقائق من منتصف الليل. */
+  dailyMinutes: number[];
+  repeatSummary: string;
+  totalDoses: number;
+  takenDoses: number;
+}
+
+const minutesOf = (date: Date) => date.getHours() * 60 + date.getMinutes();
+const startOfDay = (date: Date) => new Date(date.getFullYear(), date.getMonth(), date.getDate());
+
+function repeatSummary(doses: ReminderItem[]): string {
+  const days = [...new Set(doses.map((d) => startOfDay(new Date(d.time)).getTime()))].sort((a, b) => a - b);
+  if (days.length === 0) return '—';
+  if (days.length === 1) return doses.length > 1 ? `كل ${Math.floor(24 / Math.max(doses.length, 1))} ساعات` : 'مرة واحدة';
+  const span = Math.round((days[days.length - 1] - days[0]) / 86400000) + 1;
+  const perDay = Math.floor(doses.length / days.length);
+  if (days.length === span) return perDay > 1 ? `يومياً، ${perDay} مرات` : 'يومياً';
+  return 'أيام محددة';
+}
+
+export function medicationOverviews(snapshot: Pick<Snapshot, 'items' | 'medications'>, now = new Date()): MedicationOverview[] {
+  return snapshot.medications
+    .map((info) => {
+      const doses = dosesOf(snapshot.items, info.name);
+      const graceEdge = now.getTime() - OVERDUE_GRACE_MS;
+      const next =
+        doses.find((d) => d.status === 'pending' && new Date(d.time).getTime() >= graceEdge) ?? doses.find((d) => d.status === 'pending');
+      const seen = new Set<number>();
+      const dailyMinutes: number[] = [];
+      for (const dose of doses) {
+        const m = minutesOf(new Date(dose.time));
+        if (!seen.has(m)) {
+          seen.add(m);
+          dailyMinutes.push(m);
+        }
+      }
+      dailyMinutes.sort((a, b) => a - b);
+      const due = doses.filter((d) => new Date(d.time) <= now);
+      return {
+        info,
+        nextDose: next ? new Date(next.time) : null,
+        dailyMinutes,
+        repeatSummary: repeatSummary(doses),
+        totalDoses: due.length,
+        takenDoses: due.filter((d) => d.status === 'taken').length,
+      };
+    })
+    .sort((a, b) => (a.nextDose?.getTime() ?? Infinity) - (b.nextDose?.getTime() ?? Infinity));
+}
+
+export interface DayAdherence {
+  day: Date;
+  taken: number;
+  skipped: number;
+  missed: number;
+}
+
+export function adherenceHistory(items: ReminderItem[], name: string, days = 7, now = new Date()): DayAdherence[] {
+  const doses = dosesOf(items, name);
+  const today = startOfDay(now);
+  const result: DayAdherence[] = [];
+  for (let offset = days - 1; offset >= 0; offset--) {
+    const day = new Date(today);
+    day.setDate(today.getDate() - offset);
+    const dayDoses = doses.filter((d) => isSameDay(new Date(d.time), day) && new Date(d.time) <= now);
+    result.push({
+      day,
+      taken: dayDoses.filter((d) => d.status === 'taken').length,
+      skipped: dayDoses.filter((d) => d.status === 'skipped').length,
+      missed: dayDoses.filter((d) => d.status === 'pending').length,
+    });
+  }
+  return result;
+}
+
+// MARK: - التنبيهات (HomeModel.alertFeed)
+
+export interface AlertFeed {
+  overdue: ReminderItem[];
+  dueNow: ReminderItem[];
+  lowStock: MedicationInfo[];
+  laterToday: ReminderItem[];
+  upcomingAppointments: ReminderItem[];
+}
+
+export function alertFeed(snapshot: Pick<Snapshot, 'items' | 'medications'>, now = new Date()): AlertFeed {
+  const feed: AlertFeed = { overdue: [], dueNow: [], lowStock: [], laterToday: [], upcomingAppointments: [] };
+  const sorted = [...snapshot.items].sort((a, b) => new Date(a.time).getTime() - new Date(b.time).getTime());
+  const nowMs = now.getTime();
+  for (const item of sorted) {
+    const time = new Date(item.time);
+    if (!isSameDay(time, now)) continue;
+    if (item.type === 'medication' && item.status === 'pending') {
+      if (time.getTime() + OVERDUE_GRACE_MS < nowMs) feed.overdue.push(item);
+      else if (time.getTime() <= nowMs + OVERDUE_GRACE_MS) feed.dueNow.push(item);
+      else feed.laterToday.push(item);
+    } else if (item.type === 'appointment' && time.getTime() > nowMs) {
+      feed.laterToday.push(item);
+    }
+  }
+  const weekAhead = nowMs + 7 * 86400000;
+  feed.upcomingAppointments = sorted.filter((item) => {
+    const t = new Date(item.time);
+    return item.type === 'appointment' && !isSameDay(t, now) && t.getTime() > nowMs && t.getTime() <= weekAhead;
+  });
+  feed.lowStock = snapshot.medications.filter(isLowStock);
+  return feed;
+}
+
+export const alertUrgentCount = (feed: AlertFeed) => feed.overdue.length + feed.lowStock.length;
+export const alertFeedIsEmpty = (feed: AlertFeed) =>
+  !feed.overdue.length && !feed.dueNow.length && !feed.lowStock.length && !feed.laterToday.length && !feed.upcomingAppointments.length;
+
+/** أقرب موعد طبي اليوم أو غداً لم ينتهِ بعد (يبقى معروضاً حتى ساعة بعد وقته). */
+export function upcomingAppointment(items: ReminderItem[], now = new Date()): ReminderItem | undefined {
+  const dayAfterTomorrow = startOfDay(now).getTime() + 2 * 86400000;
+  const stillRelevant = now.getTime() - 3600000;
+  return items
+    .filter((item) => {
+      const t = new Date(item.time).getTime();
+      return item.type === 'appointment' && item.status === 'pending' && t > stillRelevant && t < dayAfterTomorrow;
+    })
+    .sort((a, b) => new Date(a.time).getTime() - new Date(b.time).getTime())[0];
+}
+
+// MARK: - التقويم الشهري
+
+export function monthlyAdherence(items: ReminderItem[], month: Date, now = new Date()): { taken: number; due: number } {
+  const doses = items.filter((item) => {
+    const t = new Date(item.time);
+    return item.type === 'medication' && t.getFullYear() === month.getFullYear() && t.getMonth() === month.getMonth() && t <= now;
+  });
+  return { taken: doses.filter((d) => d.status === 'taken').length, due: doses.length };
+}
+
+export function appointmentsInMonth(items: ReminderItem[], month: Date): ReminderItem[] {
+  return items
+    .filter((item) => {
+      const t = new Date(item.time);
+      return item.type === 'appointment' && t.getFullYear() === month.getFullYear() && t.getMonth() === month.getMonth();
+    })
+    .sort((a, b) => new Date(a.time).getTime() - new Date(b.time).getTime());
+}
+
+export function appointmentConflicts(items: ReminderItem[], month: Date, intervalMs = 3600000): [ReminderItem, ReminderItem][] {
+  const list = appointmentsInMonth(items, month);
+  const conflicts: [ReminderItem, ReminderItem][] = [];
+  for (let i = 0; i < list.length; i++) {
+    for (let j = i + 1; j < list.length; j++) {
+      if (new Date(list[j].time).getTime() - new Date(list[i].time).getTime() > intervalMs) break;
+      conflicts.push([list[i], list[j]]);
+    }
+  }
+  return conflicts;
+}
+
+/** أنواع الأحداث لكل يوم (مفتاح `toDateString`) للنقاط الملونة في التقويم. */
+export function eventTypesByDay(items: ReminderItem[]): Map<string, Set<ReminderType>> {
+  const map = new Map<string, Set<ReminderType>>();
+  for (const item of items) {
+    const key = new Date(item.time).toDateString();
+    const set = map.get(key) ?? new Set<ReminderType>();
+    set.add(item.type);
+    map.set(key, set);
+  }
+  return map;
+}
+
+// MARK: - تنسيقات عربية
+
+export function formatDate(date: Date, options: Intl.DateTimeFormatOptions = { weekday: 'long', day: 'numeric', month: 'long' }): string {
+  return date.toLocaleDateString('ar', options);
+}
+
+export function relativeDayTitle(date: Date, now = new Date()): string {
+  const diff = Math.round((startOfDay(date).getTime() - startOfDay(now).getTime()) / 86400000);
+  if (diff === 0) return 'اليوم';
+  if (diff === 1) return 'غداً';
+  if (diff === -1) return 'أمس';
+  return formatDate(date);
+}
+
+export const periodAdverbs: Record<DayPeriod, string> = {
+  morning: 'صباحاً',
+  afternoon: 'ظهراً',
+  evening: 'مساءً',
+  night: 'ليلاً',
+};
+
+export const toArabicDigits = (value: number | string) => String(value).replace(/\d/g, (d) => '٠١٢٣٤٥٦٧٨٩'[Number(d)]);

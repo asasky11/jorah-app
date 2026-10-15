@@ -3,11 +3,15 @@ import { Stack } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect } from 'react';
-import { useColorScheme, View } from 'react-native';
+import { View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
+import { AppLockOverlay } from '@/components/LockScreen';
+import { useCarePublisher } from '@/lib/carePublisher';
+import { useFollowerWatcher, useInviteLinkHandler } from '@/lib/careShare';
+import { usePatientLocationPublisher } from '@/lib/locationShare';
 import { StoreProvider, useStore } from '@/lib/store';
-import { useColors } from '@/theme';
+import { AppearanceContext, useColors, useScheme } from '@/theme';
 
 SplashScreen.preventAutoHideAsync();
 
@@ -22,9 +26,29 @@ export default function RootLayout() {
 
 /** التنقل حسب الحالة: الترحيب ← الدخول ← إعداد الملف ← التطبيق (كما في ContentView في iOS). */
 function RootNavigator() {
-  const { isReady, hasCompletedOnboarding, account, snapshot } = useStore();
+  const { settings, snapshot } = useStore();
+  // كما في ContentView في iOS: تفضيل الإعدادات أولاً، ثم «الواجهة الفاتحة» من الملف الطبي، وإلا النظام.
+  const appearance = settings.appearance !== 'system' ? settings.appearance : snapshot.profile?.prefersLightInterface ? 'light' : 'system';
+  return (
+    <AppearanceContext.Provider value={appearance}>
+      <ThemedNavigator />
+    </AppearanceContext.Provider>
+  );
+}
+
+/** الخدمات الخلفية التي تعيش مع جذر التطبيق (مراقبة الموقع ونشره، نشر ملخص الرعاية، متابعة الشركاء، روابط الدعوة). */
+function RootServices() {
+  usePatientLocationPublisher();
+  useCarePublisher();
+  useFollowerWatcher();
+  useInviteLinkHandler();
+  return null;
+}
+
+function ThemedNavigator() {
+  const { isReady, hasCompletedOnboarding, account, snapshot, settings } = useStore();
   const colors = useColors();
-  const scheme = useColorScheme();
+  const scheme = useScheme();
   const hasProfile = Boolean(snapshot.profile);
 
   useEffect(() => {
@@ -50,8 +74,31 @@ function RootNavigator() {
         <Stack.Protected guard={hasCompletedOnboarding && Boolean(account) && hasProfile}>
           <Stack.Screen name="(tabs)" />
           <Stack.Screen name="add-medication" options={{ presentation: 'modal' }} />
+          <Stack.Screen name="add-appointment" options={{ presentation: 'modal' }} />
+          <Stack.Screen name="appointment/[id]" />
+          <Stack.Screen name="medication/[name]" />
+          <Stack.Screen name="alerts" />
+          <Stack.Screen name="insights" />
+          <Stack.Screen name="alzheimer" />
+          <Stack.Screen name="medical-profile" />
+          <Stack.Screen name="medical-id" />
+          <Stack.Screen name="settings" />
+          <Stack.Screen name="caregivers" />
+          <Stack.Screen name="add-partner" />
+          <Stack.Screen name="invite" />
+          <Stack.Screen name="share-authorization" />
+          <Stack.Screen name="scan-invite" />
+          <Stack.Screen name="join-invite" />
+          <Stack.Screen name="patient-location" />
+          <Stack.Screen name="safe-zone" />
+          <Stack.Screen name="my-location" />
+          <Stack.Screen name="health" />
+          <Stack.Screen name="assessments" />
+          <Stack.Screen name="assessment/[id]" />
         </Stack.Protected>
       </Stack>
+      {account ? <RootServices /> : null}
+      <AppLockOverlay enabled={settings.appLockWithBiometrics} />
     </View>
   );
 }

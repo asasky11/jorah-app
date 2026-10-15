@@ -18,8 +18,16 @@
       },
       "predictiveBackGestureEnabled": false,
       "permissions": [
+        "ACCESS_BACKGROUND_LOCATION",
+        "ACCESS_COARSE_LOCATION",
+        "ACCESS_FINE_LOCATION",
+        "CAMERA",
         "POST_NOTIFICATIONS",
-        "SCHEDULE_EXACT_ALARM"
+        "READ_CONTACTS",
+        "SCHEDULE_EXACT_ALARM",
+        "USE_BIOMETRIC",
+        "USE_FINGERPRINT",
+        "VIBRATE"
       ]
     },
     "web": {
@@ -48,7 +56,42 @@
           "imageWidth": 160,
           "backgroundColor": "#121B22"
         }
-      ]
+      ],
+      "expo-sharing",
+      "expo-web-browser",
+      "expo-image",
+      [
+        "expo-location",
+        {
+          "locationAlwaysAndWhenInUsePermission": "يستخدم جرعة موقعك لمراقبة النطاق الآمن وتنبيه مقدم الرعاية عند الخروج منه.",
+          "isAndroidBackgroundLocationEnabled": true
+        }
+      ],
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "يستخدم جرعة الكاميرا لمسح رمز QR الخاص بدعوة شريك الرعاية ولتصوير التقارير الطبية."
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "لاختيار صورة الملف الشخصي والمرفقات الطبية."
+        }
+      ],
+      [
+        "expo-contacts",
+        {
+          "contactsPermission": "لاختيار شريك الرعاية من جهات الاتصال."
+        }
+      ],
+      [
+        "expo-local-authentication",
+        {
+          "faceIDPermission": "لقفل التطبيق بالبصمة."
+        }
+      ],
+      "expo-task-manager"
     ],
     "scheme": "jorah",
     "experiments": {

@@ -14,13 +14,20 @@ import { Platform } from 'react-native';
 
 import { arabicAuthError, auth, db, isFirebaseConfigured } from './firebase';
 import {
+  defaultSettings,
   emptySnapshot,
   isoDate,
   medicationOccurrences,
+  newID,
+  normalizeSnapshot,
+  type AppSettings,
+  type Attachment,
+  type Caregiver,
   type MedicalProfile,
   type MedicationInfo,
   type ReminderItem,
   type RepeatRule,
+  type SafeZone,
   type Snapshot,
 } from './model';
 import { prepareNotifications, SNOOZE_ACTION, syncDoseNotifications, TAKEN_ACTION } from './notifications';
@@ -49,14 +56,30 @@ export interface NewMedication {
   rule: RepeatRule;
 }
 
+export interface NewAppointment {
+  title: string;
+  detail: string;
+  time: Date;
+  location?: string;
+  notes?: string;
+  reminderLeadTime?: number;
+  hospitalRecordID?: string;
+}
+
 interface StoreValue {
   isReady: boolean;
   hasCompletedOnboarding: boolean;
   completeOnboarding: () => void;
   account: Account | null;
   snapshot: Snapshot;
+  /** تفضيلات التطبيق (من اللقطة أو الافتراضية). */
+  settings: AppSettings;
+  /** المرفقات المحلية لكل عنصر (لا تُرفع إلى السحاب كما في iOS). */
+  attachments: Record<string, Attachment[]>;
   syncStatus: SyncStatus;
   cloudAvailable: boolean;
+  /** معرّف المالك الحالي (uid أو guest) لمفاتيح التخزين المحلية الخاصة بالميزات. */
+  owner: string | null;
   // الحساب
   signIn: (email: string, password: string) => Promise<string | null>;
   register: (name: string, email: string, password: string) => Promise<string | null>;
@@ -69,7 +92,32 @@ interface StoreValue {
   snooze: (id: string) => void;
   skip: (id: string) => void;
   addMedication: (medication: NewMedication) => void;
+  /** يحذف بطاقة الدواء وجرعاته القادمة فقط (السجل السابق يبقى). */
   deleteMedication: (name: string) => void;
+  /** يحذف الدواء وكل جرعاته (HomeModel.removeMedication في iOS). */
+  removeMedicationCompletely: (name: string) => void;
+  updateMedication: (info: MedicationInfo) => void;
+  refillMedication: (name: string) => void;
+  shiftUpcomingDoses: (name: string, minutes: number) => void;
+  // المواعيد والعناصر
+  addAppointment: (appointment: NewAppointment) => ReminderItem;
+  addItems: (items: ReminderItem[]) => void;
+  replaceItem: (item: ReminderItem) => void;
+  removeItem: (id: string) => void;
+  setReminderLeadTime: (id: string, seconds: number | undefined) => void;
+  // المرفقات (محلية)
+  addAttachment: (itemId: string, attachment: Attachment) => void;
+  removeAttachment: (itemId: string, attachmentId: string) => void;
+  // شركاء الرعاية
+  addCaregiver: (caregiver: Caregiver) => void;
+  updateCaregiver: (caregiver: Caregiver) => void;
+  removeCaregiver: (id: string) => void;
+  replaceCaregivers: (caregivers: Caregiver[]) => void;
+  // النطاق الآمن والإعدادات
+  setSafeZone: (zone: SafeZone | null) => void;
+  updateSettings: (change: Partial<AppSettings>) => void;
+  /** يستبدل كل البيانات (استعادة نسخة احتياطية). */
+  replaceSnapshot: (snapshot: Snapshot) => void;
 }
 
 const StoreContext = createContext<StoreValue | null>(null);
@@ -77,6 +125,7 @@ const StoreContext = createContext<StoreValue | null>(null);
 const ONBOARDING_KEY = 'jorah.onboardingDone';
 const GUEST_KEY = 'jorah.guest';
 const snapshotKey = (owner: string) => `jorah.snapshot.${owner}`;
+const attachmentsKey = (owner: string) => `jorah.attachments.${owner}`;
 const SNOOZE_MS = 15 * 60 * 1000;
 const EMPTY_SNAPSHOT = emptySnapshot();
 
@@ -91,6 +140,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     dirty: false,
   }));
   const [cloudStatus, setCloudStatus] = useState<{ uid: string | null; status: SyncStatus }>({ uid: null, status: { kind: 'local' } });
+  const [attachments, setAttachments] = useState<Record<string, Attachment[]>>({});
 
   /** مالك البيانات المحلية الحالية: معرّف الحساب أو «guest»؛ لكل حساب نسخته فلا تختلط البيانات. */
   const owner = account?.uid ?? (account?.isGuest ? 'guest' : null);
@@ -151,14 +201,19 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     let cancelled = false;
     localLoadedFor.current = null;
     (async () => {
-      const saved = await AsyncStorage.getItem(snapshotKey(owner));
-      let next = saved ? (JSON.parse(saved) as Snapshot) : emptySnapshot();
+      const [saved, savedAttachments] = await Promise.all([AsyncStorage.getItem(snapshotKey(owner)), AsyncStorage.getItem(attachmentsKey(owner))]);
+      let next = normalizeSnapshot(saved ? (JSON.parse(saved) as Snapshot) : null);
       // أول دخول بحساب: تنتقل بيانات الضيف إليه إن لم يكن له نسخة على هذا الجهاز.
       if (!saved && owner !== 'guest') {
         const guestData = await AsyncStorage.getItem(snapshotKey('guest'));
-        if (guestData) next = JSON.parse(guestData) as Snapshot;
+        if (guestData) next = normalizeSnapshot(JSON.parse(guestData) as Snapshot);
       }
       if (cancelled) return;
+      try {
+        setAttachments(savedAttachments ? (JSON.parse(savedAttachments) as Record<string, Attachment[]>) : {});
+      } catch {
+        setAttachments({});
+      }
       localLoadedFor.current = owner;
       // إن وصلت نسخة السحاب أولاً فهي الأحدث، فلا تُستبدل بالنسخة المحلية.
       if (remoteAppliedFor.current !== owner) setStored({ owner, data: next, dirty: false });
@@ -213,7 +268,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           return;
         }
         try {
-          const remote = JSON.parse(json) as Snapshot;
+          const remote = normalizeSnapshot(JSON.parse(json) as Snapshot);
           const remoteTime = new Date(remote.updatedAt).getTime();
           cloudLoadedFor.current = uid;
           remoteAppliedFor.current = uid;
@@ -418,6 +473,153 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     [mutate]
   );
 
+  const removeMedicationCompletely = useCallback(
+    (name: string) =>
+      mutate((current) => ({
+        ...current,
+        medications: current.medications.filter((medication) => medication.name !== name),
+        items: current.items.filter((item) => !(item.type === 'medication' && item.title === name)),
+      })),
+    [mutate]
+  );
+
+  const updateMedication = useCallback(
+    (info: MedicationInfo) =>
+      mutate((current) => ({
+        ...current,
+        medications: current.medications.map((medication) => (medication.name === info.name ? { ...medication, ...info } : medication)),
+        items: current.items.map((item) =>
+          item.type === 'medication' && item.title === info.name ? { ...item, detail: info.dosage, isCritical: info.isCritical } : item
+        ),
+      })),
+    [mutate]
+  );
+
+  const refillMedication = useCallback(
+    (name: string) =>
+      mutate((current) => ({
+        ...current,
+        medications: current.medications.map((medication) =>
+          medication.name === name ? { ...medication, remainingCount: medication.packageSize } : medication
+        ),
+      })),
+    [mutate]
+  );
+
+  const shiftUpcomingDoses = useCallback(
+    (name: string, minutes: number) =>
+      mutate((current) => {
+        const now = Date.now();
+        return {
+          ...current,
+          items: current.items.map((item) =>
+            item.type === 'medication' && item.title === name && item.status === 'pending' && new Date(item.time).getTime() > now
+              ? { ...item, time: isoDate(new Date(new Date(item.time).getTime() + minutes * 60000)) }
+              : item
+          ),
+        };
+      }),
+    [mutate]
+  );
+
+  const addItems = useCallback(
+    (items: ReminderItem[]) => {
+      if (!items.length) return;
+      mutate((current) => ({ ...current, items: [...current.items, ...items] }));
+    },
+    [mutate]
+  );
+
+  const addAppointment = useCallback(
+    (appointment: NewAppointment) => {
+      const item: ReminderItem = {
+        id: newID(),
+        title: appointment.title.trim(),
+        detail: appointment.detail.trim(),
+        time: isoDate(appointment.time),
+        type: 'appointment',
+        status: 'pending',
+        isCritical: false,
+        snoozeCount: 0,
+        ...(appointment.location?.trim() ? { location: appointment.location.trim() } : {}),
+        ...(appointment.notes?.trim() ? { notes: appointment.notes.trim() } : {}),
+        ...(appointment.reminderLeadTime != null ? { reminderLeadTime: appointment.reminderLeadTime } : {}),
+        ...(appointment.hospitalRecordID ? { hospitalRecordID: appointment.hospitalRecordID } : {}),
+      };
+      addItems([item]);
+      return item;
+    },
+    [addItems]
+  );
+
+  const replaceItem = useCallback(
+    (item: ReminderItem) => mutate((current) => ({ ...current, items: current.items.map((candidate) => (candidate.id === item.id ? item : candidate)) })),
+    [mutate]
+  );
+
+  const removeItem = useCallback(
+    (id: string) => mutate((current) => ({ ...current, items: current.items.filter((item) => item.id !== id) })),
+    [mutate]
+  );
+
+  const setReminderLeadTime = useCallback(
+    (id: string, seconds: number | undefined) =>
+      updateItem(id, (item) => {
+        const next = { ...item };
+        if (seconds == null) delete next.reminderLeadTime;
+        else next.reminderLeadTime = seconds;
+        return next;
+      }),
+    [updateItem]
+  );
+
+  const persistAttachments = useCallback(
+    (change: (current: Record<string, Attachment[]>) => Record<string, Attachment[]>) => {
+      if (!owner) return;
+      setAttachments((current) => {
+        const next = change(current);
+        AsyncStorage.setItem(attachmentsKey(owner), JSON.stringify(next));
+        return next;
+      });
+    },
+    [owner]
+  );
+
+  const addAttachment = useCallback(
+    (itemId: string, attachment: Attachment) => persistAttachments((current) => ({ ...current, [itemId]: [...(current[itemId] ?? []), attachment] })),
+    [persistAttachments]
+  );
+
+  const removeAttachment = useCallback(
+    (itemId: string, attachmentId: string) =>
+      persistAttachments((current) => ({ ...current, [itemId]: (current[itemId] ?? []).filter((attachment) => attachment.id !== attachmentId) })),
+    [persistAttachments]
+  );
+
+  const addCaregiver = useCallback((caregiver: Caregiver) => mutate((current) => ({ ...current, caregivers: [...current.caregivers, caregiver] })), [mutate]);
+  const updateCaregiver = useCallback(
+    (caregiver: Caregiver) =>
+      mutate((current) => ({ ...current, caregivers: current.caregivers.map((candidate) => (candidate.id === caregiver.id ? caregiver : candidate)) })),
+    [mutate]
+  );
+  const removeCaregiver = useCallback(
+    (id: string) => mutate((current) => ({ ...current, caregivers: current.caregivers.filter((caregiver) => caregiver.id !== id) })),
+    [mutate]
+  );
+  const replaceCaregivers = useCallback((caregivers: Caregiver[]) => mutate((current) => ({ ...current, caregivers })), [mutate]);
+
+  const setSafeZone = useCallback((zone: SafeZone | null) => mutate((current) => ({ ...current, safeZone: zone })), [mutate]);
+
+  const updateSettings = useCallback(
+    (change: Partial<AppSettings>) =>
+      mutate((current) => ({ ...current, settings: { ...defaultSettings(), ...(current.settings ?? {}), ...change } })),
+    [mutate]
+  );
+
+  const replaceSnapshot = useCallback((next: Snapshot) => mutate(() => normalizeSnapshot(next)), [mutate]);
+
+  const settings = useMemo<AppSettings>(() => ({ ...defaultSettings(), ...(snapshot.settings ?? {}) }), [snapshot.settings]);
+
   // MARK: الإشعارات
 
   useEffect(() => {
@@ -448,8 +650,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       completeOnboarding,
       account,
       snapshot,
+      settings,
+      attachments,
       syncStatus,
       cloudAvailable: isFirebaseConfigured,
+      owner,
       signIn,
       register,
       resetPassword,
@@ -461,8 +666,32 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       skip,
       addMedication,
       deleteMedication,
+      removeMedicationCompletely,
+      updateMedication,
+      refillMedication,
+      shiftUpcomingDoses,
+      addAppointment,
+      addItems,
+      replaceItem,
+      removeItem,
+      setReminderLeadTime,
+      addAttachment,
+      removeAttachment,
+      addCaregiver,
+      updateCaregiver,
+      removeCaregiver,
+      replaceCaregivers,
+      setSafeZone,
+      updateSettings,
+      replaceSnapshot,
     }),
-    [isReady, hasCompletedOnboarding, completeOnboarding, account, snapshot, syncStatus, signIn, register, resetPassword, continueAsGuest, signOut, saveProfile, markTaken, snooze, skip, addMedication, deleteMedication]
+    [
+      isReady, hasCompletedOnboarding, completeOnboarding, account, snapshot, settings, attachments, syncStatus, owner,
+      signIn, register, resetPassword, continueAsGuest, signOut, saveProfile, markTaken, snooze, skip, addMedication, deleteMedication,
+      removeMedicationCompletely, updateMedication, refillMedication, shiftUpcomingDoses, addAppointment, addItems, replaceItem, removeItem,
+      setReminderLeadTime, addAttachment, removeAttachment, addCaregiver, updateCaregiver, removeCaregiver, replaceCaregivers, setSafeZone,
+      updateSettings, replaceSnapshot,
+    ]
   );
 
   return <StoreContext.Provider value={value}>{children}</StoreContext.Provider>;

@@ -1,83 +1,129 @@
-import { Alert, Image, Platform, ScrollView, View } from 'react-native';
+import { router, type Href } from 'expo-router';
+import { Pressable, ScrollView, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { Card, CardHeader, Divider, Ionicons, SecondaryButton, T, type IconName } from '@/components/ui';
-import { ageGroupTitles, conditionTitles } from '@/lib/model';
+import { confirm, ProfileAvatar } from '@/components/profile/ProfileForms';
+import { Card, Divider, Ionicons, PrimaryButton, T, type IconName } from '@/components/ui';
+import { ageGroupTitles, toArabicDigits } from '@/lib/model';
 import { useStore, type SyncStatus } from '@/lib/store';
 import { metrics, useColors } from '@/theme';
 
-/** تبويب «ملفي»: بطاقة المستخدم، الملف الطبي، حالة المزامنة، وتسجيل الخروج. */
+import { TAB_BAR_INSET } from './_layout';
+
+/** تبويب «ملفي»: بطاقة المستخدم وقائمة أقسام الملف والرعاية والإعدادات (ProfileHubView في iOS). */
 export default function Profile() {
   const colors = useColors();
   const { snapshot, account, syncStatus, signOut } = useStore();
   const profile = snapshot.profile;
-  // صورة الملف كما حفظها تطبيق iOS (Data بترميز Base64).
-  const photo = typeof profile?.photoData === 'string' && profile.photoData.length > 0 ? `data:image/jpeg;base64,${profile.photoData}` : null;
+  const userName = profile?.name || account?.displayName || 'مستخدم جرعة';
+  const caregivers = snapshot.caregivers;
+  const activeCount = caregivers.filter((c) => c.status === 'active').length;
 
-  const confirmSignOut = () => {
-    const message = account?.isGuest ? 'بيانات الضيف تبقى على هذا الجهاز.' : 'بياناتك محفوظة في حسابك وتعود عند الدخول مجدداً.';
-    if (Platform.OS === 'web') {
-      if (window.confirm(message)) signOut();
-      return;
-    }
-    Alert.alert('تسجيل الخروج؟', message, [
-      { text: 'تراجع', style: 'cancel' },
-      { text: 'خروج', style: 'destructive', onPress: signOut },
-    ]);
-  };
+  const medicalSubtitle = (() => {
+    if (!profile) return 'لم يُستكمل بعد';
+    const count = profile.conditions.length;
+    if (count === 0) return 'لا أمراض مزمنة مسجّلة';
+    return `${toArabicDigits(count)} حالة مزمنة` + (profile.isAlzheimerModeEnabled ? ' • وضع الزهايمر مفعّل' : '');
+  })();
+
+  const confirmSignOut = () =>
+    confirm('تسجيل الخروج؟', 'ستبقى بياناتك محفوظة على هذا الجهاز ويمكنك الدخول مجدداً في أي وقت.', 'تسجيل الخروج', () => signOut(), true);
 
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }} edges={['top']}>
-      <ScrollView contentContainerStyle={{ padding: metrics.screenMargin, gap: metrics.cardSpacing }}>
+      <ScrollView contentContainerStyle={{ padding: metrics.screenMargin, gap: metrics.cardSpacing, paddingBottom: TAB_BAR_INSET + 16 }} showsVerticalScrollIndicator={false}>
         <T weight="bold" size={24}>
           ملفي
         </T>
 
-        <Card style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
-          {photo ? (
-            <Image source={{ uri: photo }} style={{ width: 60, height: 60, borderRadius: 30 }} />
-          ) : (
-            <View style={{ width: 60, height: 60, borderRadius: 30, backgroundColor: colors.tint + '22', alignItems: 'center', justifyContent: 'center' }}>
-              <Ionicons name="person" size={28} color={colors.tint} />
-            </View>
-          )}
-          <View style={{ flex: 1, gap: 2 }}>
-            <T weight="bold" size={19}>
-              {profile?.name || account?.displayName}
-            </T>
-            {!!account?.email && (
-              <T size={13} color={colors.textSecondary} numberOfLines={1}>
-                {account.email}
+        <Card style={{ gap: 14 }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
+            <ProfileAvatar photoData={profile?.photoData} size={56} />
+            <View style={{ flex: 1, gap: 4 }}>
+              <T weight="bold" size={19}>
+                {userName}
               </T>
-            )}
-            <T size={13} color={colors.textSecondary}>
-              {profile ? ageGroupTitles[profile.ageGroup] : ''}
-            </T>
+              {!!account?.email && (
+                <T size={12} color={colors.textSecondary} numberOfLines={1}>
+                  {account.email}
+                </T>
+              )}
+              <T size={13} color={colors.textSecondary}>
+                {profile ? ageGroupTitles[profile.ageGroup] : 'مريض • الحساب الرئيسي'}
+              </T>
+            </View>
+          </View>
+          <View style={{ flexDirection: 'row', gap: 10 }}>
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => router.push('/medical-profile')}
+              style={({ pressed }) => ({
+                flex: 1,
+                height: 44,
+                borderRadius: metrics.innerRadius,
+                borderWidth: 1,
+                borderColor: colors.separator,
+                backgroundColor: pressed ? colors.field : 'transparent',
+                flexDirection: 'row',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 6,
+              })}
+            >
+              <Ionicons name="id-card-outline" size={18} color={colors.textPrimary} />
+              <T weight="semibold" size={14}>
+                استعراض بياناتي
+              </T>
+            </Pressable>
+            <PrimaryButton title="تعديل بياناتي" icon="pencil" tint={colors.primary} height={44} style={{ flex: 1 }} onPress={() => router.push('/profile-setup?edit=1')} />
           </View>
         </Card>
 
-        <Card>
-          <CardHeader title="الأمراض المزمنة" icon="medkit" tint={colors.alert} />
-          {profile?.conditions?.length ? (
-            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-              {profile.conditions.map((condition) => (
-                <View key={condition} style={{ paddingHorizontal: 12, height: 32, borderRadius: 16, backgroundColor: colors.alert + '1A', justifyContent: 'center' }}>
-                  <T size={13} weight="semibold" color={colors.alert}>
-                    {conditionTitles[condition] ?? condition}
-                  </T>
-                </View>
-              ))}
+        {account?.isGuest && (
+          <Card style={{ gap: 10 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              <Ionicons name="person-circle-outline" size={20} color={colors.warning} />
+              <T weight="semibold" size={14} color={colors.warning}>
+                أنت في وضع الضيف ببيانات تجريبية
+              </T>
             </View>
-          ) : (
-            <T color={colors.textSecondary}>لا توجد أمراض مزمنة مسجّلة.</T>
-          )}
+            <T size={13} color={colors.textSecondary}>
+              الجرعات والمواعيد والشركاء المعروضون أمثلة للاستكشاف. سجّل الدخول لتبدأ ببياناتك الحقيقية مع الحفظ السحابي ومشاركة الرعاية.
+            </T>
+            <PrimaryButton title="تسجيل الدخول أو إنشاء حساب" icon="key-outline" tint={colors.warning} height={44} onPress={() => signOut()} />
+          </Card>
+        )}
+
+        <Card style={{ paddingVertical: 6, paddingHorizontal: 0 }}>
+          <HubRow icon="people" title="شركاء الرعاية" subtitle={caregivers.length === 0 ? 'لم تتم إضافة أحد بعد' : `${toArabicDigits(activeCount)} نشط من ${toArabicDigits(caregivers.length)}`} tint={colors.success} href="/caregivers" />
+          <RowDivider />
+          <HubRow icon="location" title="موقعي الآن" subtitle="تحديد موقعك على الخريطة ومشاركته" tint={colors.primary} href="/my-location" />
+          <RowDivider />
+          <HubRow icon="walk" title="موقع المريض" subtitle="يصلك تلقائياً مع تنبيه عند الخروج من النطاق" tint={colors.appointment} href="/patient-location" />
+          <RowDivider />
+          <HubRow icon="shield-checkmark" title="النطاق الآمن" subtitle="تنبيه مقدم الرعاية عند الخروج من النطاق" tint={colors.success} href="/safe-zone" />
+          <RowDivider />
+          <HubRow icon="heart" title="ملفي الطبي" subtitle={medicalSubtitle} tint={colors.alert} href="/medical-profile" />
+          <RowDivider />
+          <HubRow icon="id-card" title="بطاقة التعريف الطبية" subtitle="الاسم والأمراض والأدوية ورقم الطوارئ، للمشاركة والطباعة" tint={colors.primary} href="/medical-id" />
+          <RowDivider />
+          <HubRow icon="watch" title="صحتي والساعة الذكية" subtitle="نبض القلب، الأكسجين، النوم، تخطيط القلب" tint="#C2185B" href="/health" />
+          <RowDivider />
+          <HubRow icon="checkbox" title="التقييمات الصحية" subtitle="اختبار خطر ما قبل السكري بنقاط لكل إجابة" tint={colors.primary} href="/assessments" />
+          <RowDivider />
+          <HubRow icon="bulb" title="مساعد الرعاية الذكي" subtitle="أنماط سلوك المريض ونصائح لتحسين يومه" tint={colors.warning} href="/insights" />
+          <RowDivider />
+          <HubRow icon="settings" title="الإعدادات" subtitle="التنبيهات والمظهر والخصوصية" tint={colors.tint} href="/settings" />
         </Card>
 
         <Card>
-          <CardHeader title="الحساب والمزامنة" icon="cloud" tint={colors.appointment} />
-          <InfoRow icon={account?.isGuest ? 'person-circle-outline' : 'mail-outline'} title="طريقة الدخول" value={account?.isGuest ? 'ضيف (على هذا الجهاز فقط)' : 'البريد الإلكتروني'} />
-          <Divider />
-          <InfoRow icon="sync-outline" title="المزامنة" value={syncText(syncStatus, Boolean(account?.isGuest))} />
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 32 }}>
+            <Ionicons name="sync-outline" size={20} color={colors.textSecondary} />
+            <T style={{ flex: 1 }}>المزامنة</T>
+            <T size={13} color={colors.textSecondary}>
+              {syncText(syncStatus, Boolean(account?.isGuest))}
+            </T>
+          </View>
           {!account?.isGuest && (
             <T size={12} color={colors.textSecondary} style={{ marginTop: 8 }}>
               بياناتك هي نفسها في تطبيق جرعة على الآيفون: أي جرعة تؤكدها هنا تظهر هناك تلقائياً.
@@ -85,22 +131,49 @@ export default function Profile() {
           )}
         </Card>
 
-        <SecondaryButton title="تسجيل الخروج" icon="log-out-outline" color={colors.alert} onPress={confirmSignOut} />
+        <Pressable accessibilityRole="button" onPress={confirmSignOut} style={({ pressed }) => ({ opacity: pressed ? 0.8 : 1 })}>
+          <Card style={{ height: 52, padding: 0, borderRadius: metrics.innerRadius, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
+            <Ionicons name="log-out-outline" size={20} color={colors.alert} />
+            <T weight="bold" size={16} color={colors.alert}>
+              تسجيل الخروج
+            </T>
+          </Card>
+        </Pressable>
       </ScrollView>
     </SafeAreaView>
   );
 }
 
-function InfoRow({ icon, title, value }: { icon: IconName; title: string; value: string }) {
+function RowDivider() {
+  return (
+    <View style={{ paddingHorizontal: 12 }}>
+      <Divider />
+    </View>
+  );
+}
+
+/** صف قسم في قائمة الملف الشخصي. */
+function HubRow({ icon, title, subtitle, tint, href }: { icon: IconName; title: string; subtitle: string; tint: string; href: Href }) {
   const colors = useColors();
   return (
-    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 32 }}>
-      <Ionicons name={icon} size={20} color={colors.textSecondary} />
-      <T style={{ flex: 1 }}>{title}</T>
-      <T size={13} color={colors.textSecondary} style={{ flexShrink: 1 }}>
-        {value}
-      </T>
-    </View>
+    <Pressable
+      accessibilityRole="button"
+      onPress={() => router.push(href)}
+      style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 12, minHeight: 60, opacity: pressed ? 0.7 : 1 })}
+    >
+      <View style={{ width: 40, height: 40, borderRadius: 12, backgroundColor: tint, alignItems: 'center', justifyContent: 'center' }}>
+        <Ionicons name={icon} size={20} color="#fff" />
+      </View>
+      <View style={{ flex: 1, gap: 2 }}>
+        <T weight="semibold" size={15}>
+          {title}
+        </T>
+        <T size={12} color={colors.textSecondary} numberOfLines={1}>
+          {subtitle}
+        </T>
+      </View>
+      <Ionicons name="chevron-back" size={14} color={colors.textSecondary} />
+    </Pressable>
   );
 }
 
