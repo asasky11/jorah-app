@@ -617,7 +617,7 @@ enum DrugCatalog {
     // MARK: - أدوات داخلية
 
     /// يوحّد النص للمطابقة: حروف صغيرة، أرقام غربية، إزالة التشكيل والتطويل وتوحيد الألف والتاء المربوطة.
-    static func normalizedKey(_ text: String) -> String {
+    nonisolated static func normalizedKey(_ text: String) -> String {
         var result = ""
         for scalar in text.lowercased().unicodeScalars {
             switch scalar {

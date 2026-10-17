@@ -78,7 +78,25 @@ final class AuthModel {
            let saved = try? JSONDecoder().decode(Account.self, from: data) {
             account = saved
         }
+        reconcileWithCloudSession()
     }
+
+    /// يطابق الحساب المحفوظ محلياً مع جلسة Firebase الفعلية: إن كان المستخدم مسجّلاً سحابياً بينما الحساب المحلي
+    /// «ضيف» أو فارغ أو بلا معرّف سحابي، يُعتمد الحساب الحقيقي حتى لا تعرض الإعدادات «غير مسجّل» أو «ضيف» خطأً.
+    func reconcileWithCloudSession() {
+        #if canImport(FirebaseAuth)
+        guard isCloudAvailable, let user = Auth.auth().currentUser else { return }
+        let needsUpdate = account == nil || account?.provider == .guest || account?.firebaseUID != user.uid
+        guard needsUpdate else { return }
+        let providerID = user.providerData.first?.providerID ?? ""
+        let provider: Provider = providerID.contains("google") ? .google : (providerID.contains("apple") ? .apple : .email)
+        let fallbackName = user.email?.split(separator: "@").first.map(String.init) ?? "مستخدم جرعة"
+        let name = user.displayName?.isEmpty == false ? user.displayName! : (account?.provider == .guest ? fallbackName : (account?.displayName ?? fallbackName))
+        let prefix = provider == .google ? "google" : (provider == .apple ? "apple" : "email")
+        save(Account(userID: "\(prefix):\(provider == .email ? (user.email ?? user.uid) : user.uid)", displayName: name, email: user.email ?? account?.email, provider: provider, firebaseUID: user.uid))
+        #endif
+    }
+
 
     // MARK: - Apple
 
@@ -268,10 +286,14 @@ final class AuthModel {
         pendingWelcome = true
     }
 
-    /// المتابعة كضيف من زر «تخطي» في شاشة الدخول.
+    /// المتابعة كضيف من زر «تخطي» في شاشة الدخول؛ تُنهى أي جلسة سحابية قائمة حتى لا تتعارض مع وضع الضيف.
     func continueAsGuest() {
+        #if canImport(FirebaseAuth)
+        if isCloudAvailable { try? Auth.auth().signOut() }
+        #endif
         save(Account(userID: "guest", displayName: "ضيف", email: nil, provider: .guest))
     }
+
 
     /// يرسل رابط إعادة التعيين عبر Firebase إن كان مهيأً، ويعيد ما إذا كان البريد صالحاً.
     func requestPasswordReset(email: String) async -> Bool {

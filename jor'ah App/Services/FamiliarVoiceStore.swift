@@ -38,25 +38,29 @@ final class VoiceClipRecorder: NSObject, AVAudioRecorderDelegate, AVAudioPlayerD
     func start() {
         errorMessage = nil
         let session = AVAudioSession.sharedInstance()
-        session.requestRecordPermission { [weak self] granted in
-            DispatchQueue.main.async {
-                guard let self else { return }
-                guard granted else {
-                    self.errorMessage = "لم يُسمح باستخدام الميكروفون. فعّله من الإعدادات."
-                    return
-                }
+        AVAudioApplication.requestRecordPermission { [weak self] granted in
+            guard let self else { return }
+            guard granted else {
+                DispatchQueue.main.async { self.errorMessage = "لم يُسمح باستخدام الميكروفون. فعّله من الإعدادات." }
+                return
+            }
+            // تهيئة جلسة الصوت تُحجب على خيط الصوت كي لا تُجمَّد الواجهة.
+            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
                 try? session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker])
                 try? session.setActive(true)
-                self.recorder = try? AVAudioRecorder(url: self.fileURL, settings: Self.recordingSettings)
-                self.recorder?.delegate = self
-                self.recorder?.record(forDuration: self.maxDuration)
-                self.isRecording = self.recorder?.isRecording ?? false
-                self.elapsed = 0
-                self.clipData = nil
-                self.timer?.invalidate()
-                self.timer = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] _ in
+                DispatchQueue.main.async {
                     guard let self else { return }
-                    self.elapsed = self.recorder?.currentTime ?? 0
+                    self.recorder = try? AVAudioRecorder(url: self.fileURL, settings: Self.recordingSettings)
+                    self.recorder?.delegate = self
+                    self.recorder?.record(forDuration: self.maxDuration)
+                    self.isRecording = self.recorder?.isRecording ?? false
+                    self.elapsed = 0
+                    self.clipData = nil
+                    self.timer?.invalidate()
+                    self.timer = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] _ in
+                        guard let self else { return }
+                        self.elapsed = self.recorder?.currentTime ?? 0
+                    }
                 }
             }
         }
@@ -81,11 +85,35 @@ final class VoiceClipRecorder: NSObject, AVAudioRecorderDelegate, AVAudioPlayerD
 
     func play() {
         guard let clipData else { return }
-        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, options: [.duckOthers])
-        try? AVAudioSession.sharedInstance().setActive(true)
-        player = try? AVAudioPlayer(data: clipData)
-        player?.delegate = self
-        isPlaying = player?.play() ?? false
+        isPlaying = true
+        Task { await beginPlaying(data: clipData) }
+    }
+
+    @MainActor
+    private func beginPlaying(data: Data) async {
+        guard let newPlayer = await Self.startPlaybackSession(data: data) else {
+            isPlaying = false
+            return
+        }
+        newPlayer.delegate = self
+        player = newPlayer
+        isPlaying = newPlayer.play()
+    }
+
+    /// تفعيل جلسة الصوت وإنشاء المشغّل يحجبان الخيط الذي يستدعيهما، لذا تُنفَّذ هذه العملية
+    /// خارج الخيط الرئيسي (تحذير SessionCore عند استدعائها من الخيط الرئيسي أثناء تفعيل الجلسة).
+    @concurrent
+    private nonisolated static func startPlaybackSession(data: Data) async -> AVAudioPlayer? {
+        let session = AVAudioSession.sharedInstance()
+        try? session.setCategory(.playback, mode: .default, options: [.duckOthers])
+        if #available(iOS 27, *) {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                session.activate(options: []) { _, _ in continuation.resume() }
+            }
+        } else {
+            try? session.setActive(true)
+        }
+        return try? AVAudioPlayer(data: data)
     }
 
     func stopPlaying() {
@@ -115,14 +143,39 @@ final class VoiceClipPlayer: NSObject, AVAudioPlayerDelegate {
 
     func play(_ data: Data, id: String) {
         stop()
-        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio, options: [.duckOthers])
-        try? AVAudioSession.sharedInstance().setActive(true)
-        player = try? AVAudioPlayer(data: data)
-        player?.volume = 1
-        player?.delegate = self
         playingID = id
-        isPlaying = player?.play() ?? false
+        isPlaying = true
+        Task { await beginPlaying(data: data, id: id) }
+    }
+
+    @MainActor
+    private func beginPlaying(data: Data, id: String) async {
+        guard let newPlayer = await Self.startPlaybackSession(data: data) else {
+            if playingID == id { isPlaying = false; playingID = nil }
+            return
+        }
+        guard playingID == id else { return }
+        newPlayer.volume = 1
+        newPlayer.delegate = self
+        player = newPlayer
+        isPlaying = newPlayer.play()
         if !isPlaying { playingID = nil }
+    }
+
+    /// تفعيل جلسة الصوت وإنشاء المشغّل يحجبان الخيط الذي يستدعيهما، لذا تُنفَّذ هذه العملية
+    /// خارج الخيط الرئيسي (تحذير SessionCore عند استدعائها من الخيط الرئيسي أثناء تفعيل الجلسة).
+    @concurrent
+    private nonisolated static func startPlaybackSession(data: Data) async -> AVAudioPlayer? {
+        let session = AVAudioSession.sharedInstance()
+        try? session.setCategory(.playback, mode: .spokenAudio, options: [.duckOthers])
+        if #available(iOS 27, *) {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                session.activate(options: []) { _, _ in continuation.resume() }
+            }
+        } else {
+            try? session.setActive(true)
+        }
+        return try? AVAudioPlayer(data: data)
     }
 
     func stop() {
@@ -169,7 +222,7 @@ final class FamiliarVoiceStore: NSObject, AVAudioPlayerDelegate {
     @ObservationIgnored private let soundsDirectory: URL
 
     /// المفتاح العام المستخدم عندما لا يوجد تسجيل خاص بالدواء.
-    static let generalKey = "general"
+    nonisolated static let generalKey = "general"
 
     override init() {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -185,7 +238,7 @@ final class FamiliarVoiceStore: NSObject, AVAudioPlayerDelegate {
 
     // MARK: - المفاتيح والمسارات
 
-    static func key(for medicationName: String) -> String {
+    nonisolated static func key(for medicationName: String) -> String {
         let normalized = DrugCatalog.normalizedKey(medicationName)
         let safe = normalized.unicodeScalars.map { scalar -> String in
             if CharacterSet.alphanumerics.contains(scalar) { return String(scalar) }
@@ -265,7 +318,7 @@ final class FamiliarVoiceStore: NSObject, AVAudioPlayerDelegate {
     // MARK: - الكتابة
 
     func saveVoice(_ data: Data, for medicationName: String?, caregiverName: String?) {
-        let key = medicationName.map(Self.key(for:)) ?? Self.generalKey
+        let key = medicationName.map { Self.key(for: $0) } ?? Self.generalKey
         try? data.write(to: audioURL(key), options: .atomic)
         if let caregiverName, let meta = try? JSONEncoder().encode(Meta(caregiverName: caregiverName)) {
             try? meta.write(to: metaURL(key), options: .atomic)
@@ -280,13 +333,13 @@ final class FamiliarVoiceStore: NSObject, AVAudioPlayerDelegate {
     }
 
     func saveFacePhoto(_ data: Data, for medicationName: String?) {
-        let key = medicationName.map(Self.key(for:)) ?? Self.generalKey
+        let key = medicationName.map { Self.key(for: $0) } ?? Self.generalKey
         try? data.write(to: faceURL(key), options: .atomic)
         version += 1
     }
 
     func deleteVoice(for medicationName: String?) {
-        let key = medicationName.map(Self.key(for:)) ?? Self.generalKey
+        let key = medicationName.map { Self.key(for: $0) } ?? Self.generalKey
         try? FileManager.default.removeItem(at: audioURL(key))
         try? FileManager.default.removeItem(at: soundURL(key))
         version += 1
@@ -300,16 +353,20 @@ final class FamiliarVoiceStore: NSObject, AVAudioPlayerDelegate {
     // MARK: - التسجيل من هاتف المريض
 
     func startRecording(for medicationName: String?) {
-        let key = medicationName.map(Self.key(for:)) ?? Self.generalKey
+        let key = medicationName.map { Self.key(for: $0) } ?? Self.generalKey
         let session = AVAudioSession.sharedInstance()
-        session.requestRecordPermission { [weak self] granted in
-            DispatchQueue.main.async {
-                guard let self, granted else { return }
+        AVAudioApplication.requestRecordPermission { [weak self] granted in
+            guard let self, granted else { return }
+            // تهيئة جلسة الصوت تُحجب على خيط الصوت كي لا تُجمَّد الواجهة.
+            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
                 try? session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker])
                 try? session.setActive(true)
-                self.recorder = try? AVAudioRecorder(url: self.audioURL(key), settings: VoiceClipRecorder.recordingSettings)
-                self.recorder?.record(forDuration: 20)
-                self.isRecording = self.recorder?.isRecording ?? false
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    self.recorder = try? AVAudioRecorder(url: self.audioURL(key), settings: VoiceClipRecorder.recordingSettings)
+                    self.recorder?.record(forDuration: 20)
+                    self.isRecording = self.recorder?.isRecording ?? false
+                }
             }
         }
     }
@@ -318,7 +375,7 @@ final class FamiliarVoiceStore: NSObject, AVAudioPlayerDelegate {
         recorder?.stop()
         recorder = nil
         isRecording = false
-        let key = medicationName.map(Self.key(for:)) ?? Self.generalKey
+        let key = medicationName.map { Self.key(for: $0) } ?? Self.generalKey
         if let caregiverName, let meta = try? JSONEncoder().encode(Meta(caregiverName: caregiverName)) {
             try? meta.write(to: metaURL(key), options: .atomic)
         }
@@ -335,13 +392,37 @@ final class FamiliarVoiceStore: NSObject, AVAudioPlayerDelegate {
         let url = audioURL(key)
         guard FileManager.default.fileExists(atPath: url.path) else { return false }
         stop()
-        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio, options: [.duckOthers])
-        try? AVAudioSession.sharedInstance().setActive(true)
-        player = try? AVAudioPlayer(contentsOf: url)
-        player?.volume = 1
-        player?.delegate = self
-        isPlaying = player?.play() ?? false
-        return isPlaying
+        isPlaying = true
+        Task { await beginPlaying(url: url) }
+        return true
+    }
+
+    @MainActor
+    private func beginPlaying(url: URL) async {
+        guard let newPlayer = await Self.startPlaybackSession(url: url) else {
+            isPlaying = false
+            return
+        }
+        newPlayer.volume = 1
+        newPlayer.delegate = self
+        player = newPlayer
+        isPlaying = newPlayer.play()
+    }
+
+    /// تفعيل جلسة الصوت وإنشاء المشغّل يحجبان الخيط الذي يستدعيهما، لذا تُنفَّذ هذه العملية
+    /// خارج الخيط الرئيسي (تحذير SessionCore عند استدعائها من الخيط الرئيسي أثناء تفعيل الجلسة).
+    @concurrent
+    private nonisolated static func startPlaybackSession(url: URL) async -> AVAudioPlayer? {
+        let session = AVAudioSession.sharedInstance()
+        try? session.setCategory(.playback, mode: .spokenAudio, options: [.duckOthers])
+        if #available(iOS 27, *) {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                session.activate(options: []) { _, _ in continuation.resume() }
+            }
+        } else {
+            try? session.setActive(true)
+        }
+        return try? AVAudioPlayer(contentsOf: url)
     }
 
     func stop() {

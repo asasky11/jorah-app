@@ -34,18 +34,37 @@ final class ReturnHomeMediaStore: NSObject {
     // MARK: - التسجيل
 
     func startRecording() {
-        let session = AVAudioSession.sharedInstance()
-        try? session.setCategory(.playAndRecord, mode: .default)
-        try? session.setActive(true)
+        Task { await beginRecording() }
+    }
+
+    @MainActor
+    private func beginRecording() async {
         let settings: [String: Any] = [
             AVFormatIDKey: Int(kAudioFormatMPEG4AAC),
             AVSampleRateKey: 44100,
             AVNumberOfChannelsKey: 1,
             AVEncoderAudioQualityKey: AVAudioQuality.medium.rawValue
         ]
-        recorder = try? AVAudioRecorder(url: audioURL, settings: settings)
-        recorder?.record()
+        recorder = await Self.startRecordingSession(url: audioURL, settings: settings)
         isRecording = recorder != nil
+    }
+
+    /// تفعيل جلسة الصوت وبدء التسجيل يحجبان الخيط الذي يستدعيهما، لذا تُنفَّذ هذه العملية
+    /// خارج الخيط الرئيسي (تحذير SessionCore عند استدعائها من الخيط الرئيسي أثناء تفعيل الجلسة).
+    @concurrent
+    private nonisolated static func startRecordingSession(url: URL, settings: [String: Any]) async -> AVAudioRecorder? {
+        let session = AVAudioSession.sharedInstance()
+        try? session.setCategory(.playAndRecord, mode: .default)
+        if #available(iOS 27, *) {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                session.activate(options: []) { _, _ in continuation.resume() }
+            }
+        } else {
+            try? session.setActive(true)
+        }
+        guard let recorder = try? AVAudioRecorder(url: url, settings: settings) else { return nil }
+        recorder.record()
+        return recorder
     }
 
     func stopRecording() {
@@ -64,12 +83,34 @@ final class ReturnHomeMediaStore: NSObject {
 
     func play() {
         guard hasRecording else { return }
+        Task { await beginPlaying() }
+    }
+
+    @MainActor
+    private func beginPlaying() async {
+        guard let newPlayer = await Self.startPlaybackSession(url: audioURL) else {
+            isPlaying = false
+            return
+        }
+        newPlayer.delegate = self
+        player = newPlayer
+        isPlaying = newPlayer.play()
+    }
+
+    /// تفعيل جلسة الصوت وإنشاء المشغّل يحجبان الخيط الذي يستدعيهما، لذا تُنفَّذ هذه العملية
+    /// خارج الخيط الرئيسي (تحذير SessionCore عند استدعائها من الخيط الرئيسي أثناء تفعيل الجلسة).
+    @concurrent
+    private nonisolated static func startPlaybackSession(url: URL) async -> AVAudioPlayer? {
         let session = AVAudioSession.sharedInstance()
         try? session.setCategory(.playback, mode: .default, options: [.duckOthers])
-        try? session.setActive(true)
-        player = try? AVAudioPlayer(contentsOf: audioURL)
-        player?.delegate = self
-        isPlaying = player?.play() ?? false
+        if #available(iOS 27, *) {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                session.activate(options: []) { _, _ in continuation.resume() }
+            }
+        } else {
+            try? session.setActive(true)
+        }
+        return try? AVAudioPlayer(contentsOf: url)
     }
 
     func stopPlaying() {

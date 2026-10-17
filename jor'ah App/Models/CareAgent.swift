@@ -46,11 +46,18 @@ enum CareAgent {
     }
 
     /// سمات صوتية بسيطة من التسجيل، تساعد على تقدير النبرة.
-    struct AudioFeatures: Equatable {
+    nonisolated struct AudioFeatures: Equatable {
         var duration: TimeInterval = 0
         /// متوسط شدة الصوت بالديسيبل (قيم سالبة؛ الأعلى أعلى صوتاً).
         var averagePower: Float = -40
         var peakPower: Float = -20
+
+        /// مكتوبة يدوياً: الاشتقاق التلقائي لتوافق Equatable لا يرث nonisolated من النوع
+        /// عندما يكون العزل الافتراضي للمشروع MainActor، فيبقى معزولاً خطأً ويفشل عند استخدامه
+        /// من سياق غير معزول (كمقارنة ObservationTracked في SpeechTranscriber).
+        nonisolated static func == (lhs: AudioFeatures, rhs: AudioFeatures) -> Bool {
+            lhs.duration == rhs.duration && lhs.averagePower == rhs.averagePower && lhs.peakPower == rhs.peakPower
+        }
     }
 
     /// ما يحتاجه الوكيل من سياق اليوم ليجيب ويحلل.

@@ -671,8 +671,11 @@ struct ContentView: View {
         }
         .onChange(of: scenePhase, initial: true) { _, phase in
             guard phase == .active else { return }
+            // بطاقة الحساب تعكس الجلسة السحابية الفعلية لا علامة «ضيف» قديمة.
+            auth.reconcileWithCloudSession()
             // تمديد جداول الأدوية المتكررة حتى تغطي الأسبوعين القادمين دائماً.
             homeModel.extendSchedulesIfNeeded()
+
 
             // تأخير متعمَّد: صلاحيات النظام (الإشعارات والموقع) تُطلَب تلقائياً في أول ثوانٍ من الإقلاع،
 

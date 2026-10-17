@@ -183,8 +183,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         setReady(true);
         return;
       }
-      onAuthStateChanged(auth, (user) => {
+      onAuthStateChanged(auth, async (user) => {
         if (user) {
+          // جلسة حقيقية قائمة: علامة «ضيف» القديمة لا يجوز أن تطغى عليها، فتُمسح هنا أيضاً.
+          await AsyncStorage.removeItem(GUEST_KEY).catch(() => {});
           setAccount({
             uid: user.uid,
             email: user.email,
@@ -192,10 +194,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             isGuest: false,
           });
         } else {
-          setAccount(guest === '1' ? { uid: null, email: null, displayName: 'ضيف', isGuest: true } : null);
+          // تُقرأ العلامة وقت الحدث لا وقت الإقلاع، حتى لا يعود الحساب «ضيفاً» بعد تسجيل خروج حقيقي.
+          const isGuestNow = (await AsyncStorage.getItem(GUEST_KEY).catch(() => null)) === '1';
+          setAccount(isGuestNow ? { uid: null, email: null, displayName: 'ضيف', isGuest: true } : null);
         }
         setReady(true);
       });
+
     })();
   }, []);
 
