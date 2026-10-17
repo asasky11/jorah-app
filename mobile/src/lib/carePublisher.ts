@@ -4,6 +4,7 @@ import { useEffect, useRef } from 'react';
 import { db } from './firebase';
 import { isoDate, type MedicalProfile, type ReminderItem } from './model';
 import { useStore } from './store';
+import { useHealthConnect } from './healthConnect';
 import { buildHealthSummary, useVitals } from './vitals';
 
 /**
@@ -49,6 +50,7 @@ const equivalenceKey = (summary: PublishedSummary) =>
 export function useCarePublisher(): void {
   const { account, snapshot, settings, owner } = useStore();
   const { entries } = useVitals(owner);
+  const { snapshot: healthSnapshot } = useHealthConnect();
   const uid = account?.uid ?? null;
   const patientName = (snapshot.profile?.name?.trim() || account?.displayName || 'المريض').slice(0, 80);
   const lastKey = useRef<string | null>(null);
@@ -81,7 +83,7 @@ export function useCarePublisher(): void {
   useEffect(() => {
     if (!db || !uid) return;
     const database = db;
-    const summary = buildHealthSummary(entries, settings.shareHealthWithCaregivers);
+    const summary = buildHealthSummary(entries, settings.shareHealthWithCaregivers, healthSnapshot);
     const reference = doc(database, 'users', uid, 'health', 'latest');
     (async () => {
       try {
@@ -89,8 +91,11 @@ export function useCarePublisher(): void {
           if (!settings.shareHealthWithCaregivers) await deleteDoc(reference).catch(() => {});
           return;
         }
+        // استبدال كامل (دون دمج) كما في iOS حتى تختفي القيم التي لم تعد متوفرة.
+        const { heartRateAt, ...numbers } = summary;
         await setDoc(reference, {
-          ...(summary.bloodPressure ? { systolic: summary.bloodPressure.systolic, diastolic: summary.bloodPressure.diastolic } : {}),
+          ...numbers,
+          ...(heartRateAt ? { heartRateAt: new Date(heartRateAt) } : {}),
           patientName,
           updatedAt: serverTimestamp(),
         });
@@ -98,5 +103,5 @@ export function useCarePublisher(): void {
         console.warn('تعذر نشر الملخص الصحي:', error);
       }
     })();
-  }, [uid, entries, settings.shareHealthWithCaregivers, patientName]);
+  }, [uid, entries, settings.shareHealthWithCaregivers, patientName, healthSnapshot]);
 }

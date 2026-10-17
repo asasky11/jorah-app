@@ -3,6 +3,7 @@ import { ActivityIndicator, Linking, Platform, Pressable, View } from 'react-nat
 import MapView, { Circle, Marker, PROVIDER_GOOGLE, type MapPressEvent, type Region } from 'react-native-maps';
 
 import { Ionicons, T } from '@/components/ui';
+import { canShowEmbeddedMap } from '@/lib/maps';
 import { formatDistance } from '@/lib/safeZone';
 import { distanceMeters, mapsLink, type GeoPoint } from '@/lib/model';
 import { metrics, useColors } from '@/theme';
@@ -55,7 +56,7 @@ export function MapOrFallback(props: MapOrFallbackProps) {
   const fallback = <TextualFallback {...props} height={height} />;
   return (
     <View style={{ gap: 8 }}>
-      {Platform.OS === 'web' || !center ? (
+      {!canShowEmbeddedMap() || !center ? (
         fallback
       ) : (
         <MapErrorBoundary fallback={fallback}>

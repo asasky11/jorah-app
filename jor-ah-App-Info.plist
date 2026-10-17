@@ -2,12 +2,18 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-	<key>UIBackgroundModes</key>
-	<array>
-		<string>location</string>
-	</array>
 	<key>CFBundleURLTypes</key>
 	<array>
+		<dict>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>CFBundleURLName</key>
+			<string>Jorah Invite Link</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>jorah</string>
+			</array>
+		</dict>
 		<dict>
 			<key>CFBundleTypeRole</key>
 			<string>Editor</string>
@@ -15,9 +21,34 @@
 			<string>Google Sign-In</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
-				<string>com.googleusercontent.apps.245245584150-hbabpmeco6v7pverde4plgco7k9vhhqd</string>
+				<string>com.googleusercontent.apps.971411962242-ceev0a3n10l9i83vlikcgp5n9308flq3</string>
 			</array>
 		</dict>
+	</array>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>يضيف جرعة مواعيدك الطبية إلى تقويم iPhone ويحدّثها أو يحذفها عند تغييرها في التطبيق، عند تفعيل ربط التقويم من الإعدادات.</string>
+	<key>NSCalendarsUsageDescription</key>
+	<string>يضيف جرعة مواعيدك الطبية إلى تقويم iPhone ويحدّثها عند تغييرها في التطبيق.</string>
+	<key>NSLocationTemporaryUsageDescriptionDictionary</key>
+	<dict>
+		<key>SafeZone</key>
+		<string>الموقع الدقيق لازم لرصد خروج المريض من النطاق الآمن وإرشاده إلى المنزل وإرسال موقعه الصحيح إلى مقدم الرعاية.</string>
+	</dict>
+	<key>NSFaceIDUsageDescription</key>
+	<string>يستخدم جرعة Face ID لفتح التطبيق وحماية أدويتك وبياناتك الصحية عند تفعيل قفل التطبيق من الإعدادات.</string>
+	<key>NSHealthShareUsageDescription</key>
+	<string>يقرأ تطبيق جرعة من تطبيق صحتي بيانات Apple Watch (نبض القلب، أكسجين الدم، تخطيط القلب، النوم، الانتباه الذهني، تتبع الدورة، والعلامات الحيوية) لعرضها لك ولمقدم الرعاية إلى جانب الأدوية والمواعيد.</string>
+	<key>NSHealthUpdateUsageDescription</key>
+	<string>لا يكتب جرعة أي بيانات إلى تطبيق صحتي حالياً؛ يُطلب هذا الإذن فقط إن اخترت لاحقاً تسجيل الأدوية فيه.</string>
+	<key>CFBundleAllowMixedLocalizations</key>
+	<false/>
+	<key>LSApplicationQueriesSchemes</key>
+	<array>
+		<string>comgooglemaps</string>
+	</array>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>location</string>
 	</array>
 </dict>
 </plist>

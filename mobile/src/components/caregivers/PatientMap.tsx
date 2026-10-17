@@ -1,10 +1,11 @@
 import * as Linking from 'expo-linking';
 import { Component, useEffect, useRef, type ReactNode } from 'react';
-import { ActivityIndicator, Platform, Pressable, View } from 'react-native';
+import { ActivityIndicator, Pressable, View } from 'react-native';
 import MapView, { Circle, Marker, PROVIDER_GOOGLE } from 'react-native-maps';
 
 import { Ionicons, T } from '@/components/ui';
 import type { SharedLocation } from '@/lib/careShare';
+import { canShowEmbeddedMap } from '@/lib/maps';
 import { mapsLink } from '@/lib/model';
 import { metrics, useColors } from '@/theme';
 
@@ -31,7 +32,7 @@ export function PatientMap({ location, isSharingPaused, patientName }: { locatio
     <View style={{ height: 300, alignItems: 'center', justifyContent: 'center', gap: 8, padding: 20, backgroundColor: colors.field }}>
       <Ionicons name="map-outline" size={32} color={colors.textSecondary} />
       <T size={13} color={colors.textSecondary} center>
-        تعذّر عرض الخريطة على هذا الجهاز. استخدم الرابط أدناه لعرض الموقع.
+        الخريطة المدمجة غير متاحة في هذا الإصدار. استخدم الرابط أدناه لعرض الموقع في خرائط Google.
       </T>
     </View>
   );
@@ -39,7 +40,7 @@ export function PatientMap({ location, isSharingPaused, patientName }: { locatio
   return (
     <View style={{ gap: 8 }}>
       <View style={{ height: 300, borderRadius: metrics.cardRadius, overflow: 'hidden', borderWidth: 1, borderColor: colors.cardBorder, backgroundColor: colors.field }}>
-        {Platform.OS === 'web' ? fallback : <MapErrorBoundary fallback={fallback}>{<LiveMap location={location} tint={tint} />}</MapErrorBoundary>}
+        {!canShowEmbeddedMap() ? fallback : <MapErrorBoundary fallback={fallback}>{<LiveMap location={location} tint={tint} />}</MapErrorBoundary>}
         {location === null && (
           <View pointerEvents="none" style={{ position: 'absolute', top: 0, bottom: 0, start: 0, end: 0, alignItems: 'center', justifyContent: 'center' }}>
             <View style={{ padding: 16, borderRadius: 14, backgroundColor: colors.card, alignItems: 'center', gap: 8 }}>

@@ -2,103 +2,215 @@ import SwiftUI
 import CoreImage
 import CoreImage.CIFilterBuiltins
 
-/// نافذة مركزية تعرض رمز الربط كـ QR ونص، مع نسخه أو مشاركة رابط الدعوة.
-struct InviteWindow: View {
+/// نافذة موحّدة لمشاركة رمز الربط: تبويبا QR والرابط السريع، صلاحية الشريك، وحالة الانتظار.
+/// تُستخدم لإنشاء رمز جديد (زر «رمز الربط») ولعرض رمز دعوة منشأ مسبقاً (بعد «إضافة شخص»).
+struct ShareAndLinkWindow: View {
     let invite: InviteCode
     let patientName: String
+    /// يسمح بتغيير الصلاحية فتُنشأ دعوة جديدة بها؛ بلا دالة تُعرض الصلاحية للقراءة فقط (دعوة مُسندة مسبقاً لشخص بعينه).
+    var onRoleChange: ((CaregiverRole) -> Void)? = nil
     let onDismiss: () -> Void
 
-    @State private var qrImage: Image?
-    @State private var didCopy = false
-
     private var shareMessage: String {
-        "انضم لمتابعة رعاية \(patientName) في تطبيق جرعة.\nرمز الربط: \(invite.code)\n\(invite.link)"
+        "انضم لمتابعة رعاية \(patientName) في تطبيق جرعة.\nالصلاحية: \(invite.role.title).\nالرابط صالح لعشر دقائق ولمرة واحدة:\n\(invite.link)"
     }
 
     var body: some View {
         VStack(spacing: 0) {
-            ModalHeader(title: "رمز الربط", onCancel: onDismiss)
+            ModalHeader(title: "مشاركة الحساب والربط", onCancel: onDismiss)
 
-            VStack(spacing: 18) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .fill(.white)
-                    if let qrImage {
-                        qrImage
-                            .interpolation(.none)
-                            .resizable()
-                            .scaledToFit()
-                            .padding(12)
-                    } else {
-                        ProgressView()
+            FitOrScroll {
+                VStack(spacing: 18) {
+                    VStack(spacing: 6) {
+                        Text("اربط حسابك بشريك رعاية")
+                            .font(.title3.weight(.bold))
+                            .foregroundStyle(JorahColor.textPrimary)
+                        Text("امسح الرمز أو شارك الرابط لربط حساب شريك الرعاية فوراً ومزامنة الجرعات والمواعيد. يمكنك تكرار هذا لربط أكثر من شخص (كل قريب برمز منفصل).")
+                            .font(.footnote)
+                            .foregroundStyle(JorahColor.textSecondary)
+                            .multilineTextAlignment(.center)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
-                }
-                .frame(width: 220, height: 220)
-                .accessibilityLabel("رمز QR للدعوة")
 
-                VStack(spacing: 6) {
-                    Text(formattedCode)
-                        .font(.system(size: 30, weight: .bold, design: .monospaced))
-                        .foregroundStyle(JorahColor.textPrimary)
-                        .tracking(2)
-                    Text("صالح حتى \(Text(invite.expiresAt, format: .dateTime.weekday(.wide).hour().minute()))")
-                        .font(.footnote)
-                        .foregroundStyle(JorahColor.textSecondary)
-                }
+                    InviteShareTabs(invite: invite)
 
-                Text("اطلب من قريبك فتح تطبيق جرعة واختيار «الانضمام كشريك رعاية» ثم مسح الرمز أو كتابته.")
-                    .font(.footnote)
-                    .foregroundStyle(JorahColor.textSecondary)
-                    .multilineTextAlignment(.center)
-
-                HStack(spacing: 10) {
-                    Button {
-                        copyCode()
-                    } label: {
-                        Label(didCopy ? "تم النسخ" : "نسخ الرمز", systemImage: didCopy ? "checkmark" : "doc.on.doc")
-                            .font(.headline)
-                            .foregroundStyle(didCopy ? JorahColor.success : JorahColor.textPrimary)
-                            .frame(maxWidth: .infinity)
-                            .frame(height: 48)
-                            .background(
-                                RoundedRectangle(cornerRadius: JorahMetrics.innerCornerRadius, style: .continuous)
-                                    .strokeBorder(Color.primary.opacity(0.2), lineWidth: 1)
-                            )
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.pressable)
+                    roleRow
 
                     ShareLink(item: shareMessage) {
-                        Label("مشاركة الرابط", systemImage: "square.and.arrow.up")
+                        Label("إرسال رابط دعوة", systemImage: "paperplane.fill")
                             .font(.headline)
                             .foregroundStyle(.white)
                             .frame(maxWidth: .infinity)
-                            .frame(height: 48)
-                            .background(JorahColor.success, in: RoundedRectangle(cornerRadius: JorahMetrics.innerCornerRadius, style: .continuous))
+                            .frame(height: 54)
+                            .background(JorahColor.success, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                     }
                     .buttonStyle(.pressable)
+
+                    Label("في انتظار مسح الرمز أو قبول الدعوة…", systemImage: "hourglass")
+                        .font(.footnote)
+                        .foregroundStyle(JorahColor.textSecondary)
+                }
+                .padding(JorahMetrics.screenMargin)
+            }
+        }
+    }
+
+    /// صلاحية الشريك: قائمة قابلة للتغيير عند إنشاء رمز جديد، أو تسمية للقراءة فقط عند مشاركة دعوة شخص مُحدَّد مسبقاً.
+    @ViewBuilder
+    private var roleRow: some View {
+        if let onRoleChange {
+            Menu {
+                ForEach(CaregiverRole.allCases) { role in
+                    Button {
+                        onRoleChange(role)
+                    } label: {
+                        Label(role.title, systemImage: role.symbolName)
+                    }
+                }
+            } label: {
+                roleRowLabel(showsChevron: true)
+            }
+            .buttonStyle(.pressable)
+        } else {
+            roleRowLabel(showsChevron: false)
+        }
+    }
+
+    private func roleRowLabel(showsChevron: Bool) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: invite.role.symbolName)
+                .foregroundStyle(JorahColor.textSecondary)
+                .frame(width: 24)
+            Text("صلاحية الشريك: \(invite.role.shortTitle)")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(JorahColor.textPrimary)
+            Spacer()
+            if showsChevron {
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(JorahColor.textSecondary)
+            }
+        }
+        .padding(.horizontal, 14)
+        .frame(height: 64)
+        .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: JorahMetrics.innerCornerRadius, style: .continuous))
+    }
+}
+
+/// محتوى مشاركة الدعوة القابل لإعادة الاستخدام: تبويبا QR والرابط السريع مع عدّاد تنازلي حي لصلاحية الرمز.
+struct InviteShareTabs: View {
+    let invite: InviteCode
+
+    private enum Tab { case qr, link }
+
+    @State private var selectedTab: Tab = .qr
+    @State private var qrImage: Image?
+
+    var body: some View {
+        VStack(spacing: 14) {
+            Picker("", selection: $selectedTab) {
+                Label("رمز الاستجابة QR", systemImage: "qrcode").tag(Tab.qr)
+                Label("الرابط السريع", systemImage: "link").tag(Tab.link)
+            }
+            .pickerStyle(.segmented)
+            .labelStyle(.titleAndIcon)
+
+            Group {
+                switch selectedTab {
+                case .qr: qrContent
+                case .link: linkContent
                 }
             }
-            .padding(JorahMetrics.screenMargin)
+            .frame(minHeight: 220)
+
+            TimelineView(.periodic(from: .now, by: 1)) { context in
+                let remaining = max(0, invite.expiresAt.timeIntervalSince(context.date))
+                countdownLabel(remaining: remaining)
+            }
         }
         .task(id: invite.code) {
             qrImage = QRCodeGenerator.image(for: invite.link)
         }
     }
 
-    /// يقسم الرمز إلى مجموعتين لتسهيل القراءة: ABC 123.
-    private var formattedCode: String {
-        let code = invite.code
-        guard code.count == 6 else { return code }
-        return code.prefix(3) + " " + code.suffix(3)
+    private var qrContent: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(.white)
+            if let qrImage {
+                qrImage
+                    .interpolation(.none)
+                    .resizable()
+                    .scaledToFit()
+                    .padding(12)
+            } else {
+                ProgressView()
+            }
+        }
+        .frame(width: 220, height: 220)
+        .frame(maxWidth: .infinity)
+        .accessibilityLabel("رمز QR للدعوة")
     }
 
-    private func copyCode() {
+    private var linkContent: some View {
+        VStack(spacing: 12) {
+            Text(invite.link)
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(JorahColor.textPrimary)
+                .environment(\.layoutDirection, .leftToRight)
+                .multilineTextAlignment(.center)
+                .lineLimit(3)
+                .truncationMode(.middle)
+                .padding(14)
+                .frame(maxWidth: .infinity)
+                .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: JorahMetrics.innerCornerRadius, style: .continuous))
+            CopyLinkButton(link: invite.link)
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private func countdownLabel(remaining: TimeInterval) -> some View {
+        let isExpired = remaining <= 0
+        let total = Int(remaining.rounded(.up))
+        let text = isExpired
+            ? "انتهت صلاحية الرمز. أنشئ رمزاً جديداً."
+            : "تنتهي صلاحية الرمز خلال \(String(format: "%02d:%02d", total / 60, total % 60))"
+        return Label(text, systemImage: "hourglass")
+            .font(.footnote.weight(.semibold))
+            .foregroundStyle(isExpired ? JorahColor.alert : JorahColor.textSecondary)
+    }
+}
+
+/// زر نسخ الرابط مع تأكيد مرئي مؤقت.
+private struct CopyLinkButton: View {
+    let link: String
+
+    @State private var didCopy = false
+
+    var body: some View {
+        Button {
+            copy()
+        } label: {
+            Label(didCopy ? "تم نسخ الرابط" : "نسخ الرابط", systemImage: didCopy ? "checkmark" : "doc.on.doc")
+                .font(.headline)
+                .foregroundStyle(didCopy ? JorahColor.success : JorahColor.textPrimary)
+                .frame(maxWidth: .infinity)
+                .frame(height: 48)
+                .background(
+                    RoundedRectangle(cornerRadius: JorahMetrics.innerCornerRadius, style: .continuous)
+                        .strokeBorder(Color.primary.opacity(0.2), lineWidth: 1)
+                )
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.pressable)
+    }
+
+    private func copy() {
         #if canImport(UIKit)
-        UIPasteboard.general.string = invite.code
+        UIPasteboard.general.string = link
         #elseif canImport(AppKit)
         NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(invite.code, forType: .string)
+        NSPasteboard.general.setString(link, forType: .string)
         #endif
         withAnimation(.spring(duration: 0.25)) { didCopy = true }
     }
@@ -122,7 +234,7 @@ enum QRCodeGenerator {
     ZStack {
         JorahColor.background.ignoresSafeArea()
         CenteredModalContainer(onDismiss: {}) {
-            InviteWindow(invite: InviteCode.generate(), patientName: "عبدالله", onDismiss: {})
+            ShareAndLinkWindow(invite: InviteCode.generate(), patientName: "عبدالله", onRoleChange: { _ in }, onDismiss: {})
         }
     }
     .environment(\.layoutDirection, .rightToLeft)

@@ -5,14 +5,24 @@ import SwiftUI
 struct MedicationDetailsView: View {
     let model: HomeModel
     let medicationName: String
+    /// سياق المريض (الروتين والأمراض) للاقتراح الذكي عند تعديل الجدولة.
+    var profile: MedicalProfile? = nil
+    /// أسماء شركاء الرعاية لاختيار صاحب الصوت في المنبه العاطفي.
+    var caregiverNames: [String] = []
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(FamiliarVoiceStore.self) private var familiarVoice: FamiliarVoiceStore?
+
 
     @State private var isEditing = false
     @State private var isRefilling = false
+    @State private var isRescheduling = false
     @State private var isConfirmingDelete = false
+    /// جرعة معلّقة يُغيَّر وقتها وحدها من سجل الجرعات.
+    @State private var doseBeingMoved: ReminderItem?
 
-    private var isShowingWindow: Bool { isEditing || isRefilling }
+    private var isShowingWindow: Bool { isEditing || isRefilling || isRescheduling || doseBeingMoved != nil }
+
 
     var body: some View {
         ZStack {
@@ -26,11 +36,20 @@ struct MedicationDetailsView: View {
 
                         StockCard(info: info) { isRefilling = true }
 
-                        ScheduleCard(info: info, doses: doses)
+                        ScheduleCard(info: info, schedule: model.schedule(of: medicationName), doses: doses) { isRescheduling = true }
+
+
+                        if let familiarVoice {
+                            FamiliarVoiceCard(medicationName: medicationName, caregiverNames: caregiverNames, store: familiarVoice)
+                        }
+
+                        ClinicalProfileCard(info: info, otherMedicationNames: model.medications.map(\.name).filter { $0 != info.name })
+
 
                         AdherenceHistoryCard(history: model.adherenceHistory(of: medicationName))
 
-                        DoseLogCard(doses: doses, model: model)
+                        DoseLogCard(doses: doses, model: model) { doseBeingMoved = $0 }
+
                     }
                     .padding(.horizontal, JorahMetrics.screenMargin)
                     .padding(.top, 8)
@@ -61,7 +80,22 @@ struct MedicationDetailsView: View {
                 }, onDismiss: { isEditing = false })
             }
         }
+        .centeredModal(isPresented: $isRescheduling) {
+            if let info = model.medicationInfo(named: medicationName) {
+                RescheduleWindow(model: model, info: info, profile: profile, onSave: { schedule in
+                    model.reschedule(medicationNamed: medicationName, to: schedule)
+                    isRescheduling = false
+                }, onDismiss: { isRescheduling = false })
+            }
+        }
+        .centeredModal(item: $doseBeingMoved) { dose in
+            MoveDoseWindow(dose: dose, onSave: { newTime in
+                model.updateDoseTime(dose.id, to: newTime)
+                doseBeingMoved = nil
+            }, onDismiss: { doseBeingMoved = nil })
+        }
         .centeredModal(isPresented: $isRefilling) {
+
             if let info = model.medicationInfo(named: medicationName) {
                 RefillWindow(info: info, onSave: { updated in
                     model.updateMedication(updated)
@@ -167,12 +201,15 @@ private struct StockCard: View {
     }
 }
 
-/// التكرار والأوقات وتعليمات التناول.
+/// التكرار والأوقات وتعليمات التناول، مع زر تعديل الجدولة.
 private struct ScheduleCard: View {
     let info: MedicationInfo
+    let schedule: MedicationSchedule?
     let doses: [ReminderItem]
+    let onReschedule: () -> Void
 
-    private var distinctTimes: [Date] {
+    private var displayTimes: [Date] {
+        if let schedule { return schedule.displayTimes() }
         var seen: Set<String> = []
         return doses.filter { dose in
             let components = Calendar.current.dateComponents([.hour, .minute], from: dose.time)
@@ -180,24 +217,50 @@ private struct ScheduleCard: View {
         }.map(\.time)
     }
 
+    private var upcomingCount: Int { doses.filter { $0.status == .pending && $0.time > .now }.count }
+
     var body: some View {
-        FormCard(title: "التكرار والتعليمات", symbolName: "repeat", tint: JorahColor.warning) {
-            FormRow(symbolName: "clock", title: "أوقات الجرعات") {
-                HStack(spacing: 6) {
-                    ForEach(Array(distinctTimes.prefix(4).enumerated()), id: \.offset) { _, time in
-                        Text(time, format: .dateTime.hour().minute())
-                            .font(.caption.weight(.semibold))
-                            .monospacedDigit()
-                            .foregroundStyle(JorahColor.textPrimary)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
+        FormCard(title: "الجدول والتعليمات", symbolName: "repeat", tint: JorahColor.warning) {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 10) {
+                    Image(systemName: "clock")
+                        .font(.body)
+                        .foregroundStyle(JorahColor.textSecondary)
+                        .frame(width: 24)
+                    Text("أوقات الجرعات")
+                        .font(.body)
+                        .foregroundStyle(JorahColor.textPrimary)
+                    Spacer()
+                    Text(schedule?.summary ?? "—")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(JorahColor.warning)
+                }
+                // كل وقت مع أيقونة فترته (صباح، ظهر، مساء، ليل) ليُقرأ الجدول بلمحة.
+                ScrollView(.horizontal) {
+                    HStack(spacing: 6) {
+                        ForEach(Array(displayTimes.enumerated()), id: \.offset) { _, time in
+                            HStack(spacing: 4) {
+                                Image(systemName: DayPeriod(date: time).symbolName)
+                                    .font(.caption2)
+                                    .foregroundStyle(JorahColor.warning)
+                                Text(time, format: .dateTime.hour().minute())
+                                    .font(.caption.weight(.semibold))
+                                    .monospacedDigit()
+                                    .foregroundStyle(JorahColor.textPrimary)
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
                             .background(Color.primary.opacity(0.06), in: Capsule())
+                            .accessibilityLabel("\(DayPeriod(date: time).title) \(time.formatted(date: .omitted, time: .shortened))")
+                        }
                     }
                 }
+                .scrollIndicators(.hidden)
             }
+            .frame(minHeight: JorahMetrics.minTouchTarget)
             FormDivider()
-            FormRow(symbolName: "calendar", title: "الجرعات المجدولة") {
-                Text("\(doses.count) جرعة")
+            FormRow(symbolName: "calendar", title: "الجرعات القادمة") {
+                Text("\(upcomingCount) جرعة")
                     .font(.subheadline.weight(.semibold))
                     .monospacedDigit()
                     .foregroundStyle(JorahColor.textSecondary)
@@ -208,9 +271,28 @@ private struct ScheduleCard: View {
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(JorahColor.warning)
             }
+            if let endDate = info.courseEndDate {
+                FormDivider()
+                FormRow(symbolName: "calendar.badge.clock", title: "نهاية الكورس") {
+                    Text(endDate, format: .dateTime.day().month())
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(JorahColor.textSecondary)
+                }
+            }
+            Button(action: onReschedule) {
+                Label("تعديل الأوقات والتكرار", systemImage: "slider.horizontal.3")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(JorahColor.warning)
+                    .frame(maxWidth: .infinity)
+                    .frame(minHeight: JorahMetrics.minTouchTarget)
+                    .background(JorahColor.warning.opacity(0.12), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            }
+            .buttonStyle(.pressable)
+            .padding(.top, 10)
         }
     }
 }
+
 
 /// سجل الالتزام لآخر سبعة أيام: مربع لكل يوم بلون حالته.
 private struct AdherenceHistoryCard: View {
@@ -285,10 +367,13 @@ private struct LegendDot: View {
     }
 }
 
-/// سجل الجرعات: الأحدث أولاً، مع إجراءات سريعة للجرعات المعلّقة التي حان وقتها.
+/// سجل الجرعات: الأحدث أولاً، مع إجراءات سريعة للجرعات المعلّقة التي حان وقتها،
+/// وتغيير وقت أي جرعة قادمة وحدها من قائمتها.
 private struct DoseLogCard: View {
     let doses: [ReminderItem]
     let model: HomeModel
+    let onMove: (ReminderItem) -> Void
+
 
     private static let dayStyle = Date.FormatStyle(calendar: Calendar(identifier: .gregorian)).weekday(.abbreviated).day().month(.abbreviated)
 
@@ -314,14 +399,41 @@ private struct DoseLogCard: View {
                         IconButton(symbolName: "checkmark.circle.fill", label: "تم التناول", tint: JorahColor.success) {
                             model.markTaken(dose.id)
                         }
-                        IconButton(symbolName: "xmark.circle", label: "تخطي", tint: JorahColor.textSecondary) {
-                            model.skip(dose.id)
+                        Menu {
+                            ForEach(SnoozeOption.allCases) { option in
+                                Button("تأجيل \(option.title)", systemImage: "clock.arrow.circlepath") {
+                                    model.snooze(dose.id, minutes: option.minutes)
+                                }
+                            }
+                            Divider()
+                            Button("تخطي", systemImage: "xmark.circle", role: .destructive) {
+                                model.skip(dose.id)
+                            }
+                        } label: {
+                            Image(systemName: "ellipsis.circle")
+                                .font(.system(size: 18, weight: .semibold))
+                                .foregroundStyle(JorahColor.textSecondary)
+                                .frame(width: JorahMetrics.minTouchTarget, height: JorahMetrics.minTouchTarget)
+                                .contentShape(Rectangle())
                         }
+                        .accessibilityLabel("خيارات الجرعة")
+                    } else if dose.status == .pending {
+                        Menu {
+                            Button("تغيير وقت هذه الجرعة", systemImage: "clock.badge") { onMove(dose) }
+                            Button("تم التناول الآن", systemImage: "checkmark.circle") { model.markTaken(dose.id) }
+                        } label: {
+                            DoseStatusText(status: dose.status, isUpcoming: true)
+                        }
+                        .accessibilityHint("يعرض خيارات الجرعة القادمة")
                     } else {
                         DoseStatusText(status: dose.status, isUpcoming: dose.time > .now)
+                            .contextMenu {
+                                Button("إعادة إلى الانتظار", systemImage: "arrow.uturn.backward") { model.markPending(dose.id) }
+                            }
                     }
                 }
                 .frame(minHeight: JorahMetrics.minTouchTarget)
+
                 if index < recent.count - 1 { FormDivider() }
             }
         }
@@ -426,6 +538,7 @@ private struct MedicationEditorWindow: View {
                 VStack(spacing: JorahMetrics.cardSpacing) {
                     FormCard(title: LocalizedStringKey(info.name), symbolName: "pills.fill", tint: JorahColor.success) {
                         IconTextField(symbolName: "scalemass", placeholder: "الجرعة (مثال: قرص واحد بعد الأكل)", text: $dosage)
+                            .adaptiveTextDirection(for: dosage)
                         FormDivider()
                         FormRow(symbolName: "fork.knife", title: "طريقة التناول") {
                             Picker("طريقة التناول", selection: $instruction) {
@@ -560,4 +673,44 @@ private struct FormLabel: View {
     .environment(\.layoutDirection, .rightToLeft)
     .environment(\.locale, Locale(identifier: "ar"))
     .preferredColorScheme(.dark)
+}
+
+/// نافذة تغيير وقت جرعة قادمة واحدة (لا تمسّ بقية الجدول).
+private struct MoveDoseWindow: View {
+    let dose: ReminderItem
+    let onSave: (Date) -> Void
+    let onDismiss: () -> Void
+
+    @State private var time: Date
+
+    init(dose: ReminderItem, onSave: @escaping (Date) -> Void, onDismiss: @escaping () -> Void) {
+        self.dose = dose
+        self.onSave = onSave
+        self.onDismiss = onDismiss
+        _time = State(initialValue: dose.time)
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ModalHeader(title: "تغيير وقت الجرعة", onCancel: onDismiss)
+
+            VStack(spacing: JorahMetrics.cardSpacing) {
+                FormCard(title: LocalizedStringKey(dose.title), symbolName: "clock.badge", tint: JorahColor.warning) {
+                    DatePicker("الوقت الجديد", selection: $time, in: Date.now..., displayedComponents: [.date, .hourAndMinute])
+                        .frame(minHeight: JorahMetrics.minTouchTarget)
+                    Text("يغيّر هذه الجرعة فقط. لتعديل كل الأوقات استخدم «تعديل الأوقات والتكرار».")
+                        .font(.footnote)
+                        .foregroundStyle(JorahColor.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.top, 8)
+                }
+
+                PrimaryButton(title: "حفظ الوقت", symbolName: "checkmark", tint: JorahColor.success, height: 48) {
+                    onSave(time)
+                }
+            }
+            .padding(JorahMetrics.screenMargin)
+        }
+        .tint(JorahColor.tint)
+    }
 }

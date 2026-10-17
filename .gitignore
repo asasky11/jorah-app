@@ -1,0 +1,11 @@
+.DS_Store
+*.zip
+xcuserdata/
+DerivedData/
+mobile/node_modules/
+mobile/.expo/
+mobile/android/
+mobile/ios/
+mobile/.env
+mobile/google-services.json
+client_*.apps.googleusercontent.com*.plist

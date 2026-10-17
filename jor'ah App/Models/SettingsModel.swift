@@ -36,7 +36,7 @@ enum NotificationTone: String, Codable, CaseIterable, Identifiable, Equatable {
         case .gentleBell: "جرس خفيف"
         case .waterDrops: "قطرات ماء"
         case .softChime: "رنين هادئ"
-        case .familiarVoice: "صوت القريب المسجّل"
+        case .familiarVoice: "تنبيه منطوق بالعربية"
         }
     }
 
@@ -49,6 +49,27 @@ enum NotificationTone: String, Codable, CaseIterable, Identifiable, Equatable {
         case .familiarVoice: "waveform"
         }
     }
+}
+
+/// ملفات النغمات في حزمة التطبيق (مجلد Sounds) وسلوك النطق. معزولة عن الخيط الرئيسي لتُستخدم من مندوب الإشعارات.
+nonisolated extension NotificationTone {
+    /// اسم ملف النغمة في الحزمة، أو لا شيء للخيارات التي تعتمد صوت النظام.
+    var soundFileName: String? {
+        switch self {
+        case .gentleBell: "gentleBell.caf"
+        case .waterDrops: "waterDrops.caf"
+        case .softChime: "softChime.caf"
+        case .system, .familiarVoice: nil
+        }
+    }
+
+    /// رابط ملف النغمة إن كان مضمّناً في الحزمة.
+    var soundFileURL: URL? {
+        soundFileName.flatMap { Bundle.main.url(forResource: $0, withExtension: nil) }
+    }
+
+    /// هل يُقرأ نص التذكير بصوت عربي مسموع عند وصوله والتطبيق مفتوح؟
+    var speaksReminderAloud: Bool { self == .familiarVoice }
 }
 
 /// تفضيلات التطبيق القابلة للحفظ.
@@ -70,6 +91,16 @@ struct AppSettings: Codable, Equatable {
     var homeAddress = ""
     /// إشعارات مساعد الرعاية الذكي عن الأنماط والتغييرات وملخص الحالة.
     var assistantNotifications = true
+    /// إرسال موقع المريض تلقائياً عبر السحاب إلى شركاء الرعاية المرتبطين بالتطبيق.
+    var shareLocationWithCaregivers = true
+    /// ثيم وإعلان المناسبات التوعوية (شهر سرطان الثدي، اليوم العالمي للسكري…).
+    var awarenessCampaigns = true
+    /// رفع ملخص مؤشرات Apple Watch (النبض، الأكسجين، النوم) إلى شركاء الرعاية المرتبطين. معطّل افتراضياً لحساسية البيانات.
+    var shareHealthWithCaregivers = false
+    /// تذكيرات شرب الماء مع رسائل توعية، موزّعة بين الاستيقاظ والنوم.
+    var waterReminders = false
+    /// الفاصل بين تذكيرات الماء بالساعات (٢ أو ٣ أو ٤).
+    var waterIntervalHours = 2
 
     init() {}
 
@@ -92,6 +123,11 @@ struct AppSettings: Codable, Equatable {
         iCloudBackup = try container.decodeIfPresent(Bool.self, forKey: .iCloudBackup) ?? defaults.iCloudBackup
         homeAddress = try container.decodeIfPresent(String.self, forKey: .homeAddress) ?? defaults.homeAddress
         assistantNotifications = try container.decodeIfPresent(Bool.self, forKey: .assistantNotifications) ?? defaults.assistantNotifications
+        shareLocationWithCaregivers = try container.decodeIfPresent(Bool.self, forKey: .shareLocationWithCaregivers) ?? defaults.shareLocationWithCaregivers
+        awarenessCampaigns = try container.decodeIfPresent(Bool.self, forKey: .awarenessCampaigns) ?? defaults.awarenessCampaigns
+        shareHealthWithCaregivers = try container.decodeIfPresent(Bool.self, forKey: .shareHealthWithCaregivers) ?? defaults.shareHealthWithCaregivers
+        waterReminders = try container.decodeIfPresent(Bool.self, forKey: .waterReminders) ?? defaults.waterReminders
+        waterIntervalHours = try container.decodeIfPresent(Int.self, forKey: .waterIntervalHours) ?? defaults.waterIntervalHours
     }
 }
 

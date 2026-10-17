@@ -1,4 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import Constants from 'expo-constants';
 import { Alert, Linking, Platform } from 'react-native';
 
 /**
@@ -7,6 +8,21 @@ import { Alert, Linking, Platform } from 'react-native';
  * على أندرويد لا توجد خرائط Apple؛ المتاح: خرائط Google وWaze. تُستخدم روابط الويب العامة
  * لأن أندرويد يفتحها في التطبيق المثبت تلقائياً ويتراجع إلى المتصفح إن لم يكن مثبتاً.
  */
+
+// MARK: - الخريطة المدمجة
+
+/**
+ * هل يمكن عرض خريطة مدمجة (MapView) على هذا الجهاز؟
+ * على أندرويد تحتاج خرائط Google مفتاح `GOOGLE_MAPS_API_KEY` وقت البناء؛ بدونه تنهار مكتبة الخرائط
+ * الأصلية في خيط منفصل («API key not found») ولا يلتقطها أي ErrorBoundary، فيُغلق التطبيق كله.
+ * لذا لا نعرض MapView أصلاً ونكتفي بالبديل النصي ورابط فتح الخرائط.
+ */
+export function canShowEmbeddedMap(): boolean {
+  if (Platform.OS === 'web') return false;
+  if (Platform.OS !== 'android') return true;
+  const key = Constants.expoConfig?.android?.config?.googleMaps?.apiKey;
+  return typeof key === 'string' && key.trim().length > 0;
+}
 
 // MARK: - التطبيقات والتفضيل
 

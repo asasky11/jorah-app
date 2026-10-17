@@ -1,12 +1,15 @@
 import SwiftUI
 
-/// نافذة اختيار نوع الإضافة في وسط الشاشة، مع تعتيم الخلفية لتركيز الانتباه على الخيارين.
+/// نافذة اختيار نوع الإضافة في وسط الشاشة، مع تعتيم الخلفية لتركيز الانتباه على الخيارين،
+/// وخيار ثالث أسفلهما لتفعيل الوضع المبسّط (الزهايمر، كبار السن، الأمراض المزمنة).
 struct AddOptionsPopup: View {
     let onSelect: (ReminderType) -> Void
     let onDismiss: () -> Void
+    let onActivateSimplifiedMode: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isCardVisible = false
+    @State private var isConfirmingSimplifiedMode = false
 
     var body: some View {
         ZStack {
@@ -31,6 +34,28 @@ struct AddOptionsPopup: View {
                     }
                 }
 
+                FormDivider()
+
+                Button {
+                    isConfirmingSimplifiedMode = true
+                } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: "brain.head.profile")
+                            .font(.body.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 32, height: 32)
+                            .background(JorahColor.success, in: Circle())
+                        Text("تفعيل الوضع المبسّط")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(JorahColor.textPrimary)
+                        Spacer(minLength: 0)
+                    }
+                    .frame(minHeight: JorahMetrics.minTouchTarget)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.pressable)
+                .accessibilityHint("يبسّط الواجهة لمن يحتاجها: الزهايمر، كبار السن، أصحاب الأمراض المزمنة")
+
                 Button {
                     onDismiss()
                 } label: {
@@ -54,6 +79,12 @@ struct AddOptionsPopup: View {
             withAnimation(.spring(duration: 0.35, bounce: 0.2)) {
                 isCardVisible = true
             }
+        }
+        .alert("تفعيل الوضع المبسّط؟", isPresented: $isConfirmingSimplifiedMode) {
+            Button("تفعيل") { onActivateSimplifiedMode() }
+            Button("تراجع", role: .cancel) {}
+        } message: {
+            Text("تناسب الزهايمر وكبار السن وأصحاب الأمراض المزمنة: واجهة بثلاثة عناصر كبيرة فقط وربط بمقدم رعاية. يمكن لمقدم الرعاية فتح التطبيق الكامل أو إيقاف الوضع من زر «لمقدم الرعاية».")
         }
     }
 }
@@ -104,7 +135,7 @@ private struct AddOptionTile: View {
 #Preview {
     ZStack {
         JorahColor.background.ignoresSafeArea()
-        AddOptionsPopup(onSelect: { _ in }, onDismiss: {})
+        AddOptionsPopup(onSelect: { _ in }, onDismiss: {}, onActivateSimplifiedMode: {})
     }
     .environment(\.layoutDirection, .rightToLeft)
     .environment(\.locale, Locale(identifier: "ar"))

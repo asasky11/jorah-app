@@ -99,8 +99,13 @@ struct ReminderItem: Identifiable, Equatable {
     var completedAt: Date?
     /// عدد مرات تأجيل هذه الجرعة.
     var snoozeCount: Int
+    /// الملف الطبي (المستشفى ورقم الملف) المرتبط بهذا الموعد؛ انظر `MedicalProfile.hospitalRecords`.
+    var hospitalRecordID: UUID?
+    /// اسم من أكّد الجرعة عن بُعد (مرافق وثّقها بالصورة من هاتفه)؛ لا شيء عند التأكيد من هاتف المريض.
+    var confirmedBy: String?
 
     init(
+
         id: UUID = UUID(),
         title: String,
         detail: String,
@@ -113,8 +118,11 @@ struct ReminderItem: Identifiable, Equatable {
         reminderLeadTime: TimeInterval? = nil,
         attachments: [Attachment] = [],
         completedAt: Date? = nil,
-        snoozeCount: Int = 0
+        snoozeCount: Int = 0,
+        hospitalRecordID: UUID? = nil,
+        confirmedBy: String? = nil
     ) {
+
         self.id = id
         self.title = title
         self.detail = detail
@@ -128,7 +136,10 @@ struct ReminderItem: Identifiable, Equatable {
         self.attachments = attachments
         self.completedAt = completedAt
         self.snoozeCount = snoozeCount
+        self.hospitalRecordID = hospitalRecordID
+        self.confirmedBy = confirmedBy
     }
+
 
     /// التأخر بالدقائق بين موعد الجرعة وتأكيد تناولها (للجرعات المتناولة فقط).
     var delayMinutes: Double? {
@@ -144,8 +155,9 @@ struct ReminderItem: Identifiable, Equatable {
 /// ترميز خالٍ من المرفقات (الصور وملفات PDF تبقى على الجهاز لحجمها).
 extension ReminderItem: Codable {
     private enum CodingKeys: String, CodingKey {
-        case id, title, detail, time, type, status, location, isCritical, notes, reminderLeadTime, completedAt, snoozeCount
+        case id, title, detail, time, type, status, location, isCritical, notes, reminderLeadTime, completedAt, snoozeCount, hospitalRecordID, confirmedBy
     }
+
 
     init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -161,8 +173,11 @@ extension ReminderItem: Codable {
             notes: try container.decodeIfPresent(String.self, forKey: .notes),
             reminderLeadTime: try container.decodeIfPresent(TimeInterval.self, forKey: .reminderLeadTime),
             completedAt: try container.decodeIfPresent(Date.self, forKey: .completedAt),
-            snoozeCount: try container.decodeIfPresent(Int.self, forKey: .snoozeCount) ?? 0
+            snoozeCount: try container.decodeIfPresent(Int.self, forKey: .snoozeCount) ?? 0,
+            hospitalRecordID: try container.decodeIfPresent(UUID.self, forKey: .hospitalRecordID),
+            confirmedBy: try container.decodeIfPresent(String.self, forKey: .confirmedBy)
         )
+
     }
 
     func encode(to encoder: any Encoder) throws {
@@ -179,13 +194,32 @@ extension ReminderItem: Codable {
         try container.encodeIfPresent(reminderLeadTime, forKey: .reminderLeadTime)
         try container.encodeIfPresent(completedAt, forKey: .completedAt)
         try container.encode(snoozeCount, forKey: .snoozeCount)
+        try container.encodeIfPresent(hospitalRecordID, forKey: .hospitalRecordID)
+        try container.encodeIfPresent(confirmedBy, forKey: .confirmedBy)
     }
+
 }
 
 // MARK: - بيانات تجريبية
 
 extension ReminderItem {
-    /// بيانات عرض أولية مبنية على تاريخ اليوم لتجربة الشاشة قبل ربط التخزين.
+    /// توقيعات «العنوان|التفاصيل» للبيانات التجريبية التي كانت تُزرع عند أول تشغيل في الإصدارات السابقة.
+    /// تُستخدم لتنظيف البيانات المحفوظة مرة واحدة مع الإبقاء على ما أضافه المستخدم بنفسه.
+    static let sampleSignatures: Set<String> = [
+        "كونكور ٥ ملغ|قرص واحد قبل الإفطار",
+        "فيتامين د|كبسولة واحدة مع العشاء",
+        "بنادول ٥٠٠ ملغ|قرص واحد بعد الأكل",
+        "أوميغا ٣|كبسولتان قبل النوم",
+        "مراجعة طبيب الأسنان|د. أحمد الحربي – طب الأسنان",
+        "تحليل دم شامل|مختبر البرج – صيام ٨ ساعات",
+    ]
+
+    /// هل هذا العنصر من البيانات التجريبية القديمة (وليس مما أدخله المستخدم)؟
+    var isSampleData: Bool {
+        Self.sampleSignatures.contains("\(title)|\(detail)")
+    }
+
+    /// بيانات عرض للمعاينات فقط؛ لم تعد تُزرع في بيانات المستخدم.
     static func sampleItems(calendar: Calendar = .current, now: Date = .now) -> [ReminderItem] {
         func today(_ hour: Int, _ minute: Int = 0) -> Date {
             calendar.date(bySettingHour: hour, minute: minute, second: 0, of: now) ?? now

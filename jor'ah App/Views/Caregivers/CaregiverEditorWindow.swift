@@ -1,3 +1,4 @@
+import PhotosUI
 import SwiftUI
 
 /// نافذة مركزية لإضافة شريك رعاية أو تعديل صلاحياته وتنبيهاته.
@@ -12,7 +13,10 @@ struct CaregiverEditorWindow: View {
     @State private var phone: String
     @State private var role: CaregiverRole
     @State private var notifications: CaregiverNotifications
+    @State private var photoData: Data?
+    @State private var photoSelection: PhotosPickerItem?
     @State private var isConfirmingRemoval = false
+
 
     init(existing: Caregiver?, onSave: @escaping (Caregiver) -> Void, onRemove: (() -> Void)?, onDismiss: @escaping () -> Void) {
         self.existing = existing
@@ -24,7 +28,9 @@ struct CaregiverEditorWindow: View {
         _phone = State(initialValue: existing?.phone ?? "")
         _role = State(initialValue: existing?.role ?? .viewOnly)
         _notifications = State(initialValue: existing?.notifications ?? CaregiverNotifications())
+        _photoData = State(initialValue: existing?.photoData)
     }
+
 
     private var isEditing: Bool { existing != nil }
     private var canSave: Bool { !name.trimmingCharacters(in: .whitespaces).isEmpty }
@@ -50,8 +56,41 @@ struct CaregiverEditorWindow: View {
                     }
 
                     FormCard(title: "بيانات الشريك", symbolName: "person.fill", tint: JorahColor.tint) {
-                        IconTextField(symbolName: "textformat", placeholder: "الاسم", text: $name)
+                        // صورة الوجه تظهر للمريض في لوحة الاتصال بالوجوه وفي رسائل الطمأنة.
+                        HStack(spacing: 12) {
+                            PhotosPicker(selection: $photoSelection, matching: .images) {
+                                ZStack(alignment: .bottomTrailing) {
+                                    FamilyFace(photoData: photoData, initial: String(name.prefix(1)), size: 64)
+                                    Image(systemName: "camera.fill")
+                                        .font(.caption2.weight(.bold))
+                                        .foregroundStyle(.white)
+                                        .frame(width: 24, height: 24)
+                                        .background(JorahColor.primary, in: Circle())
+                                }
+                            }
+                            .buttonStyle(.pressable)
+                            .accessibilityLabel(photoData == nil ? "إضافة صورة الشريك" : "تغيير صورة الشريك")
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("صورة الوجه")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(JorahColor.textPrimary)
+                                Text("يراها المريض في شاشته المبسّطة ويتصل بلمسة عليها.")
+                                    .font(.caption)
+                                    .foregroundStyle(JorahColor.textSecondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            Spacer(minLength: 0)
+                        }
+                        .frame(minHeight: JorahMetrics.minTouchTarget)
+                        .onChange(of: photoSelection) {
+                            guard let photoSelection else { return }
+                            Task { photoData = await ProfileImageLoader.thumbnailData(from: photoSelection, maxSize: 240) }
+                        }
                         FormDivider()
+                        IconTextField(symbolName: "textformat", placeholder: "الاسم", text: $name)
+                            .adaptiveTextDirection(for: name)
+                        FormDivider()
+
                         FormRow(symbolName: "heart.circle", title: "صلة القرابة") {
                             Picker("صلة القرابة", selection: $relation) {
                                 ForEach(CaregiverRelation.allCases) { option in
@@ -74,7 +113,7 @@ struct CaregiverEditorWindow: View {
                         .padding(.vertical, 6)
                         Text(role == .viewOnly
                              ? "يرى الجدول وحالة الجرعات دون أي تعديل."
-                             : "يضيف ويعدّل الأدوية والمواعيد من هاتفه وتنعكس فوراً على هاتفك.")
+                             : "صلاحية التعديل عن بُعد قيد التطوير؛ لا يمكن للشريك حالياً تعديل الأدوية أو المواعيد.")
                             .font(.footnote)
                             .foregroundStyle(JorahColor.textSecondary)
                             .fixedSize(horizontal: false, vertical: true)
@@ -87,7 +126,9 @@ struct CaregiverEditorWindow: View {
                         FormDivider()
                         NotificationToggle(title: "المواعيد الطبية القادمة", symbolName: "calendar", isOn: $notifications.appointments, tint: JorahColor.appointment)
                         FormDivider()
-                        NotificationToggle(title: "الخروج من النطاق الآمن (الزهايمر)", symbolName: "location.circle", isOn: $notifications.safeZoneExit, tint: JorahColor.warning)
+                        NotificationToggle(title: "الخروج من النطاق الآمن (الوضع المبسّط)", symbolName: "location.circle", isOn: $notifications.safeZoneExit, tint: JorahColor.warning)
+                        FormDivider()
+                        NotificationToggle(title: "قرب انتهاء دواء محدد المدة", symbolName: "hourglass", isOn: $notifications.courseEnding, tint: JorahColor.warning)
                     }
 
                     if onRemove != nil {
@@ -128,7 +169,9 @@ struct CaregiverEditorWindow: View {
         caregiver.phone = phone.trimmingCharacters(in: .whitespaces)
         caregiver.role = role
         caregiver.notifications = notifications
+        caregiver.photoData = photoData
         onSave(caregiver)
+
     }
 }
 

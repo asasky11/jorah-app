@@ -1,12 +1,13 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
+import type { HealthSnapshot } from './healthConnect';
 import { newID } from './model';
 import { useStore } from './store';
 
 /**
  * قياسات يدوية (ضغط الدم، سكر الدم، الوزن) محفوظة محلياً لكل مالك.
- * بديل مؤقت لبيانات صحتي/Apple Watch غير المتاحة على أندرويد حتى يُدعم Health Connect.
+ * تكمّل بيانات الساعة من Health Connect (healthConnect.ts) لمن لا يملك ساعة أو جهاز قياس متصلاً.
  */
 
 export type VitalKind = 'bloodPressure' | 'glucose' | 'weight';
@@ -143,31 +144,43 @@ export function useVitals(ownerOverride?: string | null) {
 
 // MARK: - ملخص للمشاركة مع شركاء الرعاية
 
-/** ملخص المؤشرات الذي يُرسل لشركاء الرعاية (الصيغة التي تتوقعها شاشة «موقع المريض» في iOS تقريباً). */
+/**
+ * ملخص المؤشرات الذي يُنشر إلى `users/{uid}/health/latest` بنفس حقول HealthShareService.swift،
+ * حتى يراه شريك الرعاية في شاشة «موقع المريض» سواء كان المريض على iPhone أو أندرويد.
+ */
 export interface HealthSummary {
-  updatedAt: string;
-  source: 'manual';
-  bloodPressure?: { systolic: number; diastolic: number; date: string };
-  glucose?: { value: number; date: string };
-  weight?: { value: number; date: string };
+  heartRate?: number;
+  heartRateAt?: string;
+  restingHeartRate?: number;
+  bloodOxygen?: number;
+  respiratoryRate?: number;
+  systolic?: number;
+  diastolic?: number;
+  sleepHours?: number;
 }
 
 /**
- * يبني ملخص المشاركة من آخر القياسات. يُعيد null إن كانت المشاركة معطّلة في الإعدادات
- * (settings.shareHealthWithCaregivers) أو لم يوجد أي قياس. الرفع الفعلي يتم في مكان آخر.
+ * يبني ملخص المشاركة من بيانات Health Connect (إن وُجدت) والقياسات اليدوية.
+ * ضغط الدم يؤخذ من الأحدث بين المصدرين. يُعيد null إن كانت المشاركة معطّلة أو لا توجد أي قيمة.
  */
-export function buildHealthSummary(entries: VitalEntry[], shareEnabled: boolean): HealthSummary | null {
+export function buildHealthSummary(entries: VitalEntry[], shareEnabled: boolean, snapshot?: HealthSnapshot | null): HealthSummary | null {
   if (!shareEnabled) return null;
-  const sorted = [...entries].sort((a, b) => b.date.localeCompare(a.date));
-  const bp = sorted.find((e) => e.kind === 'bloodPressure');
-  const glucose = sorted.find((e) => e.kind === 'glucose');
-  const weight = sorted.find((e) => e.kind === 'weight');
-  if (!bp && !glucose && !weight) return null;
-  return {
-    updatedAt: new Date().toISOString(),
-    source: 'manual',
-    ...(bp ? { bloodPressure: { systolic: bp.value, diastolic: bp.secondary ?? 0, date: bp.date } } : null),
-    ...(glucose ? { glucose: { value: glucose.value, date: glucose.date } } : null),
-    ...(weight ? { weight: { value: weight.value, date: weight.date } } : null),
-  };
+  const summary: HealthSummary = {};
+  if (snapshot?.heartRate) {
+    summary.heartRate = snapshot.heartRate.value;
+    summary.heartRateAt = snapshot.heartRate.date;
+  }
+  if (snapshot?.restingHeartRate) summary.restingHeartRate = snapshot.restingHeartRate.value;
+  if (snapshot?.bloodOxygen) summary.bloodOxygen = snapshot.bloodOxygen.value;
+  if (snapshot?.respiratoryRate) summary.respiratoryRate = snapshot.respiratoryRate.value;
+  if (snapshot?.sleep) summary.sleepHours = snapshot.sleep.asleepHours;
+
+  const manualBP = [...entries].filter((e) => e.kind === 'bloodPressure').sort((a, b) => b.date.localeCompare(a.date))[0];
+  const watchBP = snapshot?.bloodPressure;
+  const bp = manualBP && (!watchBP || manualBP.date > watchBP.date) ? { systolic: manualBP.value, diastolic: manualBP.secondary ?? 0 } : watchBP ? { systolic: watchBP.systolic, diastolic: watchBP.diastolic } : null;
+  if (bp) {
+    summary.systolic = bp.systolic;
+    summary.diastolic = bp.diastolic;
+  }
+  return Object.keys(summary).length > 0 ? summary : null;
 }

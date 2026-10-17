@@ -1,7 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { getApp, getApps, initializeApp, type FirebaseApp } from 'firebase/app';
 import * as FirebaseAuth from 'firebase/auth';
-import { getFirestore, type Firestore } from 'firebase/firestore';
+import { getFirestore, initializeFirestore, type Firestore } from 'firebase/firestore';
 import { Platform } from 'react-native';
 
 /**
@@ -37,7 +37,18 @@ if (isFirebaseConfigured) {
       auth = FirebaseAuth.getAuth(app);
     }
   }
-  db = getFirestore(app);
+  if (Platform.OS === 'web') {
+    db = getFirestore(app);
+  } else {
+    // على React Native يفشل اتصال WebChannel المتدفق على كثير من شبكات أندرويد («Could not reach Cloud
+    // Firestore backend»)، فنترك المكتبة تكتشف الحاجة إلى الاستطلاع الطويل تلقائياً.
+    try {
+      db = initializeFirestore(app, { experimentalAutoDetectLongPolling: true });
+    } catch {
+      // سبق التهيئة (إعادة تحميل سريعة أثناء التطوير).
+      db = getFirestore(app);
+    }
+  }
 }
 
 export { auth, db };

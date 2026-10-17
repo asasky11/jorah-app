@@ -1,15 +1,68 @@
 import SwiftUI
 
-/// تبويب «الأدوية»: ملخص المخزون وقائمة الأدوية النشطة، وكل بطاقة تفتح تفاصيل الدواء.
+/// ترتيب قائمة الأدوية.
+enum MedicationSortOrder: String, CaseIterable, Identifiable {
+    /// الأقرب جرعةً أولاً (الافتراضي).
+    case nextDose
+    /// بفترة اليوم: الصباح، ثم الظهر، ثم المساء، ثم الليل بحسب أول وقت في الجدول.
+    case period
+    /// الأقل مخزوناً أولاً.
+    case stock
+    case name
+
+    var id: Self { self }
+
+    var title: LocalizedStringKey {
+        switch self {
+        case .nextDose: "الجرعة الأقرب"
+        case .period: "فترة اليوم"
+        case .stock: "المخزون"
+        case .name: "الاسم"
+        }
+    }
+
+    var symbolName: String {
+        switch self {
+        case .nextDose: "clock"
+        case .period: "sun.horizon"
+        case .stock: "shippingbox"
+        case .name: "textformat"
+        }
+    }
+}
+
+/// تبويب «الأدوية»: ملخص المخزون وقائمة الأدوية النشطة مرتبة بوقت الاستخدام، وكل بطاقة تفتح تفاصيل الدواء.
 struct MedicationsView: View {
     let model: HomeModel
+    var profile: MedicalProfile? = nil
+    var caregiverNames: [String] = []
     @Binding var isDetailPresented: Bool
 
+
     @State private var openedMedicationName: String?
+    @AppStorage("jorah.medications.sort") private var sortOrder: MedicationSortOrder = .nextDose
+
+    private func sorted(_ overviews: [MedicationOverview]) -> [MedicationOverview] {
+        switch sortOrder {
+        case .nextDose:
+            return overviews
+        case .period:
+            return overviews.sorted {
+                let first = $0.dailyTimes.first.map { DailyRoutine.minutes(of: $0) } ?? Int.max
+                let second = $1.dailyTimes.first.map { DailyRoutine.minutes(of: $0) } ?? Int.max
+                return first == second ? $0.info.name < $1.info.name : first < second
+            }
+        case .stock:
+            return overviews.sorted { $0.info.stockFraction < $1.info.stockFraction }
+        case .name:
+            return overviews.sorted { $0.info.name.localizedStandardCompare($1.info.name) == .orderedAscending }
+        }
+    }
 
     var body: some View {
-        let overviews = model.medicationOverviews()
+        let overviews = sorted(model.medicationOverviews())
         let lowStock = overviews.filter { $0.info.isLowStock }
+
 
         NavigationStack {
             ZStack {
@@ -19,11 +72,22 @@ struct MedicationsView: View {
                     VStack(spacing: JorahMetrics.cardSpacing) {
                         MedicationsSummaryCard(activeCount: overviews.count, lowStockCount: lowStock.count)
 
+                        ForEach(model.duplicateMedicationPairs()) { pair in
+                            DuplicateWarningCard(pair: pair)
+                        }
+
+                        WasfatyRefillCard()
+
+
+                        PrescriptionImportCard(model: model)
+
                         if overviews.isEmpty {
                             EmptyMedicationsCard()
                         } else {
                             VStack(spacing: 10) {
+                                SortBar(sortOrder: $sortOrder)
                                 ForEach(overviews) { overview in
+
                                     MedicationOverviewCard(overview: overview) {
                                         openedMedicationName = overview.info.name
                                     }
@@ -42,8 +106,10 @@ struct MedicationsView: View {
             .navigationTitle("الأدوية")
             .toolbarTitleDisplayMode(.inline)
             .navigationDestination(item: $openedMedicationName) { name in
-                MedicationDetailsView(model: model, medicationName: name)
+                MedicationDetailsView(model: model, medicationName: name, profile: profile, caregiverNames: caregiverNames)
+
             }
+
         }
         .onChange(of: openedMedicationName) {
             isDetailPresented = openedMedicationName != nil
@@ -156,14 +222,20 @@ private struct MedicationOverviewCard: View {
 
                     VStack(alignment: .trailing, spacing: 4) {
                         if let nextDose = overview.nextDose {
-                            Text("التالية")
-                                .font(.caption2)
-                                .foregroundStyle(JorahColor.textSecondary)
+                            HStack(spacing: 3) {
+                                Image(systemName: DayPeriod(date: nextDose).symbolName)
+                                    .font(.caption2)
+                                    .foregroundStyle(JorahColor.warning)
+                                Text(Calendar.current.isDateInToday(nextDose) ? "التالية" : (Calendar.current.isDateInTomorrow(nextDose) ? "غداً" : nextDose.formatted(.dateTime.weekday(.abbreviated))))
+                                    .font(.caption2)
+                                    .foregroundStyle(JorahColor.textSecondary)
+                            }
                             Text(nextDose, format: .dateTime.hour().minute())
                                 .font(.callout.weight(.bold))
                                 .monospacedDigit()
-                                .foregroundStyle(JorahColor.textPrimary)
+                                .foregroundStyle(nextDose <= .now ? JorahColor.alert : JorahColor.textPrimary)
                         } else {
+
                             Text("مكتمل")
                                 .font(.caption.weight(.bold))
                                 .foregroundStyle(JorahColor.success)
@@ -235,4 +307,69 @@ struct StockBar: View {
         .environment(\.layoutDirection, .rightToLeft)
         .environment(\.locale, Locale(identifier: "ar"))
         .preferredColorScheme(.light)
+}
+
+/// شريط اختيار ترتيب القائمة (رقائق أفقية).
+private struct SortBar: View {
+    @Binding var sortOrder: MedicationSortOrder
+
+    var body: some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: 8) {
+                Label("ترتيب", systemImage: "arrow.up.arrow.down")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(JorahColor.textSecondary)
+                ForEach(MedicationSortOrder.allCases) { option in
+                    let isSelected = option == sortOrder
+                    Button {
+                        withAnimation(.spring(duration: 0.3)) { sortOrder = option }
+                    } label: {
+                        Label(option.title, systemImage: option.symbolName)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(isSelected ? .white : JorahColor.textPrimary)
+                            .padding(.horizontal, 12)
+                            .frame(height: 34)
+                            .background(
+                                isSelected ? AnyShapeStyle(JorahColor.primary) : AnyShapeStyle(Color.primary.opacity(0.06)),
+                                in: Capsule()
+                            )
+                    }
+                    .buttonStyle(.pressable)
+                    .accessibilityAddTraits(isSelected ? .isSelected : [])
+                }
+            }
+            .padding(.vertical, 2)
+        }
+        .scrollIndicators(.hidden)
+    }
+}
+
+/// تنبيه دائم في قائمة الأدوية عند وجود دواءين نشطين بنفس المادة الفعالة أو الفئة، مع دعوة لمراجعة الطبيب.
+private struct DuplicateWarningCard: View {
+    let pair: DoctorReport.DuplicatePair
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: "shield.lefthalf.filled")
+                .font(.title3.weight(.semibold))
+                .foregroundStyle(.white)
+                .frame(width: 40, height: 40)
+                .background(JorahColor.alert, in: Circle())
+            VStack(alignment: .leading, spacing: 4) {
+                Text("تشابه دوائي: \(pair.first) و\(pair.second)")
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(JorahColor.textPrimary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(pair.message)
+                    .font(.caption)
+                    .foregroundStyle(JorahColor.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(JorahMetrics.cardPadding)
+        .glassCard()
+        .overlay(RoundedRectangle(cornerRadius: JorahMetrics.cardCornerRadius, style: .continuous).strokeBorder(JorahColor.alert.opacity(0.4), lineWidth: 1))
+        .accessibilityElement(children: .combine)
+    }
 }

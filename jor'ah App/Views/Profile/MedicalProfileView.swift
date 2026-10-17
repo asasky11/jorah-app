@@ -7,6 +7,10 @@ struct MedicalProfileView: View {
     let fallbackName: String
 
     @State private var isEditing = false
+    @State private var isAddingRecord = false
+    @State private var editingRecord: HospitalRecord?
+    @State private var isAddingContact = false
+    @State private var editingContact: EmergencyContact?
 
     private var profile: MedicalProfile { model.profile ?? MedicalProfile(name: fallbackName) }
 
@@ -18,6 +22,28 @@ struct MedicalProfileView: View {
                 VStack(spacing: JorahMetrics.cardSpacing) {
                     IdentityCard(profile: profile, fallbackName: fallbackName)
                     ConditionsCard(conditions: profile.conditions, notes: profile.healthNotes)
+                    // أرقام الملفات الطبية لدى المستشفيات؛ تُحفظ فوراً دون المرور بمعالج التعديل.
+                    HospitalRecordsCard(
+                        records: profile.hospitalRecords,
+                        onAdd: { isAddingRecord = true },
+                        onEdit: { editingRecord = $0 }
+                    )
+                    // أرقام هامة (طبيب، صيدلية، قريب آخر...) تظهر قابلة للاتصال في «بطاقتي».
+                    EmergencyContactsCard(
+                        contacts: profile.emergencyContacts,
+                        onAdd: { isAddingContact = true },
+                        onEdit: { editingContact = $0 }
+                    )
+                    DailyRoutineCard(routine: profile.routine) { updated in
+                        model.update { $0.routine = updated }
+                    }
+                    // التجمع الصحي للمريض وقدراته في الرعاية طويلة الأمد والنفسية والتأهيل.
+                    HealthClusterCard(
+                        selectedID: profile.healthClusterID,
+                        highlightsAlzheimer: profile.needsSimplifiedMode
+                    ) { id in
+                        model.update { $0.healthClusterID = id }
+                    }
                     CareModeCard(profile: profile, model: model)
                 }
                 .padding(.horizontal, JorahMetrics.screenMargin)
@@ -35,6 +61,23 @@ struct MedicalProfileView: View {
                 .background(.ultraThinMaterial)
             }
         }
+        .hospitalRecordEditor(
+            records: Binding(
+                get: { profile.hospitalRecords },
+                set: { updated in model.update { $0.hospitalRecords = updated } }
+            ),
+            isAdding: $isAddingRecord,
+            editingRecord: $editingRecord
+        )
+        .emergencyContactEditor(
+            contacts: Binding(
+                get: { profile.emergencyContacts },
+                set: { updated in model.update { $0.emergencyContacts = updated } }
+            ),
+            isAdding: $isAddingContact,
+            editingContact: $editingContact
+        )
+        .toolbar(isAddingRecord || editingRecord != nil || isAddingContact || editingContact != nil ? .hidden : .visible, for: .navigationBar)
         .navigationTitle("ملفي الطبي")
         .toolbarTitleDisplayMode(.inline)
         .navigationDestination(isPresented: $isEditing) {
@@ -56,9 +99,18 @@ private struct IdentityCard: View {
                 Text(profile.name.isEmpty ? fallbackName : profile.name)
                     .font(.title3.weight(.bold))
                     .foregroundStyle(JorahColor.textPrimary)
-                Label(profile.ageGroup.title, systemImage: "birthday.cake")
+                if let birthDate = profile.birthDate, let age = profile.ageYears {
+                    Label("\(Text(birthDate, format: .dateTime.day().month().year())) • \(age) سنة", systemImage: "birthday.cake")
+                        .font(.subheadline)
+                        .foregroundStyle(JorahColor.textSecondary)
+                } else {
+                    Label(profile.ageGroup.title, systemImage: "birthday.cake")
+                        .font(.subheadline)
+                        .foregroundStyle(JorahColor.textSecondary)
+                }
+                Label(profile.bloodType.map { "فصيلة الدم \($0.title)" } ?? "فصيلة الدم غير محددة", systemImage: "drop.fill")
                     .font(.subheadline)
-                    .foregroundStyle(JorahColor.textSecondary)
+                    .foregroundStyle(profile.bloodType == nil ? JorahColor.textSecondary : JorahColor.alert)
             }
             Spacer(minLength: 0)
         }
@@ -144,7 +196,7 @@ private struct CareModeCard: View {
                         .foregroundStyle(JorahColor.success)
                         .frame(width: 24)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("وضع رعاية الزهايمر")
+                        Text("الوضع المبسّط")
                             .font(.body)
                             .foregroundStyle(JorahColor.textPrimary)
                         Text(profile.isAlzheimerModeEnabled ? "مفعّل: تظهر شاشة المريض المبسّطة" : "واجهة بثلاثة عناصر كبيرة وربط بمقدم الرعاية")
@@ -187,13 +239,13 @@ private struct CareModeCard: View {
             .disabled(profile.isAlzheimerModeEnabled)
 
             if profile.isAlzheimerModeEnabled {
-                Text("وضع الزهايمر يستخدم الواجهة الفاتحة تلقائياً.")
+                Text("الوضع المبسّط يستخدم الواجهة الفاتحة تلقائياً.")
                     .font(.footnote)
                     .foregroundStyle(JorahColor.textSecondary)
             }
         }
         .animation(.spring(duration: 0.3), value: profile.isAlzheimerModeEnabled)
-        .alert("تفعيل وضع الزهايمر؟", isPresented: $isConfirmingAlzheimer) {
+        .alert("تفعيل الوضع المبسّط؟", isPresented: $isConfirmingAlzheimer) {
             Button("تفعيل") {
                 model.update {
                     $0.isAlzheimerModeEnabled = true

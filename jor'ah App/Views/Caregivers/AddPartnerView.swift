@@ -4,8 +4,12 @@ import SwiftUI
 /// والصلاحية والتنبيهات المتبادلة، واقتراحات سريعة، ثم إرسال دعوة المشاركة.
 struct AddPartnerView: View {
     let model: CaregiverModel
+    /// معرّف الحساب السحابي واسم المريض؛ لازمان لتسجيل الدعوة سحابياً ليصل القريب إشعار بها.
+    var cloudUID: String? = nil
+    var patientName: String = ""
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(LocationShareService.self) private var locationShare: LocationShareService?
 
     @State private var query = ""
     @State private var selectedName = ""
@@ -14,6 +18,12 @@ struct AddPartnerView: View {
     @State private var role: CaregiverRole = .viewOnly
     @State private var mutualAlerts = true
     @State private var isPickingContact = false
+    /// الشريك الذي أُضيف للتو، لعرض نافذة التأكيد قبل العودة.
+    @State private var addedCaregiver: Caregiver?
+    /// رمز الربط المُنشأ مع الدعوة، لإرساله للقريب برسالة أو مشاركته.
+    @State private var addedInvite: InviteCode?
+    @State private var isSending = false
+    @State private var sendError: String?
     @FocusState private var focusedField: Field?
 
     enum Field { case search, name }
@@ -21,13 +31,8 @@ struct AddPartnerView: View {
     private var hasSelection: Bool { !selectedName.isEmpty || !selectedContact.isEmpty }
     private var canSend: Bool { !selectedName.trimmingCharacters(in: .whitespaces).isEmpty }
 
-    private var filteredSuggestions: [SuggestedContact] {
-        let trimmed = query.trimmingCharacters(in: .whitespaces)
-        guard !trimmed.isEmpty else { return SuggestedContact.samples }
-        return SuggestedContact.samples.filter {
-            $0.name.localizedCaseInsensitiveContains(trimmed) || $0.contact.localizedCaseInsensitiveContains(trimmed)
-        }
-    }
+    /// لا توجد جهات اتصال مقترحة مسبقاً؛ يختار المستخدم من جهات اتصاله أو يدعو برقم/بريد مباشرة.
+    private var filteredSuggestions: [SuggestedContact] { [] }
 
     /// هل تبدو قيمة البحث رقم جوال أو بريداً إلكترونياً يمكن دعوته مباشرة؟
     private var queryLooksLikeContact: Bool {
@@ -84,15 +89,15 @@ struct AddPartnerView: View {
             .safeAreaInset(edge: .bottom) {
                 VStack(spacing: 4) {
                     PrimaryButton(
-                        title: "إرسال دعوة المشاركة",
+                        title: isSending ? "جارٍ تجهيز رابط الدعوة…" : "إرسال دعوة المشاركة",
                         symbolName: "paperplane.fill",
                         tint: JorahColor.success,
                         height: 54,
                         cornerRadius: 16
                     ) {
-                        send()
+                        Task { await send() }
                     }
-                    .disabled(!canSend)
+                    .disabled(!canSend || isSending)
 
                     Button("إلغاء") { dismiss() }
                         .font(.subheadline.weight(.medium))
@@ -106,6 +111,21 @@ struct AddPartnerView: View {
         }
         .navigationTitle("إضافة شريك رعاية")
         .toolbarTitleDisplayMode(.inline)
+        // تأكيد الإضافة والخطوة التالية (إرسال رمز الربط)، ثم العودة إلى قائمة الشركاء.
+        .centeredModal(item: $addedCaregiver) { caregiver in
+            PartnerAddedWindow(caregiver: caregiver, invite: addedInvite, patientName: patientName) {
+                addedCaregiver = nil
+                dismiss()
+            }
+        }
+        .alert("تعذّر إنشاء رابط الدعوة", isPresented: Binding(
+            get: { sendError != nil },
+            set: { if !$0 { sendError = nil } }
+        )) {
+            Button("حسناً", role: .cancel) { sendError = nil }
+        } message: {
+            Text(sendError ?? "")
+        }
         #if os(iOS)
         .sheet(isPresented: $isPickingContact) {
             ContactPickerView { name, contact in
@@ -145,8 +165,13 @@ struct AddPartnerView: View {
         }
     }
 
-    private func send() {
+    @MainActor
+    private func send() async {
         focusedField = nil
+        guard canSend, !isSending else { return }
+        isSending = true
+        defer { isSending = false }
+
         let caregiver = Caregiver(
             name: selectedName.trimmingCharacters(in: .whitespaces),
             relation: relation,
@@ -160,8 +185,27 @@ struct AddPartnerView: View {
             ),
             status: .pending
         )
+        // مع حساب سحابي: يُنشأ رمز ربط ويُسجَّل سحابياً، وإن كان المدخل بريداً تُسجَّل دعوة موجّهة
+        // تظهر للقريب داخل التطبيق فور دخوله بذلك البريد.
+        if let cloudUID, let locationShare, locationShare.isAvailable {
+            let invite = InviteCode.generate(role: role)
+            do {
+                try await locationShare.registerInvite(invite, patientUID: cloudUID, patientName: patientName)
+                try await locationShare.registerPartnerInvite(
+                    contact: selectedContact,
+                    patientUID: cloudUID,
+                    patientName: patientName,
+                    relation: relation.title,
+                    invite: invite
+                )
+                addedInvite = invite
+            } catch {
+                sendError = error.localizedDescription
+                return
+            }
+        }
         model.add(caregiver)
-        dismiss()
+        addedCaregiver = caregiver
     }
 }
 
@@ -185,6 +229,7 @@ private struct SearchInviteField: View {
                 .focused(isFocused, equals: .search)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
+                .adaptiveTextDirection(for: query)
             if !query.isEmpty {
                 IconButton(symbolName: "xmark.circle.fill", label: "مسح البحث", tint: JorahColor.textSecondary) {
                     query = ""
@@ -222,6 +267,7 @@ private struct SelectedPersonCard: View {
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(JorahColor.textPrimary)
                         .focused(nameFocus, equals: .name)
+                        .adaptiveTextDirection(for: name)
                 } else {
                     Text(name)
                         .font(.subheadline.weight(.semibold))
@@ -305,8 +351,8 @@ private struct PermissionsCard: View {
             ) { role = .viewOnly }
             FormDivider()
             RoleOption(
-                title: "مشارك كامل",
-                subtitle: "إضافة وتعديل المواعيد والأدوية، وتلقي التنبيهات معاً",
+                title: "مشاركة موسعة (قيد التطوير)",
+                subtitle: "التعديل من حساب الشريك غير متاح بعد؛ المشاركة الحالية للقراءة",
                 symbolName: "gearshape",
                 isSelected: role == .editor
             ) { role = .editor }
@@ -382,7 +428,7 @@ private struct SuggestionsCard: View {
     let onInviteDirectly: (String) -> Void
 
     var body: some View {
-        FormCard(title: "جهات اتصال مقترحة", symbolName: "person.crop.rectangle.stack.fill", tint: JorahColor.success) {
+        FormCard(title: "دعوة مباشرة", symbolName: "paperplane.fill", tint: JorahColor.success) {
             if let directInvite {
                 Button {
                     onInviteDirectly(directInvite)
@@ -413,7 +459,7 @@ private struct SuggestionsCard: View {
             }
 
             if suggestions.isEmpty && directInvite == nil {
-                Text("لا توجد نتائج مطابقة. اكتب رقم جوال أو بريداً إلكترونياً لإرسال دعوة مباشرة.")
+                Text("اكتب رقم جوال أو بريداً إلكترونياً لإرسال دعوة مباشرة، أو اختر الشخص من جهات الاتصال.")
                     .font(.footnote)
                     .foregroundStyle(JorahColor.textSecondary)
                     .frame(maxWidth: .infinity, minHeight: 56)

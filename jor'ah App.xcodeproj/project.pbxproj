@@ -96,9 +96,10 @@
 				};
 			};
 			buildConfigurationList = 000000000000000010000000 /* Build configuration list for PBXProject "jor'ah App" */;
-			developmentRegion = en;
+			developmentRegion = ar;
 			hasScannedForEncodings = 0;
 			knownRegions = (
+				ar,
 				en,
 				Base,
 			);
@@ -270,7 +271,7 @@
 		000000000000000111000000 /* Debug configuration for PBXNativeTarget "jor'ah App" */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				ASSETCATALOG_COMPILER_APPICON_NAME = "";
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = YES;
 				CODE_SIGN_ENTITLEMENTS = "jor'ah App/jor'ah App.entitlements";
 				CODE_SIGN_STYLE = Automatic;
@@ -283,7 +284,7 @@
 				ENABLE_RESOURCE_ACCESS_AUDIO_INPUT = NO;
 				ENABLE_RESOURCE_ACCESS_BLUETOOTH = YES;
 				ENABLE_RESOURCE_ACCESS_CALENDARS = YES;
-				ENABLE_RESOURCE_ACCESS_CAMERA = NO;
+				ENABLE_RESOURCE_ACCESS_CAMERA = YES;
 				ENABLE_RESOURCE_ACCESS_CONTACTS = YES;
 				ENABLE_RESOURCE_ACCESS_LOCATION = YES;
 				ENABLE_RESOURCE_ACCESS_PRINTING = NO;
@@ -292,10 +293,14 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "jor-ah-App-Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = jorah;
+				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.healthcare-fitness";
-				INFOPLIST_KEY_NSCameraUsageDescription = "يستخدم تطبيق جرعة الكاميرا لمسح الوصفات والتقارير الطبية وإرفاقها بالمواعيد.";
+				INFOPLIST_KEY_NSCameraUsageDescription = "يستخدم تطبيق جرعة الكاميرا لمسح الوصفات والتقارير الطبية وإرفاقها بالمواعيد، ولمسح رمز QR الخاص بدعوة شريك الرعاية، ولتصوير حبة الدواء وتوثيق إعطائه للعائلة.";
 				INFOPLIST_KEY_NSLocationAlwaysAndWhenInUseUsageDescription = "يحتاج جرعة إلى الوصول للموقع دائماً ليرصد خروج المريض من النطاق الآمن حتى عندما يكون التطبيق مغلقاً، ويرسل موقعه إلى مقدم الرعاية.";
 				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "يستخدم تطبيق جرعة موقعك لتحديد النطاق الآمن للمريض وتنبيه مقدم الرعاية عند الخروج منه.";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "يستخدم جرعة الميكروفون لتسجيل رسائل طمأنة وتذكيرات الدواء بصوتك تُشغَّل للمريض عند وقت الجرعة أو عند خروجه من النطاق الآمن.";
+				INFOPLIST_KEY_NSMotionUsageDescription = "يستخدم جرعة بيانات الحركة لمعرفة هل المريض يمشي أم راكب مركبة عند خروجه من النطاق الآمن، لتقييم درجة الطوارئ.";
+				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "يستخدم جرعة التعرف على الكلام ليفهم وكيل الرعاية ما يقوله المريض بصوته ويبلغ عائلته بملخص واضح، ولإملاء الملاحظات.";
 				"INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphoneos*]" = YES;
 				"INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphonesimulator*]" = YES;
 				"INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents[sdk=iphoneos*]" = YES;
@@ -306,11 +311,14 @@
 				"INFOPLIST_KEY_UIStatusBarStyle[sdk=iphonesimulator*]" = UIStatusBarStyleDefault;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
-				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
-				"IPHONEOS_DEPLOYMENT_TARGET[sdk=iphoneos*]" = 17;
+				IPHONEOS_DEPLOYMENT_TARGET = "$(RECOMMENDED_IPHONEOS_DEPLOYMENT_TARGET)";
 				LD_RUNPATH_SEARCH_PATHS = "@executable_path/Frameworks";
 				"LD_RUNPATH_SEARCH_PATHS[sdk=macosx*]" = "@executable_path/../Frameworks";
 				MARKETING_VERSION = 1.0;
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-ObjC",
+				);
 				PRODUCT_BUNDLE_IDENTIFIER = com.abdullahalmuwallad.jorahApp;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				REGISTER_APP_GROUPS = YES;
@@ -329,7 +337,7 @@
 		000000000000000112000000 /* Release configuration for PBXNativeTarget "jor'ah App" */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				ASSETCATALOG_COMPILER_APPICON_NAME = "";
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = YES;
 				CODE_SIGN_ENTITLEMENTS = "jor'ah App/jor'ah App.entitlements";
 				CODE_SIGN_STYLE = Automatic;
@@ -342,7 +350,7 @@
 				ENABLE_RESOURCE_ACCESS_AUDIO_INPUT = NO;
 				ENABLE_RESOURCE_ACCESS_BLUETOOTH = YES;
 				ENABLE_RESOURCE_ACCESS_CALENDARS = YES;
-				ENABLE_RESOURCE_ACCESS_CAMERA = NO;
+				ENABLE_RESOURCE_ACCESS_CAMERA = YES;
 				ENABLE_RESOURCE_ACCESS_CONTACTS = YES;
 				ENABLE_RESOURCE_ACCESS_LOCATION = YES;
 				ENABLE_RESOURCE_ACCESS_PRINTING = NO;
@@ -351,10 +359,14 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "jor-ah-App-Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = jorah;
+				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.healthcare-fitness";
-				INFOPLIST_KEY_NSCameraUsageDescription = "يستخدم تطبيق جرعة الكاميرا لمسح الوصفات والتقارير الطبية وإرفاقها بالمواعيد.";
+				INFOPLIST_KEY_NSCameraUsageDescription = "يستخدم تطبيق جرعة الكاميرا لمسح الوصفات والتقارير الطبية وإرفاقها بالمواعيد، ولمسح رمز QR الخاص بدعوة شريك الرعاية، ولتصوير حبة الدواء وتوثيق إعطائه للعائلة.";
 				INFOPLIST_KEY_NSLocationAlwaysAndWhenInUseUsageDescription = "يحتاج جرعة إلى الوصول للموقع دائماً ليرصد خروج المريض من النطاق الآمن حتى عندما يكون التطبيق مغلقاً، ويرسل موقعه إلى مقدم الرعاية.";
 				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "يستخدم تطبيق جرعة موقعك لتحديد النطاق الآمن للمريض وتنبيه مقدم الرعاية عند الخروج منه.";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "يستخدم جرعة الميكروفون لتسجيل رسائل طمأنة وتذكيرات الدواء بصوتك تُشغَّل للمريض عند وقت الجرعة أو عند خروجه من النطاق الآمن.";
+				INFOPLIST_KEY_NSMotionUsageDescription = "يستخدم جرعة بيانات الحركة لمعرفة هل المريض يمشي أم راكب مركبة عند خروجه من النطاق الآمن، لتقييم درجة الطوارئ.";
+				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "يستخدم جرعة التعرف على الكلام ليفهم وكيل الرعاية ما يقوله المريض بصوته ويبلغ عائلته بملخص واضح، ولإملاء الملاحظات.";
 				"INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphoneos*]" = YES;
 				"INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphonesimulator*]" = YES;
 				"INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents[sdk=iphoneos*]" = YES;
@@ -365,10 +377,14 @@
 				"INFOPLIST_KEY_UIStatusBarStyle[sdk=iphonesimulator*]" = UIStatusBarStyleDefault;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
-				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				IPHONEOS_DEPLOYMENT_TARGET = "$(RECOMMENDED_IPHONEOS_DEPLOYMENT_TARGET)";
 				LD_RUNPATH_SEARCH_PATHS = "@executable_path/Frameworks";
 				"LD_RUNPATH_SEARCH_PATHS[sdk=macosx*]" = "@executable_path/../Frameworks";
 				MARKETING_VERSION = 1.0;
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-ObjC",
+				);
 				PRODUCT_BUNDLE_IDENTIFIER = com.abdullahalmuwallad.jorahApp;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				REGISTER_APP_GROUPS = YES;

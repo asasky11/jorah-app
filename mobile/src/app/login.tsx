@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Image, KeyboardAvoidingView, Platform, Pressable, ScrollView, View } from 'react-native';
+import { ActivityIndicator, Image, KeyboardAvoidingView, Platform, Pressable, ScrollView, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { Field, Ionicons, PrimaryButton, T } from '@/components/ui';
@@ -11,13 +11,14 @@ type Mode = 'signIn' | 'register';
 /** تسجيل الدخول أو إنشاء حساب بالبريد على Firebase نفسه الذي يستخدمه تطبيق iOS. */
 export default function Login() {
   const colors = useColors();
-  const { signIn, register, resetPassword, continueAsGuest, cloudAvailable } = useStore();
+  const { signIn, signInWithGoogle, googleSignInAvailable, register, resetPassword, continueAsGuest, cloudAvailable } = useStore();
   const [mode, setMode] = useState<Mode>('signIn');
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [googleBusy, setGoogleBusy] = useState(false);
   const [message, setMessage] = useState<{ text: string; isError: boolean } | null>(null);
 
   const canSubmit = email.includes('@') && password.length >= 6 && (mode === 'signIn' || name.trim().length > 0);
@@ -27,6 +28,14 @@ export default function Login() {
     setMessage(null);
     const error = mode === 'signIn' ? await signIn(email, password) : await register(name, email, password);
     setBusy(false);
+    if (error) setMessage({ text: error, isError: true });
+  }
+
+  async function google() {
+    setGoogleBusy(true);
+    setMessage(null);
+    const error = await signInWithGoogle();
+    setGoogleBusy(false);
     if (error) setMessage({ text: error, isError: true });
   }
 
@@ -141,6 +150,41 @@ export default function Login() {
             loading={busy}
             height={54}
           />
+
+          {googleSignInAvailable && (
+            <>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                <View style={{ flex: 1, height: 1, backgroundColor: colors.separator }} />
+                <T size={13} color={colors.textSecondary}>
+                  أو من خلال
+                </T>
+                <View style={{ flex: 1, height: 1, backgroundColor: colors.separator }} />
+              </View>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="تسجيل الدخول عبر Google"
+                onPress={google}
+                disabled={googleBusy || busy}
+                style={({ pressed }) => ({
+                  height: 48,
+                  borderRadius: 24,
+                  borderWidth: 1,
+                  borderColor: colors.separator,
+                  backgroundColor: colors.field,
+                  opacity: googleBusy ? 0.6 : pressed ? 0.85 : 1,
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 8,
+                })}
+              >
+                {googleBusy ? <ActivityIndicator color={colors.textPrimary} /> : <Ionicons name="logo-google" size={20} color={colors.textPrimary} />}
+                <T weight="semibold" size={17}>
+                  Google
+                </T>
+              </Pressable>
+            </>
+          )}
 
           <T size={11} color={colors.textSecondary} center style={{ marginTop: 12 }}>
             🔒 حسابك نفسه يعمل على تطبيق جرعة في الآيفون، وبياناتك تتزامن بينهما.

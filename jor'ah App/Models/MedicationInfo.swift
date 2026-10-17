@@ -104,8 +104,14 @@ struct MedicationInfo: Identifiable, Equatable, Codable {
     /// يُنبّه المستخدم عند الوصول إلى هذا العدد أو أقل.
     var lowStockThreshold: Int
     var isCritical: Bool
+    /// تاريخ نهاية الاستخدام لدواء محدد المدة (كورس قصير)؛ `nil` يعني دواءً دائماً/مزمناً بلا نهاية محددة.
+    var courseEndDate: Date?
+    /// الجدول المحفوظ (الأوقات والتكرار) لتمديد الجرعات تلقائياً وتعديل الجدولة لاحقاً؛
+    /// `nil` للأدوية المضافة قبل هذه الخاصية، ويُستنتج من جرعاتها عند أول فرصة.
+    var schedule: MedicationSchedule?
 
     init(
+
         name: String,
         dosage: String = "",
         shape: PillShape = .round,
@@ -114,8 +120,11 @@ struct MedicationInfo: Identifiable, Equatable, Codable {
         packageSize: Int = 30,
         remainingCount: Int? = nil,
         lowStockThreshold: Int = 5,
-        isCritical: Bool = false
+        isCritical: Bool = false,
+        courseEndDate: Date? = nil,
+        schedule: MedicationSchedule? = nil
     ) {
+
         self.name = name
         self.dosage = dosage
         self.shape = shape
@@ -125,7 +134,10 @@ struct MedicationInfo: Identifiable, Equatable, Codable {
         self.remainingCount = min(remainingCount ?? packageSize, max(packageSize, 1))
         self.lowStockThreshold = lowStockThreshold
         self.isCritical = isCritical
+        self.courseEndDate = courseEndDate
+        self.schedule = schedule
     }
+
 
     var isLowStock: Bool { remainingCount <= lowStockThreshold }
     var isOutOfStock: Bool { remainingCount == 0 }
@@ -146,7 +158,10 @@ struct MedicationInfo: Identifiable, Equatable, Codable {
 }
 
 extension MedicationInfo {
-    /// بيانات عرض أولية لأدوية البيانات التجريبية؛ أي اسم آخر يحصل على قيم افتراضية.
+    /// أسماء أدوية البيانات التجريبية القديمة، لتنظيف بطاقاتها عند إزالة جرعاتها.
+    static let sampleNames: Set<String> = ["كونكور ٥ ملغ", "بنادول ٥٠٠ ملغ", "فيتامين د", "أوميغا ٣"]
+
+    /// بيانات عرض للمعاينات؛ أي اسم آخر يحصل على قيم افتراضية.
     static func sample(for name: String, isCritical: Bool, dosage: String) -> MedicationInfo {
         switch name {
         case "كونكور ٥ ملغ":

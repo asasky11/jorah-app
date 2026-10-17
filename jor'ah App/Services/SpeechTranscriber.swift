@@ -1,0 +1,146 @@
+import AVFoundation
+import Foundation
+import Observation
+import Speech
+
+/// يسجّل كلام المريض (أو ملاحظة القريب) ويحوّله إلى نص عربي على الجهاز، مع سمات صوتية بسيطة للنبرة.
+///
+/// التسجيل يُحفظ كملف m4a صغير (يُرسل للعائلة كما هو) ثم يُمرَّر إلى محرك التعرف على الكلام؛ يُفضَّل التعرف
+/// على الجهاز إن كان متاحاً للغة العربية، ويُستخدم الخادم كبديل عند الحاجة.
+@Observable
+final class SpeechTranscriber: NSObject, AVAudioRecorderDelegate {
+    enum Phase: Equatable {
+        case idle
+        case recording
+        case transcribing
+        case done
+        case failed(String)
+    }
+
+    private(set) var phase: Phase = .idle
+    private(set) var elapsed: TimeInterval = 0
+    private(set) var transcript = ""
+    private(set) var audioData: Data?
+    private(set) var features = CareAgent.AudioFeatures()
+
+    let maxDuration: TimeInterval
+
+    @ObservationIgnored private var recorder: AVAudioRecorder?
+    @ObservationIgnored private var timer: Timer?
+    @ObservationIgnored private let fileURL: URL
+    @ObservationIgnored private var powerSamples: [Float] = []
+    @ObservationIgnored private var peak: Float = -160
+    @ObservationIgnored private var task: SFSpeechRecognitionTask?
+
+    init(maxDuration: TimeInterval = 20) {
+        self.maxDuration = maxDuration
+        fileURL = FileManager.default.temporaryDirectory.appendingPathComponent("speech-\(UUID().uuidString).m4a")
+        super.init()
+    }
+
+    var isRecording: Bool { phase == .recording }
+
+    /// هل التعرف على الكلام العربي متاح على هذا الجهاز؟
+    static var isAvailable: Bool {
+        SFSpeechRecognizer(locale: Locale(identifier: "ar-SA"))?.isAvailable ?? false
+    }
+
+    func start() {
+        reset()
+        let audioSession = AVAudioSession.sharedInstance()
+        SFSpeechRecognizer.requestAuthorization { [weak self] status in
+            audioSession.requestRecordPermission { granted in
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    guard granted else {
+                        self.phase = .failed("لم يُسمح باستخدام الميكروفون. فعّله من الإعدادات.")
+                        return
+                    }
+                    guard status == .authorized else {
+                        self.phase = .failed("لم يُسمح بالتعرف على الكلام. فعّله من الإعدادات ← جرعة.")
+                        return
+                    }
+                    try? audioSession.setCategory(.playAndRecord, mode: .spokenAudio, options: [.defaultToSpeaker, .duckOthers])
+                    try? audioSession.setActive(true)
+                    self.recorder = try? AVAudioRecorder(url: self.fileURL, settings: VoiceClipRecorder.recordingSettings)
+                    self.recorder?.delegate = self
+                    self.recorder?.isMeteringEnabled = true
+                    guard self.recorder?.record(forDuration: self.maxDuration) == true else {
+                        self.phase = .failed("تعذّر بدء التسجيل.")
+                        return
+                    }
+                    self.phase = .recording
+                    self.timer?.invalidate()
+                    self.timer = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] _ in
+                        guard let self, let recorder = self.recorder else { return }
+                        recorder.updateMeters()
+                        self.elapsed = recorder.currentTime
+                        let average = recorder.averagePower(forChannel: 0)
+                        if average > -50 { self.powerSamples.append(average) }
+                        self.peak = max(self.peak, recorder.peakPower(forChannel: 0))
+                    }
+                }
+            }
+        }
+    }
+
+    func stop() {
+        recorder?.stop()
+    }
+
+    func audioRecorderDidFinishRecording(_ recorder: AVAudioRecorder, successfully flag: Bool) {
+        timer?.invalidate()
+        timer = nil
+        let duration = recorder.currentTime > 0 ? recorder.currentTime : elapsed
+        self.recorder = nil
+        guard flag, let data = try? Data(contentsOf: fileURL), duration >= 0.6 else {
+            phase = .failed("التسجيل قصير جداً. تحدث لثوانٍ ثم اضغط للإيقاف.")
+            return
+        }
+        audioData = data
+        let average = powerSamples.isEmpty ? -40 : powerSamples.reduce(0, +) / Float(powerSamples.count)
+        features = CareAgent.AudioFeatures(duration: elapsed, averagePower: average, peakPower: peak)
+        transcribe()
+    }
+
+    private func transcribe() {
+        phase = .transcribing
+        guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "ar-SA")), recognizer.isAvailable else {
+            phase = .failed("التعرف على الكلام العربي غير متاح على هذا الجهاز.")
+            return
+        }
+        let request = SFSpeechURLRecognitionRequest(url: fileURL)
+        request.shouldReportPartialResults = false
+        request.taskHint = .dictation
+        if recognizer.supportsOnDeviceRecognition { request.requiresOnDeviceRecognition = false }
+        task = recognizer.recognitionTask(with: request) { [weak self] result, error in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                if let result, result.isFinal {
+                    self.transcript = result.bestTranscription.formattedString
+                    self.phase = self.transcript.isEmpty ? .failed("لم أفهم الكلام، حاول مرة أخرى بصوت أوضح.") : .done
+                } else if let error {
+                    // بلا كلام مفهوم يعيد المحرك خطأً؛ نعرض رسالة لطيفة بدل رمز الخطأ.
+                    self.phase = .failed(self.transcript.isEmpty ? "لم أفهم الكلام، حاول مرة أخرى بصوت أوضح." : error.localizedDescription)
+                }
+            }
+        }
+    }
+
+    func reset() {
+        task?.cancel()
+        task = nil
+        recorder?.stop()
+        recorder = nil
+        timer?.invalidate()
+        timer = nil
+        phase = .idle
+        elapsed = 0
+        transcript = ""
+        audioData = nil
+        powerSamples = []
+        peak = -160
+        features = CareAgent.AudioFeatures()
+        try? FileManager.default.removeItem(at: fileURL)
+    }
+}

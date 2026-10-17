@@ -1,0 +1,680 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model (جرعة | Jor'ah)
+// ===============================================================
+//
+// Collection: invites
+// Document ID: 256-bit base64url token generated on the patient's phone.
+// Fields:
+//   - patientUID: string (required, immutable, must equal the creator's uid)
+//   - patientName: string (required, 1–80 chars)
+//   - role: "viewOnly" | "editor" (the role granted by the patient)
+//   - redeemedBy: string (set atomically by the first accepting caregiver)
+//   - expiresAt: timestamp (required, in the future; generated with a 10-minute TTL)
+//   - createdAt: timestamp (required, not in the future)
+// Access: authenticated users may GET a known token, but listing is never allowed.
+// The patient creates it (and may re-send the same unredeemed token while it is valid);
+// one caregiver consumes it atomically with their follower record so competing
+// acceptances cannot both establish a relationship.
+//
+// Collection: partnerInvites
+// Document ID: the invitee's email address, lowercased and trimmed (≤ 254 chars)
+// Fields:
+//   - patientUID: string (required, immutable, must equal the creator's uid)
+//   - patientName: string (required, 1–80 chars)
+//   - code: string (required, the invite token)
+//   - relation: string (required, 1–40 chars) – Arabic relation label
+//   - role: "viewOnly" | "editor"
+//   - createdAt: timestamp (required, not in the future)
+//   - expiresAt: timestamp (required, in the future, at most 15 minutes ahead)
+// Access: the invitee may GET only the document whose ID equals their own
+//   sign-in email; the patient may GET/DELETE their own invite; listing is never
+//   allowed. Shown as "X wants to share care with you" on the invitee's device.
+//
+// Collection: users/{uid}/data
+// Document ID: "snapshot" (single document per user)
+// Fields:
+//   - json: string (required, ≤ 950,000 chars) – encoded CloudSnapshot
+//           (medical profile, medications, reminders, caregivers, safe zone)
+//   - updatedAt: timestamp (required, not in the future)
+//   - schemaVersion: int (required, == 1)
+// Access: owner only (contains PII and health data).
+//
+// Collection: users/{uid}/location
+// Document ID: "current"
+// Fields:
+//   - latitude: number (required, -90…90)
+//   - longitude: number (required, -180…180)
+//   - accuracy: number (required, 0…100000 metres)
+//   - isOutsideSafeZone: bool (required)
+//   - patientName: string (required, 1–80 chars)
+//   - updatedAt: timestamp (required, server timestamp)
+//   - state: string (required, "home" | "accompanied" | "caution" | "emergency")
+//   - reason: string (optional, 1–200 chars) – may be removed on later writes
+//   - motion: string (optional, "walking" | "automotive" | "stationary" | "unknown")
+//   - speed: number (optional, 0…100 m/s) – may be removed on later writes
+//   - batteryLevel: number (optional, 0…1) – may be removed on later writes
+//   - companionName: string (optional, 1–80 chars) – may be removed on later writes
+//   - nearestFollowerUID: string (optional, 1–128 chars) – may be removed on later writes
+// Access: written by the patient; read by the patient and linked followers.
+// Note: the optional fields above are written with FieldValue.delete() by the
+// client when no longer applicable, so any given write may omit them entirely.
+//
+// Collection: users/{uid}/location
+// Document ID: "status"
+// Fields:
+//   - isSharing: bool (required; false when the patient turned sharing off)
+//   - patientName: string (required, 1–80 chars)
+//   - updatedAt: timestamp (required, server timestamp)
+// Access: written by the patient; read by the patient and linked followers.
+//
+// Collection: users/{uid}/location
+// Document ID: "zone"
+// Fields:
+//   - latitude: number (required, -90…90)       – safe-zone home centre
+//   - longitude: number (required, -180…180)
+//   - greenRadius: number (required, 25…1000)    – "home" radius, metres
+//   - redRadius: number (required, 100…5000, must be > greenRadius) – emergency radius
+// Access: written by the patient; read by the patient and linked followers.
+//
+// Collection: users/{uid}/locationAlerts
+// Document ID: UUID of the zone event
+// Fields:
+//   - kind: string (required, "exit" | "returned" | "accompanied" | "caution" | "emergency")
+//   - latitude: number (required, -90…90)
+//   - longitude: number (required, -180…180)
+//   - patientName: string (required, 1–80 chars)
+//   - date: timestamp (required, not in the future)
+//   - reason: string (optional, 1–200 chars)
+//   - motion: string (optional, "walking" | "automotive" | "stationary" | "unknown")
+//   - speed: number (optional, 0…100 m/s)
+//   - batteryLevel: number (optional, 0…1)
+//   - companionName: string (optional, 1–80 chars)
+//   - nearestFollowerUID: string (optional, 1–128 chars)
+// Access: written by the patient; read (ordered by date, limit 20) by the
+//   patient and linked followers.
+//
+// Collection: users/{uid}/symptomAlerts
+// Document ID: random alert id
+// Fields:
+//   - bodyZone: string (required, "none" | "head" | "stomach" | "backJoints" | "chest")
+//   - painLevel: int (required, 1…10)
+//   - patientName: string (required, 1–80 chars)
+//   - date: timestamp (required, server timestamp)
+// Access: written by the patient from the daily mood/symptom check-in when pain is severe
+//   (7+); read (ordered by date, limit 20) by the patient and linked followers.
+//
+// Collection: users/{uid}/health
+// Document ID: "latest"
+// Fields (all numeric fields optional; absent when the watch has no reading):
+//   - heartRate: number (20…300)            - heartRateAt: timestamp
+//   - restingHeartRate: number (20…300)     - bloodOxygen: number (50…100, percent)
+//   - respiratoryRate: number (2…80)        - systolic / diastolic: number (30…300)
+//   - sleepHours: number (0…24)             - ecgVerdict: string enum
+//   - patientName: string (required, 1–80)  - updatedAt: timestamp (required, server)
+// Access: written by the patient only when sharing is enabled; read by the
+//   patient and linked followers. Cycle-tracking data is never written here.
+//
+// Collection: users/{uid}/care
+// Document ID: "summary"
+// Fields:
+//   - json: string (required, ≤ 200,000 chars) – encoded SharedCareSummary
+//           (today's doses, upcoming appointments, Alzheimer-mode flag; no profile/PII)
+//   - patientName: string (required, 1–80 chars)
+//   - updatedAt: timestamp (required, server timestamp)
+// Access: written by the patient; read by the patient and linked followers.
+//   This is what caregivers see; the full snapshot in users/{uid}/data stays owner-only.
+//
+// Collection: users/{uid}/careFeed
+// Document ID: random event id
+// Fields:
+//   - kind: string (required, "doseTaken" | "photoProof" | "voiceDrop" | "voiceReminder" |
+//           "helpRequest" | "appointmentClaim" | "note" | "voiceMessage" | "familyPlan" | "agentAlert")
+//   - transcript: string (optional, ≤ 600) - tone: string (optional) - targetUID: string (optional)
+
+//   - authorUID: string (required, must equal the writer's uid)
+//   - authorName: string (required, 1–80 chars)
+//   - date: timestamp (required, server timestamp)
+//   - text: string (optional, 1–300)        - tag: string (optional, behaviour tag id)
+//   - itemID: string (optional, UUID)       - itemTitle: string (optional, 1–120)
+//   - medicationName: string (optional, 1–120)
+//   - latitude / longitude: number (optional) - batteryLevel: number (optional, 0…1)
+//   - media: string (optional, base64 ≤ 650,000 chars) - mediaType: "audio" | "image"
+//   - authorPhoto: string (optional, base64 ≤ 120,000 chars)
+// Access: the family activity feed. Written by the patient (dose confirmations, help
+//   requests) and by linked followers (voice drop-ins, photo proof, notes, appointment
+//   claims); read by the patient and linked followers. Deleted by the patient or the author.
+//
+// Collection: users/{uid}/followers
+
+// Document ID: the caregiver's uid
+// Fields:
+//   - code: string (required, the invite token used)
+//   - name: string (required, 1–80 chars)
+//   - role: "viewOnly" | "editor" – copied from the invitation, never chosen by its recipient
+//   - joinedAt: timestamp (required, server timestamp)
+//   - email: string (optional, the caregiver's own sign-in email, lowercased)
+//   - notifications: map (optional, exactly 5 required boolean keys: doseTaken,
+//       doseLate, appointments, safeZoneExit, courseEnding) – per-caregiver
+//       notification preferences chosen by the PATIENT (not the caregiver) in
+//       CaregiverEditorWindow; the caregiver's own device reads this field from
+//       its own follower document to decide which local notifications to show.
+//       Not a push-notification mechanism, just a readable preference.
+// Access: a caregiver may create their own follower document only with a
+//   valid, unexpired invite issued by this patient; that caregiver may also
+//   update their own identity fields the same way. The patient may separately
+//   update ONLY the `notifications` field on an existing follower document
+//   (never the caregiver-authored identity fields). Patient and that caregiver
+//   may read/delete it.
+//
+// Collection: users/{uid}/companions
+// Document ID: the caregiver's (follower's) uid
+// Fields:
+//   - latitude: number (required, -90…90)
+//   - longitude: number (required, -180…180)
+//   - accuracy: number (required, 0…100000 metres)
+//   - name: string (required, 1–80 chars)
+//   - updatedAt: timestamp (required, server timestamp)
+// Access: a linked caregiver publishes their own live location here (with
+//   consent) so the patient's on-device geofence can detect "a family member
+//   is right here" and suppress a false alarm. Only that caregiver may write
+//   their own document, and only while still a follower of this patient.
+//   Patient and that caregiver may read it; the patient's device lists the
+//   whole collection.
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(uid) {
+      return isAuthenticated() && request.auth.uid == uid;
+    }
+
+    // A caregiver linked to this patient via a follower document.
+    function isFollower(uid) {
+      return isAuthenticated()
+        && exists(/databases/$(database)/documents/users/$(uid)/followers/$(request.auth.uid));
+    }
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    function isValidName(value) {
+      return value is string && value.size() >= 1 && value.size() <= 80;
+    }
+
+    function isLatitude(value) {
+      return value is number && value >= -90 && value <= 90;
+    }
+
+    function isLongitude(value) {
+      return value is number && value >= -180 && value <= 180;
+    }
+
+    function isValidCode(value) {
+      return value is string
+        && (value.matches('^[A-Z0-9]{6}$') || value.matches('^[A-Za-z0-9_-]{43}$'));
+    }
+
+    function isValidCaregiverRole(value) {
+      return value in ['viewOnly', 'editor'];
+    }
+
+    function isValidZoneState(value) {
+      return value in ['home', 'accompanied', 'caution', 'emergency'];
+    }
+
+    function isValidMotionKind(value) {
+      return value in ['walking', 'automotive', 'stationary', 'unknown'];
+    }
+
+    // Optional string field: absent, or a string within length bounds.
+    function optionalString(data, field, minimum, maximum) {
+      return !(field in data) || (data[field] is string && data[field].size() >= minimum && data[field].size() <= maximum);
+    }
+
+    // Client-generated timestamps may lag (offline sync) but never lead.
+    function isNotFuture(time) {
+      return time is timestamp && time <= request.time + duration.value(5, 'm');
+    }
+
+    function isValidEmail(value) {
+      return value is string
+        && value.size() <= 254
+        && value.matches('^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$');
+    }
+
+    // The signed-in user is the person a partner invite is addressed to.
+    function isInvitee(contactKey) {
+      return isAuthenticated()
+        && 'email' in request.auth.token
+        && request.auth.token.email is string
+        && request.auth.token.email.lower() == contactKey;
+    }
+
+    // Does this invite code belong to the patient and is it still valid?
+    function inviteGrantsAccess(code, patientUID) {
+      let invite = getAfter(/databases/$(database)/documents/invites/$(code)).data;
+      return invite.patientUID == patientUID
+        && invite.expiresAt > request.time
+        && invite.redeemedBy == request.auth.uid;
+    }
+
+    function inviteRoleMatches(data, code, patientUID) {
+      let invite = getAfter(/databases/$(database)/documents/invites/$(code)).data;
+      return invite.patientUID == patientUID
+        && ('role' in data ? data.role : 'viewOnly')
+          == ('role' in invite ? invite.role : 'viewOnly');
+    }
+
+    // ===============================================================
+    // Domain Validators (used on BOTH create and update)
+    // ===============================================================
+
+    function isValidInvite(data, code) {
+      return hasOnlyAllowedFields(['patientUID', 'patientName', 'expiresAt', 'createdAt', 'role', 'redeemedBy'])
+        && hasRequiredFields(['patientUID', 'patientName', 'expiresAt', 'createdAt'])
+        && !('redeemedBy' in data)
+        && isValidCode(code)
+        && data.patientUID == request.auth.uid
+        && isValidName(data.patientName)
+        && (!('role' in data) || isValidCaregiverRole(data.role))
+        && isNotFuture(data.createdAt)
+        && data.expiresAt is timestamp
+        && data.expiresAt > request.time
+        && data.expiresAt <= request.time + duration.value(15, 'm');
+    }
+
+    function isValidPartnerInvite(data, contactKey) {
+      return hasOnlyAllowedFields(['patientUID', 'patientName', 'code', 'relation', 'createdAt', 'expiresAt', 'role'])
+        && hasRequiredFields(['patientUID', 'patientName', 'code', 'relation', 'createdAt', 'expiresAt'])
+        && isValidEmail(contactKey)
+        && data.patientUID == request.auth.uid
+        && isValidName(data.patientName)
+        && isValidCode(data.code)
+        && data.relation is string
+        && data.relation.size() >= 1
+        && data.relation.size() <= 40
+        && (!('role' in data) || isValidCaregiverRole(data.role))
+        && isNotFuture(data.createdAt)
+        && data.expiresAt is timestamp
+        && data.expiresAt > request.time
+        && data.expiresAt <= request.time + duration.value(15, 'm');
+    }
+
+    function isValidSnapshot(data) {
+      return hasOnlyAllowedFields(['json', 'updatedAt', 'schemaVersion'])
+        && hasRequiredFields(['json', 'updatedAt', 'schemaVersion'])
+        && data.json is string
+        && data.json.size() >= 2
+        && data.json.size() <= 950000
+        && isNotFuture(data.updatedAt)
+        && data.schemaVersion is int
+        && data.schemaVersion == 1;
+    }
+
+    function isValidLocation(data) {
+      return hasOnlyAllowedFields(['latitude', 'longitude', 'accuracy', 'isOutsideSafeZone', 'patientName', 'updatedAt',
+                                    'state', 'reason', 'motion', 'speed', 'batteryLevel', 'companionName', 'nearestFollowerUID'])
+        && hasRequiredFields(['latitude', 'longitude', 'accuracy', 'isOutsideSafeZone', 'patientName', 'updatedAt', 'state'])
+        && isLatitude(data.latitude)
+        && isLongitude(data.longitude)
+        && data.accuracy is number
+        && data.accuracy >= 0
+        && data.accuracy <= 100000
+        && data.isOutsideSafeZone is bool
+        && isValidName(data.patientName)
+        && data.updatedAt == request.time
+        && isValidZoneState(data.state)
+        && optionalString(data, 'reason', 1, 200)
+        && (!('motion' in data) || isValidMotionKind(data.motion))
+        && optionalNumber(data, 'speed', 0, 100)
+        && optionalNumber(data, 'batteryLevel', 0, 1)
+        && optionalString(data, 'companionName', 1, 80)
+        && optionalString(data, 'nearestFollowerUID', 1, 128);
+    }
+
+    function isValidZone(data) {
+      return hasOnlyAllowedFields(['latitude', 'longitude', 'greenRadius', 'redRadius'])
+        && hasRequiredFields(['latitude', 'longitude', 'greenRadius', 'redRadius'])
+        && isLatitude(data.latitude)
+        && isLongitude(data.longitude)
+        && data.greenRadius is number
+        && data.greenRadius >= 25
+        && data.greenRadius <= 1000
+        && data.redRadius is number
+        && data.redRadius > data.greenRadius
+        && data.redRadius <= 5000;
+    }
+
+    function isValidCompanion(data) {
+      return hasOnlyAllowedFields(['latitude', 'longitude', 'accuracy', 'name', 'updatedAt'])
+        && hasRequiredFields(['latitude', 'longitude', 'accuracy', 'name', 'updatedAt'])
+        && isLatitude(data.latitude)
+        && isLongitude(data.longitude)
+        && data.accuracy is number
+        && data.accuracy >= 0
+        && data.accuracy <= 100000
+        && isValidName(data.name)
+        && data.updatedAt == request.time;
+    }
+
+    function isValidSharingStatus(data) {
+      return hasOnlyAllowedFields(['isSharing', 'patientName', 'updatedAt'])
+        && hasRequiredFields(['isSharing', 'patientName', 'updatedAt'])
+        && data.isSharing is bool
+        && isValidName(data.patientName)
+        && data.updatedAt == request.time;
+    }
+
+    function isValidAlert(data) {
+      return hasOnlyAllowedFields(['kind', 'latitude', 'longitude', 'patientName', 'date',
+                                    'reason', 'motion', 'speed', 'batteryLevel', 'companionName', 'nearestFollowerUID'])
+        && hasRequiredFields(['kind', 'latitude', 'longitude', 'patientName', 'date'])
+        && data.kind in ['exit', 'returned', 'accompanied', 'caution', 'emergency']
+        && isLatitude(data.latitude)
+        && isLongitude(data.longitude)
+        && isValidName(data.patientName)
+        && isNotFuture(data.date)
+        && optionalString(data, 'reason', 1, 200)
+        && (!('motion' in data) || isValidMotionKind(data.motion))
+        && optionalNumber(data, 'speed', 0, 100)
+        && optionalNumber(data, 'batteryLevel', 0, 1)
+        && optionalString(data, 'companionName', 1, 80)
+        && optionalString(data, 'nearestFollowerUID', 1, 128);
+    }
+
+    function isValidSymptomAlert(data) {
+      return hasOnlyAllowedFields(['bodyZone', 'painLevel', 'patientName', 'date'])
+        && hasRequiredFields(['bodyZone', 'painLevel', 'patientName', 'date'])
+        && data.bodyZone in ['none', 'head', 'stomach', 'backJoints', 'chest']
+        && data.painLevel is int
+        && data.painLevel >= 1
+        && data.painLevel <= 10
+        && isValidName(data.patientName)
+        && data.date == request.time;
+    }
+
+    // Optional numeric field: absent, or a number within range.
+    function optionalNumber(data, field, minimum, maximum) {
+      return !(field in data) || (data[field] is number && data[field] >= minimum && data[field] <= maximum);
+    }
+
+    function isValidHealthSummary(data) {
+      return hasOnlyAllowedFields(['heartRate', 'heartRateAt', 'restingHeartRate', 'bloodOxygen', 'respiratoryRate',
+                                   'systolic', 'diastolic', 'sleepHours', 'ecgVerdict', 'patientName', 'updatedAt'])
+        && hasRequiredFields(['patientName', 'updatedAt'])
+        && isValidName(data.patientName)
+        && data.updatedAt == request.time
+        && optionalNumber(data, 'heartRate', 20, 300)
+        && (!('heartRateAt' in data) || isNotFuture(data.heartRateAt))
+        && optionalNumber(data, 'restingHeartRate', 20, 300)
+        && optionalNumber(data, 'bloodOxygen', 50, 100)
+        && optionalNumber(data, 'respiratoryRate', 2, 80)
+        && optionalNumber(data, 'systolic', 30, 300)
+        && optionalNumber(data, 'diastolic', 30, 300)
+        && optionalNumber(data, 'sleepHours', 0, 24)
+        && (!('ecgVerdict' in data) || data.ecgVerdict in ['normal', 'atrialFibrillation', 'inconclusive', 'unknown']);
+    }
+
+    function isValidCareFeedEvent(data) {
+      return hasOnlyAllowedFields(['kind', 'authorUID', 'authorName', 'date', 'text', 'tag', 'itemID', 'itemTitle',
+                                   'medicationName', 'latitude', 'longitude', 'batteryLevel', 'media', 'mediaType', 'authorPhoto',
+                                   'transcript', 'tone', 'targetUID'])
+        && hasRequiredFields(['kind', 'authorUID', 'authorName', 'date'])
+        && data.kind in ['doseTaken', 'photoProof', 'voiceDrop', 'voiceReminder', 'helpRequest', 'appointmentClaim', 'note',
+                         'voiceMessage', 'familyPlan', 'agentAlert']
+        && optionalString(data, 'transcript', 1, 600)
+        && optionalString(data, 'tone', 1, 20)
+        && optionalString(data, 'targetUID', 1, 128)
+
+        && data.authorUID == request.auth.uid
+        && isValidName(data.authorName)
+        && data.date == request.time
+        && optionalString(data, 'text', 1, 300)
+        && optionalString(data, 'tag', 1, 40)
+        && optionalString(data, 'itemID', 36, 36)
+        && optionalString(data, 'itemTitle', 1, 120)
+        && optionalString(data, 'medicationName', 1, 120)
+        && (!('latitude' in data) || isLatitude(data.latitude))
+        && (!('longitude' in data) || isLongitude(data.longitude))
+        && optionalNumber(data, 'batteryLevel', 0, 1)
+        && optionalString(data, 'media', 1, 650000)
+        && (!('mediaType' in data) || data.mediaType in ['audio', 'image'])
+        && optionalString(data, 'authorPhoto', 1, 120000);
+    }
+
+    function isValidCareSummary(data) {
+
+      return hasOnlyAllowedFields(['json', 'patientName', 'updatedAt'])
+        && hasRequiredFields(['json', 'patientName', 'updatedAt'])
+        && data.json is string
+        && data.json.size() >= 2
+        && data.json.size() <= 200000
+        && isValidName(data.patientName)
+        && data.updatedAt == request.time;
+    }
+
+    // The follower may only record their own sign-in email, never someone else's.
+    function followerEmailMatches(data) {
+      return !('email' in data)
+        || (isValidEmail(data.email)
+            && 'email' in request.auth.token
+            && request.auth.token.email is string
+            && request.auth.token.email.lower() == data.email);
+    }
+
+    function isValidFollower(data, patientUID) {
+      return hasOnlyAllowedFields(['code', 'name', 'joinedAt', 'email', 'role'])
+        && hasRequiredFields(['code', 'name', 'joinedAt'])
+        && isValidCode(data.code)
+        && isValidName(data.name)
+        && (!('role' in data) || isValidCaregiverRole(data.role))
+        && data.joinedAt == request.time
+        && followerEmailMatches(data)
+        && inviteGrantsAccess(data.code, patientUID)
+        && inviteRoleMatches(data, data.code, patientUID);
+    }
+
+    // Exactly 5 required booleans, no more, no less - the Swift client always writes all 5 together.
+    function isValidFollowerNotifications(data) {
+      return data is map
+        && data.keys().hasOnly(['doseTaken', 'doseLate', 'appointments', 'safeZoneExit', 'courseEnding'])
+        && data.keys().hasAll(['doseTaken', 'doseLate', 'appointments', 'safeZoneExit', 'courseEnding'])
+        && data.doseTaken is bool
+        && data.doseLate is bool
+        && data.appointments is bool
+        && data.safeZoneExit is bool
+        && data.courseEnding is bool;
+    }
+
+    // The patient (never the caregiver) may update ONLY the `notifications` field on an EXISTING
+    // follower document. The diff check guarantees every caregiver-authored identity field
+    // (code/name/joinedAt/email/role) stays byte-identical, so the patient cannot forge them.
+    function isValidPatientNotificationsUpdate(uid, followerUID) {
+      return isOwner(uid)
+        && followerUID != uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['notifications'])
+        && request.resource.data.keys().hasOnly(['code', 'name', 'joinedAt', 'email', 'role', 'notifications'])
+        && 'notifications' in request.resource.data
+        && isValidFollowerNotifications(request.resource.data.notifications);
+    }
+
+    // The patient re-sending their own current invite: same code, same patient, not yet redeemed.
+    function isPatientReregistration(data, code) {
+      return resource.data.patientUID == request.auth.uid
+        && !('redeemedBy' in resource.data)
+        && isValidInvite(data, code);
+    }
+
+    function isValidInviteRedemption(code) {
+      let followerPath = /databases/$(database)/documents/users/$(resource.data.patientUID)/followers/$(request.auth.uid);
+      return isAuthenticated()
+        && isValidCode(code)
+        && resource.data.patientUID != request.auth.uid
+        && resource.data.expiresAt > request.time
+        && !('redeemedBy' in resource.data)
+        && request.resource.data.keys().hasOnly(['patientUID', 'patientName', 'expiresAt', 'createdAt', 'role', 'redeemedBy'])
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['redeemedBy'])
+        && request.resource.data.redeemedBy == request.auth.uid
+        && existsAfter(followerPath)
+        && getAfter(followerPath).data.keys().hasOnly(['code', 'name', 'joinedAt', 'email', 'role'])
+        && getAfter(followerPath).data.keys().hasAll(['code', 'name', 'joinedAt'])
+        && isValidCode(getAfter(followerPath).data.code)
+        && getAfter(followerPath).data.code == code
+        && isValidName(getAfter(followerPath).data.name)
+        && (!('role' in getAfter(followerPath).data) || isValidCaregiverRole(getAfter(followerPath).data.role))
+        && getAfter(followerPath).data.joinedAt == request.time
+        && followerEmailMatches(getAfter(followerPath).data)
+        && inviteGrantsAccess(getAfter(followerPath).data.code, resource.data.patientUID)
+        && inviteRoleMatches(getAfter(followerPath).data, getAfter(followerPath).data.code, resource.data.patientUID);
+    }
+
+    // ===============================================================
+    // invites/{code}
+    // ===============================================================
+
+    match /invites/{code} {
+      // Resolving a code requires knowing it; enumeration is blocked.
+      allow get: if isAuthenticated();
+      allow list: if false;
+      allow create: if isAuthenticated() && isValidInvite(request.resource.data, code);
+      // Redemption must be atomic with the follower write. The issuing patient may also re-register
+      // the same still-valid, unredeemed code (the app re-sends it when the share sheet reopens).
+      allow update: if isAuthenticated()
+        && (isValidInviteRedemption(code) || isPatientReregistration(request.resource.data, code));
+      allow delete: if isAuthenticated() && resource.data.patientUID == request.auth.uid;
+    }
+
+    // ===============================================================
+    // partnerInvites/{contactKey}
+    // ===============================================================
+
+    match /partnerInvites/{contactKey} {
+      // Only the addressed person (by sign-in email) or the inviting patient can read it.
+      allow get: if isInvitee(contactKey) || (isAuthenticated() && resource.data.patientUID == request.auth.uid);
+      allow list: if false;
+      allow create, update: if isAuthenticated() && isValidPartnerInvite(request.resource.data, contactKey);
+      allow delete: if isInvitee(contactKey) || (isAuthenticated() && resource.data.patientUID == request.auth.uid);
+    }
+
+    // ===============================================================
+    // users/{uid}/…
+    // ===============================================================
+
+    match /users/{uid} {
+      // The user document itself is never written or read directly.
+      allow read, write: if false;
+
+      // Private health data: owner only.
+      match /data/{documentID} {
+        allow read: if isOwner(uid);
+        allow create, update: if isOwner(uid)
+          && documentID == 'snapshot'
+          && isValidSnapshot(request.resource.data);
+        allow delete: if isOwner(uid);
+      }
+
+      // Live location: patient writes, patient and linked caregivers read.
+      match /location/{documentID} {
+        allow read: if isOwner(uid) || isFollower(uid);
+        allow create, update: if isOwner(uid)
+          && ((documentID == 'current' && isValidLocation(request.resource.data))
+            || (documentID == 'status' && isValidSharingStatus(request.resource.data))
+            || (documentID == 'zone' && isValidZone(request.resource.data)));
+        allow delete: if isOwner(uid);
+      }
+
+      // Exit/return events: patient writes, patient and linked caregivers read.
+      match /locationAlerts/{alertID} {
+        allow read: if isOwner(uid) || isFollower(uid);
+        allow create, update: if isOwner(uid) && isValidAlert(request.resource.data);
+        allow delete: if isOwner(uid);
+      }
+
+      // Severe-pain alerts from the daily mood/symptom check-in: patient writes, patient and linked caregivers read.
+      match /symptomAlerts/{alertID} {
+        allow read: if isOwner(uid) || isFollower(uid);
+        allow create, update: if isOwner(uid) && isValidSymptomAlert(request.resource.data);
+        allow delete: if isOwner(uid);
+      }
+
+      // Apple Watch vitals summary: patient writes (when sharing is on), patient and linked caregivers read.
+      match /health/{documentID} {
+        allow read: if isOwner(uid) || isFollower(uid);
+        allow create, update: if isOwner(uid)
+          && documentID == 'latest'
+          && isValidHealthSummary(request.resource.data);
+        allow delete: if isOwner(uid);
+      }
+
+      // Shared care summary (doses + appointments): patient writes, patient and linked caregivers read.
+      match /care/{documentID} {
+        allow read: if isOwner(uid) || isFollower(uid);
+        allow create, update: if isOwner(uid)
+          && documentID == 'summary'
+          && isValidCareSummary(request.resource.data);
+        allow delete: if isOwner(uid);
+      }
+
+      // Family activity feed: patient and linked caregivers write their own events and read all of them.
+      match /careFeed/{eventID} {
+        allow read: if isOwner(uid) || isFollower(uid);
+        allow create: if (isOwner(uid) || isFollower(uid)) && isValidCareFeedEvent(request.resource.data);
+        allow update: if false;
+        allow delete: if isOwner(uid) || (isAuthenticated() && resource.data.authorUID == request.auth.uid);
+      }
+
+      // Linked caregivers: self-registration only with a valid invite from this patient.
+
+      // The patient may separately update only the `notifications` preference field
+      // (see isValidPatientNotificationsUpdate) without touching the caregiver's identity fields.
+      match /followers/{followerUID} {
+        allow read: if isOwner(uid) || (isAuthenticated() && request.auth.uid == followerUID);
+        allow create: if isAuthenticated()
+          && request.auth.uid == followerUID
+          && followerUID != uid
+          && hasOnlyAllowedFields(['code', 'name', 'joinedAt', 'email', 'role'])
+          && isValidFollower(request.resource.data, uid);
+        allow update: if (isAuthenticated()
+            && request.auth.uid == followerUID
+            && followerUID != uid
+            && hasOnlyAllowedFields(['code', 'name', 'joinedAt', 'email', 'role'])
+            && isValidFollower(request.resource.data, uid))
+          || isValidPatientNotificationsUpdate(uid, followerUID);
+        allow delete: if isOwner(uid) || (isAuthenticated() && request.auth.uid == followerUID);
+      }
+
+      // Companion locations: a linked caregiver publishes their own location (with consent) so the
+      // patient's on-device geofence can detect "a family member is right here" and suppress a false alarm.
+      match /companions/{followerUID} {
+        allow read: if isOwner(uid) || (isAuthenticated() && request.auth.uid == followerUID);
+        allow create, update: if isAuthenticated()
+          && request.auth.uid == followerUID
+          && isFollower(uid)
+          && isValidCompanion(request.resource.data);
+        allow delete: if isOwner(uid) || (isAuthenticated() && request.auth.uid == followerUID);
+      }
+    }
+
+    // Everything else is denied.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

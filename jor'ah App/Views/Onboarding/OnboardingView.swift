@@ -83,7 +83,13 @@ private struct OnboardingPageView: View {
         VStack(spacing: 28) {
             Spacer(minLength: 0)
 
-            OnboardingIcon(symbolName: page.symbolName, badgeSymbolName: page.badgeSymbolName, tint: page.tint)
+            if page.showsAppLogo {
+                AppLogoView(size: 136)
+                    .shadow(color: .black.opacity(0.12), radius: 16, y: 8)
+                    .accessibilityHidden(true)
+            } else {
+                OnboardingIcon(symbolName: page.symbolName, badgeSymbolName: page.badgeSymbolName, tint: page.tint)
+            }
 
             VStack(spacing: 10) {
                 Text(page.title)
@@ -197,6 +203,8 @@ struct OnboardingPage: Identifiable {
     let title: LocalizedStringKey
     let subtitle: LocalizedStringKey
     let features: [OnboardingFeature]
+    /// صفحة الترحيب تعرض شعار التطبيق بدل الأيقونة الرمزية.
+    var showsAppLogo = false
 
     static let all: [OnboardingPage] = [
         OnboardingPage(
@@ -210,7 +218,8 @@ struct OnboardingPage: Identifiable {
                 OnboardingFeature(symbolName: "calendar", text: "تقويم يومي وأسبوعي لجرعاتك ومواعيدك"),
                 OnboardingFeature(symbolName: "checkmark.circle", text: "تأكيد التناول بلمسة واحدة"),
                 OnboardingFeature(symbolName: "lock.shield", text: "بياناتك الصحية محمية ولا تُشارك مع أحد")
-            ]
+            ],
+            showsAppLogo: true
         ),
         OnboardingPage(
             id: 1,
@@ -247,7 +256,7 @@ struct OnboardingPage: Identifiable {
             subtitle: "اربط حسابك بقريب أو مقدم رعاية ليتابع معك عن بُعد.",
             features: [
                 OnboardingFeature(symbolName: "square.and.arrow.up", text: "مشاركة الجدول والمواعيد مع العائلة"),
-                OnboardingFeature(symbolName: "textformat.size.larger", text: "وضع مبسّط لكبار السن ومرضى الزهايمر"),
+                OnboardingFeature(symbolName: "textformat.size.larger", text: "وضع مبسّط لكبار السن ومرضى الزهايمر وأصحاب الأمراض المزمنة"),
                 OnboardingFeature(symbolName: "location.fill", text: "تنبيه مقدم الرعاية عند تأخر الجرعة أو مغادرة المنزل")
             ]
         )

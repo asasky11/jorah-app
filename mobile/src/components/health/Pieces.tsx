@@ -75,7 +75,7 @@ export function MetricRow({ icon, title, value, unit, date, iconTint }: { icon: 
 }
 
 /** نص الحالة الفارغة داخل البطاقة. */
-export function NoReadingText({ message = 'لا توجد قراءة بعد. بيانات الساعة الذكية ستظهر هنا عند دعم Health Connect.' }: { message?: string }) {
+export function NoReadingText({ message = 'لا توجد قراءة بعد. تظهر هنا بيانات ساعتك بعد ربط Health Connect.' }: { message?: string }) {
   const colors = useColors();
   return (
     <T size={13} color={colors.textSecondary} style={{ minHeight: 44 }}>

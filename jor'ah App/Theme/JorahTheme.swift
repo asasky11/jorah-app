@@ -52,6 +52,38 @@ enum JorahColor {
     static let tint = link
 }
 
+// MARK: - اتجاه الكتابة التلقائي
+
+extension StringProtocol {
+    /// اتجاه الكتابة الطبيعي بحسب أول حرف ذي اتجاه واضح في النص (عربي/عبري → يمين، لاتيني → يسار)،
+    /// كسلوك حقول النظام الافتراضي، بدل فرض اتجاه الواجهة العام (RTL) على كل خانة نصية دائماً.
+    var naturalWritingDirection: LayoutDirection {
+        for scalar in unicodeScalars {
+            switch scalar.value {
+            // العربية والفارسية والعبرية وأشكال العرض الخاصة بها.
+            case 0x0590...0x08FF, 0xFB1D...0xFDFF, 0xFE70...0xFEFF:
+                return .rightToLeft
+            default:
+                if CharacterSet.letters.contains(scalar) { return .leftToRight }
+            }
+        }
+        // حقل فارغ أو بلا أحرف بعد: اتجاه الواجهة الحالي (عربي غالباً).
+        return .rightToLeft
+    }
+}
+
+extension View {
+    /// يضبط اتجاه خانة نصية واحدة ومحاذاتها حسب محتواها الفعلي عند كل تغيير، بدل اتجاه الواجهة العام.
+    /// يناسب حقول الاسم والعنوان والملاحظات التي قد تُكتب بالعربية أو الإنجليزية؛ لا يناسب حقول
+    /// الأرقام أو البريد أو الهاتف التي تبقى يسارية دائماً بصرف النظر عن أول حرف.
+    func adaptiveTextDirection(for text: some StringProtocol) -> some View {
+        let direction = text.naturalWritingDirection
+        return self
+            .environment(\.layoutDirection, direction)
+            .multilineTextAlignment(direction == .rightToLeft ? .trailing : .leading)
+    }
+}
+
 // MARK: - القياسات
 
 /// القياسات الهندسية بالنقاط وفق المواصفات (الوضع الطبيعي).
@@ -94,22 +126,34 @@ extension View {
 }
 
 /// خلفية هادئة مع توهجين ناعمين يتسللان خلف البطاقات الزجاجية، مشتركة بين الشاشات.
+/// في المناسبات التوعوية يأخذ التوهجان لوني الحملة ويظهر رمزها باهتاً في الزاوية.
 struct AmbientBackground: View {
+    @Environment(\.activeCampaign) private var campaign
+
     var body: some View {
-        ZStack {
+        ZStack(alignment: .topLeading) {
             JorahColor.background
             Circle()
-                .fill(JorahColor.primary.opacity(0.18))
+                .fill((campaign?.accent ?? JorahColor.primary).opacity(campaign == nil ? 0.18 : 0.26))
                 .frame(width: 320, height: 320)
                 .blur(radius: 90)
                 .offset(x: -120, y: -220)
             Circle()
-                .fill(JorahColor.success.opacity(0.14))
+                .fill((campaign?.secondary ?? JorahColor.success).opacity(campaign == nil ? 0.14 : 0.22))
                 .frame(width: 280, height: 280)
                 .blur(radius: 90)
                 .offset(x: 140, y: 260)
+            if let campaign {
+                Image(systemName: campaign.symbolName)
+                    .font(.system(size: 160, weight: .light))
+                    .foregroundStyle(campaign.accent.opacity(0.07))
+                    .rotationEffect(.degrees(-12))
+                    .offset(x: -30, y: 60)
+                    .accessibilityHidden(true)
+            }
         }
         .ignoresSafeArea()
+        .animation(.easeInOut(duration: 0.6), value: campaign?.id)
     }
 }
 

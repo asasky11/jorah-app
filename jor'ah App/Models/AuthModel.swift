@@ -60,6 +60,8 @@ final class AuthModel {
     /// رسالة خطأ تُعرض في نافذة مركزية، وتُمسح بعد الإغلاق.
     var errorMessage: String?
     private(set) var isBusy = false
+    /// يرتفع مرة واحدة بعد إنشاء حساب جديد (بريد أو Google أو Apple) لعرض نافذة الترحيب والشكر.
+    var pendingWelcome = false
 
     var isSignedIn: Bool { account != nil }
     /// هل Firebase مهيأ لتعمل المصادقة والمزامنة سحابياً؟
@@ -139,6 +141,7 @@ final class AuthModel {
                 cloudAccount.firebaseUID = result.user.uid
                 if cloudAccount.email == nil { cloudAccount.email = result.user.email }
                 save(cloudAccount)
+                if result.additionalUserInfo?.isNewUser == true { pendingWelcome = true }
             } catch {
                 // الدخول المحلي نجح؛ نكتفي بتسجيل أن السحاب غير متاح لهذا الحساب.
                 errorMessage = "تم الدخول، لكن تعذر تفعيل المزامنة السحابية: \(error.localizedDescription)"
@@ -187,6 +190,7 @@ final class AuthModel {
                     provider: .google,
                     firebaseUID: authResult.user.uid
                 ))
+                if authResult.additionalUserInfo?.isNewUser == true { pendingWelcome = true }
             } catch {
                 let nsError = error as NSError
                 // إلغاء المستخدم (GIDSignInError.canceled = -5) لا يستحق رسالة.
@@ -253,6 +257,7 @@ final class AuthModel {
                 change.displayName = trimmedName
                 try? await change.commitChanges()
                 save(Account(userID: "email:\(validEmail)", displayName: trimmedName, email: validEmail, provider: .email, firebaseUID: result.user.uid))
+                pendingWelcome = true
             } catch {
                 errorMessage = Self.arabicMessage(for: error)
             }
@@ -260,6 +265,7 @@ final class AuthModel {
         }
         #endif
         save(Account(userID: "email:\(validEmail)", displayName: trimmedName, email: validEmail, provider: .email))
+        pendingWelcome = true
     }
 
     /// المتابعة كضيف من زر «تخطي» في شاشة الدخول.

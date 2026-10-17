@@ -4,17 +4,34 @@
 يعني ذلك أن التطبيق يُبنى ويعمل اليوم دون أي حزم، وبمجرد إتمام الخطوات التالية يتفعّل
 التخزين السحابي وتسجيل الدخول عبر Google تلقائياً دون تعديل في الكود.
 
-## حالة الإعداد الحالية (١٢ أكتوبر ٢٠٢٦)
+## حالة الإعداد الحالية (١٣ أكتوبر ٢٠٢٦)
 
 | الخطوة | الحالة |
 |---|---|
 | معرّف الحزمة `com.abdullahalmuwallad.jorahApp` | ✅ مثبّت |
-| `GoogleService-Info.plist` داخل المشروع | ✅ موجود (مشروع `jorah-app`) |
+| `GoogleService-Info.plist` داخل المشروع | ✅ مُنزّل من Firebase CLI لمشروع `jorah-app` (معرّف التطبيق `1:971411962242:ios:7285fecf99ec159d53379b`) |
 | حزمة `firebase-ios-sdk` 12.19.2 (FirebaseAuth + FirebaseFirestore) | ✅ مضافة في ملف المشروع |
 | حزمة `GoogleSignIn-iOS` 9.2.0 | ✅ مضافة في ملف المشروع |
-| تفعيل مزود Google في Authentication | ⬜ الملف الحالي بلا `CLIENT_ID`، أي أن المزود غير مفعّل بعد |
-| مخطط URL بقيمة `REVERSED_CLIENT_ID` | ⬜ ينتظر الملف المحدّث |
-| قواعد Firestore | ⬜ |
+| علم الربط `-ObjC` في `OTHER_LDFLAGS` | ✅ مضاف (توصية مهارة إعداد Xcode لحزم Firebase) |
+| مزوّد البريد وكلمة المرور في Authentication | ✅ مفعّل عبر `firebase deploy --only auth` |
+| مزوّد Google في Authentication | ✅ مفعّل، والملف يحوي `CLIENT_ID` الصحيح (`971411962242-…`) |
+| مزوّد Apple في Authentication | ⬜ يُفعَّل من Firebase Console فقط (Authentication ← Sign-in method ← Apple) |
+| مخطط URL بقيمة `REVERSED_CLIENT_ID` | ✅ محدّث في `jor-ah-App-Info.plist` |
+| قاعدة Firestore `(default)` | ✅ منشأة في منطقة الدمام `me-central2` (Standard، Native) |
+| تطبيق أندرويد `com.abdullahalmuwallad.jorah` + بصمة SHA-1 لمفتاح التصحيح (لتسجيل Google) | ✅ أُنشئ عبر `firebase apps:create android` و`apps:android:sha:create`؛ الملف في `mobile/google-services.json` |
+| قواعد Firestore وفهارسها | ✅ منشورة من `firestore.rules` و`firestore.indexes.json` عبر `firebase deploy --only firestore` |
+
+### تشغيل أوامر Firebase CLI على هذا الجهاز
+
+Node مثبّت عبر nvm فقط، لذا حمّله قبل أي أمر:
+
+```bash
+export NVM_DIR="$HOME/.nvm"; . "$NVM_DIR/nvm.sh"
+npx -y firebase-tools@latest <command> --project jorah-app
+```
+
+المشروع الافتراضي مثبّت في `.firebaserc`، وإعدادات المصادقة وFirestore في `firebase.json`.
+بعد أي تعديل على القواعد: `npx -y firebase-tools@latest deploy --only firestore:rules --dry-run` ثم بدون `--dry-run`.
 
 > إن أظهر Xcode خطأ `Missing package product 'FirebaseAuth'` بعد فتح المشروع، اختر
 > **File ← Packages ← Resolve Package Versions** مرة واحدة، أو **Reset Package Caches**. هذا
@@ -114,13 +131,53 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // كل مستخدم يقرأ ويكتب بياناته فقط.
-    match /users/{uid}/{document=**} {
-      allow read, write: if request.auth != null && request.auth.uid == uid;
+    // هل المستخدم الحالي شريك رعاية مرتبط بهذا المريض؟
+    function isFollower(uid) {
+      return request.auth != null
+        && exists(/databases/$(database)/documents/users/$(uid)/followers/$(request.auth.uid));
+    }
+
+    // رموز الدعوة: ينشئها المريض لنفسه فقط، ويقرؤها أي مستخدم مسجّل لربط حسابه.
+    match /invites/{code} {
+      allow read: if request.auth != null;
+      allow create, update: if request.auth != null
+        && request.resource.data.patientUID == request.auth.uid;
+    }
+
+    match /users/{uid} {
+      // بيانات المريض الخاصة: يقرؤها ويكتبها صاحبها فقط.
+      match /data/{document=**} {
+        allow read, write: if request.auth != null && request.auth.uid == uid;
+      }
+
+      // موقع المريض الحي وتنبيهات الخروج: يكتبها المريض، ويقرؤها المريض وشركاؤه المرتبطون.
+      match /location/{document=**} {
+        allow write: if request.auth != null && request.auth.uid == uid;
+        allow read: if (request.auth != null && request.auth.uid == uid) || isFollower(uid);
+      }
+      match /locationAlerts/{document=**} {
+        allow write: if request.auth != null && request.auth.uid == uid;
+        allow read: if (request.auth != null && request.auth.uid == uid) || isFollower(uid);
+      }
+
+      // المتابعون: يسجّل الشريك نفسه فقط، وبرمز دعوة صالح يخص هذا المريض.
+      match /followers/{followerUID} {
+        allow read: if request.auth != null && (request.auth.uid == uid || request.auth.uid == followerUID);
+        allow create, update: if request.auth != null
+          && request.auth.uid == followerUID
+          && get(/databases/$(database)/documents/invites/$(request.resource.data.code)).data.patientUID == uid;
+        allow delete: if request.auth != null && (request.auth.uid == uid || request.auth.uid == followerUID);
+      }
     }
   }
 }
 ```
+
+### مشاركة موقع المريض مع شركاء الرعاية
+
+- **جهة المريض:** عندما تكون «مشاركة موقعي مع شركاء الرعاية» مفعّلة في الإعدادات والمستخدم مسجّلاً بحساب سحابي، يُرسل التطبيق موقعه تلقائياً إلى `users/{uid}/location/current` (كل دقيقة أو عند التحرك ٥٠ متراً)، وكل خروج أو عودة إلى `users/{uid}/locationAlerts/{id}` فوراً.
+- **جهة الشريك:** من «شركاء الرعاية ← الانضمام برمز الربط» يُدخل الرمز الظاهر على هاتف المريض؛ يُحلّ الرمز من `invites/{code}` ويُسجَّل الشريك في `users/{patientUID}/followers/{followerUID}`، ثم تظهر شاشة «موقع المريض» بتحديث لحظي.
+- **إشعارات الدفع للشريك والتطبيق مغلق:** تتطلب Cloud Function تراقب `locationAlerts` وترسل عبر FCM؛ غير مضمّنة بعد. حالياً يصل الشريك إشعار محلي عندما يكون التطبيق مفتوحاً على شاشة موقع المريض.
 
 ## الخطوة ٨: التحقق
 

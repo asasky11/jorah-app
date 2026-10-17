@@ -13,6 +13,8 @@ struct CloudSnapshot: Codable, Equatable {
     var items: [ReminderItem]
     var caregivers: [Caregiver]
     var safeZone: SafeZone?
+    /// تفضيلات التطبيق لتتبع الحساب نفسه على أي جهاز؛ اختيارية لتوافق اللقطات القديمة.
+    var settings: AppSettings? = nil
 }
 
 /// المزامنة السحابية: تحفظ لقطة البيانات في `users/{uid}/data/snapshot` وتستعيدها عند الدخول من جهاز آخر.
@@ -30,6 +32,8 @@ final class CloudSyncService {
 
     private(set) var status: Status = FirebaseBootstrap.isConfigured ? .idle : .unavailable
     private var pendingUpload: Task<Void, Never>?
+    /// آخر لقطة مؤجلة لم تُرفع بعد، لرفعها فوراً إن انتقل التطبيق إلى الخلفية قبل انقضاء المهلة.
+    private var pendingSnapshot: (snapshot: CloudSnapshot, uid: String)?
 
     var isAvailable: Bool { FirebaseBootstrap.isConfigured }
 
@@ -47,11 +51,22 @@ final class CloudSyncService {
     func scheduleUpload(_ snapshot: CloudSnapshot, uid: String, delay: Duration = .seconds(2)) {
         guard isAvailable else { return }
         pendingUpload?.cancel()
+        pendingSnapshot = (snapshot, uid)
         pendingUpload = Task { [weak self] in
             try? await Task.sleep(for: delay)
-            guard !Task.isCancelled else { return }
-            await self?.upload(snapshot, uid: uid)
+            guard !Task.isCancelled, let self else { return }
+            self.pendingSnapshot = nil
+            await self.upload(snapshot, uid: uid)
         }
+    }
+
+    /// يرفع فوراً أي لقطة مؤجلة؛ يُستدعى عند الانتقال إلى الخلفية حتى لا يضيع آخر تغيير إن أُغلق التطبيق.
+    func flushPendingUpload() async {
+        guard let pending = pendingSnapshot else { return }
+        pendingUpload?.cancel()
+        pendingUpload = nil
+        pendingSnapshot = nil
+        await upload(pending.snapshot, uid: pending.uid)
     }
 
     func upload(_ snapshot: CloudSnapshot, uid: String) async {
@@ -75,6 +90,24 @@ final class CloudSyncService {
         }
         #else
         status = .unavailable
+        #endif
+    }
+
+    /// يقرأ لقطة مريض آخر (لشريك الرعاية) دون تغيير حالة مزامنة هذا الجهاز.
+    func fetchSnapshot(uid: String) async -> CloudSnapshot? {
+        guard isAvailable else { return nil }
+        #if canImport(FirebaseFirestore)
+        do {
+            let document = try await Firestore.firestore().document("users/\(uid)/data/snapshot").getDocument()
+            guard let json = document.data()?["json"] as? String else { return nil }
+            let decoder = JSONDecoder()
+            decoder.dateDecodingStrategy = .iso8601
+            return try decoder.decode(CloudSnapshot.self, from: Data(json.utf8))
+        } catch {
+            return nil
+        }
+        #else
+        return nil
         #endif
     }
 

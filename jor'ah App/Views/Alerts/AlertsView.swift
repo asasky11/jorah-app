@@ -117,11 +117,18 @@ private struct AlertsSummaryCard: View {
 
     var body: some View {
         HStack(spacing: 14) {
-            Image(systemName: feed.urgentCount > 0 ? "bell.badge.fill" : "bell.fill")
-                .font(.title2.weight(.semibold))
-                .foregroundStyle(.white)
-                .frame(width: 52, height: 52)
-                .background(tint, in: Circle())
+            // شعار التطبيق مع شارة جرس ملوّنة بحالة التنبيهات.
+            AppLogoView(size: 52)
+                .overlay(alignment: .bottomLeading) {
+                    Image(systemName: feed.urgentCount > 0 ? "bell.badge.fill" : "bell.fill")
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 22, height: 22)
+                        .background(tint, in: Circle())
+                        .overlay(Circle().strokeBorder(.white, lineWidth: 1.5))
+                        .offset(x: -5, y: 5)
+                }
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
                 Text(feed.urgentCount > 0 ? "تنبيهات عاجلة" : "أنت على المسار الصحيح")
                     .font(.headline)
@@ -243,9 +250,17 @@ private struct DoseAlertRow: View {
                 QuickAction(title: "تم التناول", symbolName: "checkmark", tint: JorahColor.success, prominent: true) {
                     model.markTaken(item.id)
                 }
-                QuickAction(title: "تأجيل ١٥ د", symbolName: "clock.arrow.circlepath", tint: JorahColor.warning, prominent: false) {
-                    model.snooze(item.id)
+                Menu {
+                    ForEach(SnoozeOption.allCases) { option in
+                        Button("تأجيل \(option.title)", systemImage: "clock.arrow.circlepath") {
+                            model.snooze(item.id, minutes: option.minutes)
+                        }
+                    }
+                } label: {
+                    QuickActionLabel(title: "تأجيل", symbolName: "clock.arrow.circlepath", tint: JorahColor.warning, prominent: false)
                 }
+                .buttonStyle(.pressable)
+
                 QuickAction(title: "تخطي", symbolName: "xmark", tint: JorahColor.textSecondary, prominent: false) {
                     model.skip(item.id)
                 }
@@ -271,18 +286,9 @@ private struct QuickAction: View {
         Button {
             action()
         } label: {
-            Label(title, systemImage: symbolName)
-                .font(.caption.weight(.bold))
-                .lineLimit(1)
-                .minimumScaleFactor(0.85)
-                .foregroundStyle(prominent ? .white : tint)
-                .frame(maxWidth: .infinity)
-                .frame(height: 40)
-                .background(
-                    prominent ? AnyShapeStyle(tint) : AnyShapeStyle(tint.opacity(0.14)),
-                    in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-                )
+            QuickActionLabel(title: title, symbolName: symbolName, tint: tint, prominent: prominent)
         }
+
         .buttonStyle(.pressable)
     }
 }
@@ -420,4 +426,26 @@ private struct UpcomingRow: View {
     .environment(\.layoutDirection, .rightToLeft)
     .environment(\.locale, Locale(identifier: "ar"))
     .preferredColorScheme(.dark)
+}
+
+/// شكل زر الإجراء السريع، مشترك بين الزر العادي وقائمة التأجيل.
+private struct QuickActionLabel: View {
+    let title: LocalizedStringKey
+    let symbolName: String
+    let tint: Color
+    let prominent: Bool
+
+    var body: some View {
+        Label(title, systemImage: symbolName)
+            .font(.caption.weight(.bold))
+            .lineLimit(1)
+            .minimumScaleFactor(0.85)
+            .foregroundStyle(prominent ? .white : tint)
+            .frame(maxWidth: .infinity)
+            .frame(height: 40)
+            .background(
+                prominent ? AnyShapeStyle(tint) : AnyShapeStyle(tint.opacity(0.14)),
+                in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+            )
+    }
 }

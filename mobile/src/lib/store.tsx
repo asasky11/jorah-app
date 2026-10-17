@@ -13,6 +13,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { Platform } from 'react-native';
 
 import { arabicAuthError, auth, db, isFirebaseConfigured } from './firebase';
+import { isGoogleSignInAvailable, signInWithGoogle as googleSignIn, signOutOfGoogle } from './googleSignIn';
 import {
   defaultSettings,
   emptySnapshot,
@@ -82,6 +83,10 @@ interface StoreValue {
   owner: string | null;
   // الحساب
   signIn: (email: string, password: string) => Promise<string | null>;
+  /** تسجيل الدخول عبر Google؛ يعيد رسالة خطأ، أو null عند النجاح أو الإلغاء. */
+  signInWithGoogle: () => Promise<string | null>;
+  /** هل زر Google متاح في هذا البناء؟ */
+  googleSignInAvailable: boolean;
   register: (name: string, email: string, password: string) => Promise<string | null>;
   resetPassword: (email: string) => Promise<string | null>;
   continueAsGuest: () => void;
@@ -323,6 +328,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  const signInWithGoogle = useCallback(async () => {
+    if (!auth) return 'تسجيل الدخول يحتاج إعداد Firebase (راجع ملف .env.example).';
+    const result = await googleSignIn(auth);
+    if (result.status === 'error') return result.message;
+    if (result.status === 'success') await AsyncStorage.removeItem(GUEST_KEY);
+    return null;
+  }, []);
+
   const register = useCallback(async (name: string, email: string, password: string) => {
     if (!auth) return 'إنشاء الحساب يحتاج إعداد Firebase (راجع ملف .env.example).';
     try {
@@ -355,6 +368,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     if (uploadTimer.current) clearTimeout(uploadTimer.current);
     await AsyncStorage.removeItem(GUEST_KEY);
     if (auth?.currentUser) await firebaseSignOut(auth);
+    await signOutOfGoogle();
     setAccount(null);
     if (Platform.OS !== 'web') await Notifications.cancelAllScheduledNotificationsAsync();
   }, []);
@@ -656,6 +670,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       cloudAvailable: isFirebaseConfigured,
       owner,
       signIn,
+      signInWithGoogle,
+      googleSignInAvailable: isFirebaseConfigured && isGoogleSignInAvailable(),
       register,
       resetPassword,
       continueAsGuest,
@@ -687,7 +703,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     }),
     [
       isReady, hasCompletedOnboarding, completeOnboarding, account, snapshot, settings, attachments, syncStatus, owner,
-      signIn, register, resetPassword, continueAsGuest, signOut, saveProfile, markTaken, snooze, skip, addMedication, deleteMedication,
+      signIn, signInWithGoogle, register, resetPassword, continueAsGuest, signOut, saveProfile, markTaken, snooze, skip, addMedication, deleteMedication,
       removeMedicationCompletely, updateMedication, refillMedication, shiftUpcomingDoses, addAppointment, addItems, replaceItem, removeItem,
       setReminderLeadTime, addAttachment, removeAttachment, addCaregiver, updateCaregiver, removeCaregiver, replaceCaregivers, setSafeZone,
       updateSettings, replaceSnapshot,

@@ -137,6 +137,8 @@ final class InsightsAgent {
             )
             notified[insight.id] = now
             record(.insight, title: insight.title, body: insight.suggestion, at: now)
+            AgentSupervisor.shared.log(.insights, "رصد نمط", outcome: .info, detail: insight.title)
+
         }
 
         // ملخص الحالة كل صباح في التاسعة، يُحدَّث نصه مع كل فحص.
@@ -213,7 +215,7 @@ final class InsightsAgent {
             dosesAnalyzed: doses.count,
             adherenceLast7: last7,
             adherencePrevious7: previous7,
-            exitsCount: monitor.events.filter { $0.kind == .exit && $0.date >= windowStart }.count,
+            exitsCount: monitor.events.filter { $0.kind.isOutside && $0.date >= windowStart }.count,
             insights: visible,
             tips: dailyTips(insights: insights, profile: profile, now: now)
         )
@@ -302,7 +304,7 @@ final class InsightsAgent {
     private func safeZoneInsights(monitor: SafeZoneMonitor, now: Date) -> [BehaviorInsight] {
         let windowStart = calendar.date(byAdding: .day, value: -14, to: now) ?? now
         let events = monitor.events.filter { $0.date >= windowStart }.sorted { $0.date < $1.date }
-        let exits = events.filter { $0.kind == .exit }
+        let exits = events.filter { $0.kind.isOutside }
         guard !exits.isEmpty else { return [] }
 
         // خروج قصير يعقبه عودة خلال ٢٠ دقيقة يُعدّ نزهة قصيرة لا ضياعاً.
@@ -375,18 +377,23 @@ final class InsightsAgent {
 
     func dismiss(_ insight: BehaviorInsight, now: Date = .now) {
         dismissed[insight.id] = now
+        AgentSupervisor.shared.log(.insights, "تجاهل توصية", outcome: .overridden, detail: insight.title)
         persist()
     }
+
 
     /// يطبّق التعديل المقترح على النماذج المعنية ويعلّم النمط كمعالَج.
     func apply(_ insight: BehaviorInsight, home: HomeModel, monitor: SafeZoneMonitor, caregivers: CaregiverModel) {
         guard let action = insight.action else { return }
+        AgentSupervisor.shared.log(.insights, "تطبيق توصية", outcome: .accepted, detail: insight.title)
+
         switch action {
         case .shiftMedication(let name, let minutes):
             home.shiftUpcomingDoses(of: name, byMinutes: minutes)
         case .widenSafeZone(let meters):
             if var zone = monitor.zone {
                 zone.radius += meters
+                zone.redRadius = max(zone.redRadius, zone.radius + 100)
                 monitor.saveZone(zone)
             }
         case .enableCaregiverLateAlerts:

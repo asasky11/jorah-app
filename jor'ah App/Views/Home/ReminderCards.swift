@@ -1,57 +1,194 @@
 import SwiftUI
 
-/// بطاقة دواء في جدول اليوم: أيقونة الحالة، الاسم والجرعة، الوقت وفترة اليوم.
+/// بطاقة دواء في جدول اليوم: أيقونة الحالة، الاسم والجرعة، الوقت وحالته النسبية،
+/// وأزرار سريعة (تم/تأجيل) تظهر فقط للجرعة المعلّقة التي حان وقتها أو اقترب.
 struct MedicationCard: View {
     let item: ReminderItem
     let model: HomeModel
+    /// عرض الأزرار السريعة داخل البطاقة (جدول اليوم)؛ تُخفى في السياقات الضيقة.
+    var showsQuickActions = true
 
     var body: some View {
-        HStack(spacing: 12) {
-            StatusBadge(status: item.status, isCritical: item.isCritical)
+        TimelineView(.everyMinute) { context in
+            MedicationCardContent(item: item, model: model, now: context.date, showsQuickActions: showsQuickActions)
+        }
+    }
+}
 
-            VStack(alignment: .leading, spacing: 3) {
-                Text(item.title)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(JorahColor.textPrimary)
-                    .lineLimit(1)
-                Text(item.detail)
-                    .font(.caption)
-                    .foregroundStyle(JorahColor.textSecondary)
-                    .lineLimit(1)
+private struct MedicationCardContent: View {
+    let item: ReminderItem
+    let model: HomeModel
+    let now: Date
+    let showsQuickActions: Bool
+
+    private static let overdueGrace: TimeInterval = 15 * 60
+    /// تظهر الأزرار السريعة قبل الموعد بنصف ساعة.
+    private static let earlyWindow: TimeInterval = 30 * 60
+
+    private var isActionable: Bool {
+        showsQuickActions && item.status == .pending && item.time.addingTimeInterval(-Self.earlyWindow) <= now
+    }
+
+    private var statusLine: (text: String, tint: Color)? {
+        switch item.status {
+        case .taken:
+            if let completedAt = item.completedAt {
+                let delay = Int(completedAt.timeIntervalSince(item.time) / 60)
+                if delay > 15 { return ("أُخذت متأخرة \(delay) د", JorahColor.warning) }
+                return ("أُخذت في وقتها", JorahColor.success)
+            }
+            return ("تم التناول", JorahColor.success)
+        case .skipped:
+            return ("تم التخطي", JorahColor.textSecondary)
+        case .pending:
+            let delta = item.time.timeIntervalSince(now)
+            if delta < -Self.overdueGrace {
+                let minutes = Int(-delta / 60)
+                return (minutes < 60 ? "متأخرة \(minutes) د" : "متأخرة \(minutes / 60) س", JorahColor.alert)
+            }
+            if delta <= 0 { return ("حان وقتها الآن", JorahColor.success) }
+            if delta < 60 * 60 { return ("بعد \(Int(delta / 60)) د", JorahColor.warning) }
+            return nil
+        }
+    }
+
+    var body: some View {
+        VStack(spacing: 10) {
+            HStack(spacing: 12) {
+                StatusBadge(status: item.status, isCritical: item.isCritical)
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(item.title)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(JorahColor.textPrimary)
+                        .lineLimit(1)
+                    if !item.detail.isEmpty {
+                        Text(item.detail)
+                            .font(.caption)
+                            .foregroundStyle(JorahColor.textSecondary)
+                            .lineLimit(1)
+                    }
+                    if let statusLine {
+                        Text(statusLine.text)
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(statusLine.tint)
+                            .lineLimit(1)
+                    }
+                }
+
+                Spacer(minLength: 4)
+
+                VStack(alignment: .trailing, spacing: 4) {
+                    Text(item.time, format: .dateTime.hour().minute())
+                        .font(.callout.weight(.bold))
+                        .monospacedDigit()
+                        .foregroundStyle(JorahColor.textPrimary)
+                    if item.snoozeCount > 0 {
+                        Label("\(item.snoozeCount)", systemImage: "clock.arrow.circlepath")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(JorahColor.warning)
+                            .accessibilityLabel("أُجِّلت \(item.snoozeCount) مرات")
+                    } else {
+                        Image(systemName: item.period.symbolName)
+                            .font(.caption)
+                            .foregroundStyle(JorahColor.warning)
+                            .accessibilityLabel(item.period.title)
+                    }
+                }
             }
 
-            Spacer(minLength: 4)
-
-            VStack(alignment: .trailing, spacing: 4) {
-                Text(item.time, format: .dateTime.hour().minute())
-                    .font(.callout.weight(.bold))
-                    .monospacedDigit()
-                    .foregroundStyle(JorahColor.textPrimary)
-                Image(systemName: item.period.symbolName)
-                    .font(.caption)
-                    .foregroundStyle(JorahColor.warning)
-                    .accessibilityLabel(item.period.title)
+            if isActionable {
+                HStack(spacing: 8) {
+                    InlineAction(title: "تم التناول", symbolName: "checkmark", tint: JorahColor.success, prominent: true) {
+                        model.markTaken(item.id)
+                    }
+                    Menu {
+                        ForEach(SnoozeOption.allCases) { option in
+                            Button("تأجيل \(option.title)", systemImage: "clock.arrow.circlepath") {
+                                model.snooze(item.id, minutes: option.minutes)
+                            }
+                        }
+                        Divider()
+                        Button("تخطي هذه الجرعة", systemImage: "xmark.circle", role: .destructive) {
+                            model.skip(item.id)
+                        }
+                    } label: {
+                        InlineActionLabel(title: "تأجيل", symbolName: "clock.arrow.circlepath", tint: JorahColor.warning, prominent: false)
+                    }
+                    .buttonStyle(.pressable)
+                }
+                .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
         .padding(.horizontal, 14)
-        .frame(height: JorahMetrics.timelineCardHeight)
+        .padding(.vertical, 12)
+        .frame(maxWidth: .infinity)
         .glassCard(cornerRadius: 16)
-        .opacity(item.status == .pending ? 1 : 0.7)
+        .opacity(item.status == .pending ? 1 : 0.75)
+        .animation(.spring(duration: 0.3), value: isActionable)
         .contextMenu {
             if item.status == .pending {
                 Button("تم التناول", systemImage: "checkmark.circle") {
                     model.markTaken(item.id)
                 }
-                Button("تأجيل ١٥ دقيقة", systemImage: "clock.arrow.circlepath") {
-                    model.snooze(item.id)
+                ForEach(SnoozeOption.allCases) { option in
+                    Button("تأجيل \(option.title)", systemImage: "clock.arrow.circlepath") {
+                        model.snooze(item.id, minutes: option.minutes)
+                    }
                 }
                 Button("تخطي", systemImage: "xmark.circle", role: .destructive) {
                     model.skip(item.id)
+                }
+            } else if item.status == .taken {
+                Button("تراجع عن التناول", systemImage: "arrow.uturn.backward") {
+                    model.markPending(item.id)
+                }
+            } else {
+                Button("إعادة إلى الانتظار", systemImage: "arrow.uturn.backward") {
+                    model.markPending(item.id)
                 }
             }
         }
     }
 }
+
+/// زر صغير داخل البطاقة بارتفاع 40.
+private struct InlineAction: View {
+    let title: LocalizedStringKey
+    let symbolName: String
+    let tint: Color
+    let prominent: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            InlineActionLabel(title: title, symbolName: symbolName, tint: tint, prominent: prominent)
+        }
+        .buttonStyle(.pressable)
+    }
+}
+
+private struct InlineActionLabel: View {
+    let title: LocalizedStringKey
+    let symbolName: String
+    let tint: Color
+    let prominent: Bool
+
+    var body: some View {
+        Label(title, systemImage: symbolName)
+            .font(.caption.weight(.bold))
+            .lineLimit(1)
+            .minimumScaleFactor(0.85)
+            .foregroundStyle(prominent ? .white : tint)
+            .frame(maxWidth: .infinity)
+            .frame(height: 40)
+            .background(
+                prominent ? AnyShapeStyle(tint) : AnyShapeStyle(tint.opacity(0.14)),
+                in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+            )
+    }
+}
+
 
 /// مؤشر حالة الجرعة: تم ✅ / في الانتظار ⏳ / تم التخطي.
 struct StatusBadge: View {
@@ -98,7 +235,7 @@ struct AppointmentCard: View {
     /// النقر على البطاقة يفتح شاشة تفاصيل الموعد.
     let onOpen: () -> Void
 
-    @Environment(\.openURL) private var openURL
+    @Environment(\.openInMaps) private var openInMaps
     @State private var isReminderEnabled = true
 
     private let calendar = Calendar.current
@@ -158,10 +295,9 @@ struct AppointmentCard: View {
         .accessibilityHint("يفتح تفاصيل الموعد")
     }
 
+    /// يعرض اختيار خرائط Apple أو Google ثم يفتح موقع العيادة.
     private func openMaps(for location: String) {
-        guard let query = location.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
-              let url = URL(string: "maps://?q=\(query)") else { return }
-        openURL(url)
+        openInMaps(.show(location))
     }
 }
 

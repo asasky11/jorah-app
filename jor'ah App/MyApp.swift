@@ -15,6 +15,13 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
     ) -> Bool {
         FirebaseBootstrap.configureIfPossible()
+        // الواجهة عربية من اليمين إلى اليسار دائماً، مهما كانت لغة الجهاز: يشمل ذلك عناصر UIKit
+        // التي لا تتبع بيئة SwiftUI (شريط التنقل، نوافذ التنبيه، ورقة المشاركة، المنتقيات).
+        UIView.appearance().semanticContentAttribute = .forceRightToLeft
+        // مندوب الإشعارات وفئات أزرارها يجب أن يكونا جاهزين قبل انتهاء الإقلاع،
+        // حتى تصل استجابة الإشعار الذي فتح التطبيق من شاشة القفل.
+        _ = NotificationService.shared
+        ReminderScheduler.registerCategories()
         return true
     }
 
@@ -37,11 +44,11 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         WindowGroup {
             ContentView()
                 .onOpenURL { url in
+                    // روابط الدعوة jorah://invite/CODE (من مسح QR بالكاميرا) تُحوَّل إلى نافذة الانضمام.
+                    if InviteLinkRouter.shared.handle(url) { return }
                     // عودة تسجيل الدخول عبر Google من المتصفح إلى التطبيق (مشاهد SwiftUI).
                     #if canImport(GoogleSignIn)
                     _ = GIDSignIn.sharedInstance.handle(url)
-                    #else
-                    _ = url
                     #endif
                 }
         }

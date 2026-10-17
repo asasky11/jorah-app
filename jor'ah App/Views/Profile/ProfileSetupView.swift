@@ -14,6 +14,9 @@ struct ProfileSetupView: View {
     @State private var draft: MedicalProfile
     @State private var step: SetupStep = .identity
     @FocusState private var isEditingText: Bool
+    /// نوافذ إضافة/تعديل الملف الطبي تُعرض من جذر الشاشة لتأخذ ارتفاعها كاملاً.
+    @State private var isAddingRecord = false
+    @State private var editingRecord: HospitalRecord?
 
     init(model: ProfileModel, initialName: String, initialStep: SetupStep = .identity, existing: MedicalProfile? = nil) {
         self.model = model
@@ -52,7 +55,12 @@ struct ProfileSetupView: View {
                     VStack(spacing: JorahMetrics.cardSpacing) {
                         switch step {
                         case .identity:
-                            IdentityStep(draft: $draft, isEditingText: $isEditingText)
+                            IdentityStep(
+                                draft: $draft,
+                                isEditingText: $isEditingText,
+                                onAddRecord: { isAddingRecord = true },
+                                onEditRecord: { editingRecord = $0 }
+                            )
                         case .health:
                             HealthStep(draft: $draft, isEditingText: $isEditingText)
                         case .care:
@@ -86,6 +94,8 @@ struct ProfileSetupView: View {
             }
             .padding(.top, isEditing ? 12 : 0)
         }
+        .hospitalRecordEditor(records: $draft.hospitalRecords, isAdding: $isAddingRecord, editingRecord: $editingRecord)
+        .toolbar(isAddingRecord || editingRecord != nil ? .hidden : .visible, for: .navigationBar)
         .navigationTitle(isEditing ? "تعديل الملف الطبي" : "")
         .toolbarTitleDisplayMode(.inline)
         .tint(JorahColor.tint)
@@ -268,6 +278,18 @@ private struct SetupNavigationButtons: View {
 private struct IdentityStep: View {
     @Binding var draft: MedicalProfile
     var isEditingText: FocusState<Bool>.Binding
+    let onAddRecord: () -> Void
+    let onEditRecord: (HospitalRecord) -> Void
+
+    @State private var health = HealthKitService()
+    @State private var isImporting = false
+    @State private var importMessage: String?
+
+    /// أقدم تاريخ ميلاد معقول وأحدثه (اليوم).
+    private var birthDateRange: ClosedRange<Date> {
+        let earliest = Calendar.current.date(byAdding: .year, value: -110, to: .now) ?? .distantPast
+        return earliest...Date.now
+    }
 
     var body: some View {
         ProfilePhotoPicker(photoData: $draft.photoData)
@@ -275,14 +297,118 @@ private struct IdentityStep: View {
         FormCard(title: "البيانات الأساسية", symbolName: "person.fill", tint: JorahColor.tint) {
             IconTextField(symbolName: "textformat", placeholder: "الاسم الكامل", text: $draft.name)
                 .focused(isEditingText)
+                .adaptiveTextDirection(for: draft.name)
             FormDivider()
-            FormRow(symbolName: "birthday.cake", title: "الفئة العمرية") {
-                Picker("الفئة العمرية", selection: $draft.ageGroup) {
-                    ForEach(AgeGroup.allCases) { group in
-                        Text(group.title).tag(group)
+
+            // تاريخ الميلاد اختياري؛ عند تحديده تُضبط الفئة العمرية تلقائياً.
+            if let birthDate = draft.birthDate {
+                FormRow(symbolName: "calendar", title: "تاريخ الميلاد") {
+                    HStack(spacing: 4) {
+                        DatePicker(
+                            "تاريخ الميلاد",
+                            selection: Binding(get: { birthDate }, set: { setBirthDate($0) }),
+                            in: birthDateRange,
+                            displayedComponents: .date
+                        )
+                        .labelsHidden()
+                        IconButton(symbolName: "xmark.circle.fill", label: "مسح تاريخ الميلاد", tint: JorahColor.textSecondary) {
+                            withAnimation(.spring(duration: 0.25)) { draft.birthDate = nil }
+                        }
+                        .padding(.trailing, -10)
+                    }
+                }
+                if let age = draft.ageYears {
+                    Text("العمر \(age) سنة • الفئة: \(draft.ageGroup.title)")
+                        .font(.caption)
+                        .foregroundStyle(JorahColor.textSecondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            } else {
+                Button {
+                    withAnimation(.spring(duration: 0.25)) {
+                        setBirthDate(Calendar.current.date(byAdding: .year, value: -60, to: .now) ?? .now)
+                    }
+                } label: {
+                    Label("إضافة تاريخ الميلاد (يظهر على بطاقة التعريف)", systemImage: "calendar.badge.plus")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(JorahColor.tint)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .frame(minHeight: JorahMetrics.minTouchTarget)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.pressable)
+                FormDivider()
+                FormRow(symbolName: "birthday.cake", title: "الفئة العمرية") {
+                    Picker("الفئة العمرية", selection: $draft.ageGroup) {
+                        ForEach(AgeGroup.allCases) { group in
+                            Text(group.title).tag(group)
+                        }
+                    }
+                    .labelsHidden()
+                }
+            }
+
+            FormDivider()
+
+            FormRow(symbolName: "drop.fill", title: "فصيلة الدم") {
+                Picker("فصيلة الدم", selection: $draft.bloodType) {
+                    Text("غير محددة").tag(BloodType?.none)
+                    ForEach(BloodType.allCases) { type in
+                        Text(type.title).tag(BloodType?.some(type))
                     }
                 }
                 .labelsHidden()
+            }
+        }
+
+        // أرقام الملفات الطبية لدى المستشفيات؛ ترتبط بها المواعيد لاحقاً.
+        HospitalRecordsCard(records: draft.hospitalRecords, onAdd: onAddRecord, onEdit: onEditRecord)
+
+        // استيراد من صحتي: Apple لا تسمح بالكتابة في الهوية الطبية، لكن تسمح بقراءة تفاصيلها الصحية.
+        if HealthKitService.isAvailable {
+            FormCard(title: "من تطبيق صحتي", symbolName: "heart.fill", tint: JorahColor.alert) {
+                Text("اجلب تاريخ الميلاد وفصيلة الدم من «التفاصيل الصحية» في صحتي، وهي البيانات نفسها التي تظهر في هويتك الطبية.")
+                    .font(.footnote)
+                    .foregroundStyle(JorahColor.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.bottom, 10)
+                PrimaryButton(title: isImporting ? "جارٍ الاستيراد…" : "استيراد من صحتي", symbolName: "square.and.arrow.down", tint: JorahColor.alert, height: 48) {
+                    importFromHealth()
+                }
+                .disabled(isImporting)
+                if let importMessage {
+                    Text(importMessage)
+                        .font(.caption)
+                        .foregroundStyle(JorahColor.textSecondary)
+                        .padding(.top, 8)
+                        .transition(.opacity)
+                }
+            }
+            .animation(.spring(duration: 0.3), value: importMessage)
+        }
+    }
+
+    private func setBirthDate(_ date: Date) {
+        draft.birthDate = date
+        if let age = draft.ageYears { draft.ageGroup = AgeGroup.matching(age: age) }
+    }
+
+    private func importFromHealth() {
+        isImporting = true
+        Task {
+            let details = await health.fetchHealthDetails()
+            isImporting = false
+            withAnimation(.spring(duration: 0.3)) {
+                if let birthDate = details.birthDate { setBirthDate(birthDate) }
+                if let bloodType = details.bloodType { draft.bloodType = bloodType }
+                if details.isEmpty {
+                    importMessage = "لم نجد تاريخ الميلاد أو فصيلة الدم في صحتي. أضفهما من صحتي ← الملخص ← صورتك ← التفاصيل الصحية، أو اسمح لجرعة بقراءتهما."
+                } else {
+                    var imported: [String] = []
+                    if details.birthDate != nil { imported.append("تاريخ الميلاد") }
+                    if details.bloodType != nil { imported.append("فصيلة الدم") }
+                    importMessage = "تم استيراد \(imported.joined(separator: " و")) من صحتي."
+                }
             }
         }
     }
@@ -373,6 +499,7 @@ private struct HealthStep: View {
         FormCard(title: "ملاحظات صحية", symbolName: "note.text", tint: JorahColor.warning) {
             IconTextField(symbolName: "text.alignright", placeholder: "حساسية أدوية، عمليات سابقة… (اختياري)", text: $draft.healthNotes)
                 .focused(isEditingText)
+                .adaptiveTextDirection(for: draft.healthNotes)
         }
     }
 }
@@ -439,7 +566,7 @@ private struct CareStep: View {
             .frame(minHeight: JorahMetrics.minTouchTarget)
             .disabled(draft.isAlzheimerModeEnabled)
             Text(draft.isAlzheimerModeEnabled
-                 ? "وضع الزهايمر يستخدم الواجهة الفاتحة تلقائياً."
+                 ? "الوضع المبسّط يستخدم الواجهة الفاتحة تلقائياً."
                  : "الوضع الافتراضي داكن هادئ، ويمكنك التبديل لاحقاً من الإعدادات.")
                 .font(.footnote)
                 .foregroundStyle(JorahColor.textSecondary)
@@ -448,7 +575,7 @@ private struct CareStep: View {
     }
 }
 
-/// بطاقة بارزة لتفعيل وضع رعاية الزهايمر الميسّر بنقرة واحدة.
+/// بطاقة بارزة لتفعيل الوضع المبسّط (الزهايمر، كبار السن، الأمراض المزمنة) بنقرة واحدة.
 private struct AlzheimerModeCard: View {
     @Binding var isEnabled: Bool
 
@@ -461,15 +588,15 @@ private struct AlzheimerModeCard: View {
                     .frame(width: 48, height: 48)
                     .background(isEnabled ? JorahColor.success : JorahColor.primary, in: Circle())
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("وضع رعاية الزهايمر الميسّر")
+                    Text("الوضع المبسّط")
                         .font(.headline)
                         .foregroundStyle(JorahColor.textPrimary)
-                    Text("واجهة بثلاثة عناصر كبيرة فقط وربط بمقدم رعاية")
+                    Text("واجهة بثلاثة عناصر كبيرة فقط وربط بمقدم رعاية، تناسب الزهايمر وكبار السن وأصحاب الأمراض المزمنة")
                         .font(.footnote)
                         .foregroundStyle(JorahColor.textSecondary)
                 }
                 Spacer()
-                Toggle("وضع رعاية الزهايمر", isOn: $isEnabled)
+                Toggle("الوضع المبسّط", isOn: $isEnabled)
                     .labelsHidden()
                     .tint(JorahColor.success)
             }

@@ -37,6 +37,7 @@ struct LoginView: View {
                                 if mode == .register {
                                     AuthTextField(symbolName: "person", placeholder: "الاسم الكامل", text: $name, contentType: .name)
                                         .focused($focusedField, equals: .name)
+                                        .adaptiveTextDirection(for: name)
                                         .transition(.opacity.combined(with: .move(edge: .top)))
                                 }
                                 AuthTextField(symbolName: "envelope", placeholder: "البريد الإلكتروني أو رقم الجوال", text: $email, contentType: .emailAddress, keyboard: .emailAddress)
@@ -91,6 +92,29 @@ struct LoginView: View {
                         }
 
                         AuthFooter(mode: $mode)
+
+                        // تجربة التطبيق دون حساب ببيانات تجريبية تُحذف عند تسجيل الدخول لاحقاً.
+                        Button {
+                            model.continueAsGuest()
+                        } label: {
+                            VStack(spacing: 4) {
+                                Label("تجربة التطبيق كضيف", systemImage: "person.crop.circle.dashed")
+                                    .font(.headline)
+                                    .foregroundStyle(JorahColor.textPrimary)
+                                Text("ببيانات تجريبية جاهزة للاستكشاف، دون حفظ سحابي أو مشاركة")
+                                    .font(.caption)
+                                    .foregroundStyle(JorahColor.textSecondary)
+                            }
+                            .frame(maxWidth: .infinity)
+                            .frame(minHeight: 64)
+                            .background(
+                                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                    .strokeBorder(Color.primary.opacity(0.2), style: StrokeStyle(lineWidth: 1, dash: [6, 4]))
+                            )
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.pressable)
+                        .accessibilityHint("يفتح التطبيق ببيانات تجريبية دون إنشاء حساب")
                     }
                     .padding(.horizontal, JorahMetrics.screenMargin)
                     .padding(.bottom, 24)
@@ -191,27 +215,14 @@ private struct SkipBar: View {
     }
 }
 
-/// الشعار (48×48) ثم العنوان بخط 24 والنص الفرعي بخط 14 وبينهما 12 نقطة.
+/// شعار التطبيق (64×64) ثم العنوان بخط 24 والنص الفرعي بخط 14 وبينهما 12 نقطة.
 private struct AuthBrandHeader: View {
     let mode: AuthMode
 
     var body: some View {
         VStack(spacing: 12) {
-            ZStack(alignment: .bottomTrailing) {
-                Image(systemName: "pills.fill")
-                    .font(.system(size: 22, weight: .semibold))
-                    .foregroundStyle(JorahColor.success)
-                    .frame(width: 48, height: 48)
-                    .background(JorahColor.success.opacity(0.14), in: Circle())
-                    .overlay(Circle().strokeBorder(JorahColor.success.opacity(0.25), lineWidth: 1.5))
-                Image(systemName: "clock.fill")
-                    .font(.system(size: 9, weight: .bold))
-                    .foregroundStyle(.white)
-                    .frame(width: 18, height: 18)
-                    .background(JorahColor.primary, in: Circle())
-                    .overlay(Circle().strokeBorder(JorahColor.background, lineWidth: 2))
-            }
-            .accessibilityHidden(true)
+            AppLogoView(size: 64)
+                .accessibilityHidden(true)
 
             Text(mode.title)
                 .font(.system(size: 24, weight: .bold))
@@ -301,7 +312,7 @@ private struct GoogleSignInButton: View {
 }
 
 /// شعار Google بألوانه الأربعة مرسوماً بأقواس حول حرف G.
-private struct GoogleLogo: View {
+struct GoogleLogo: View {
     var body: some View {
         ZStack {
             Circle().trim(from: 0.0, to: 0.25).stroke(Color(hex: 0x4285F4), lineWidth: 4)

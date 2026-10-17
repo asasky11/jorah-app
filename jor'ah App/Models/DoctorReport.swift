@@ -1,0 +1,410 @@
+import Foundation
+
+/// تقرير الطبيب: ملخص حالة المريض خلال فترة (٣٠ يوماً افتراضياً) من بيانات التطبيق كلها،
+/// يُعرض للطبيب أو الاستشاري في الموعد ويُصدَّر كملف PDF.
+///
+/// كل الأرقام تُحسب من البيانات المحفوظة محلياً: الجرعات والالتزام، شعور ما بعد الجرعة، البطاقة اليومية،
+/// القياسات اليدوية، بيانات صحتي، التقييمات، والمواعيد. لا يُرسل شيء إلى أي خادم.
+struct DoctorReport: Equatable {
+    /// معلومات المريض الأساسية.
+    struct Patient: Equatable {
+        var name: String
+        var ageText: String
+        var bloodType: String?
+        var conditions: [String]
+        var healthNotes: String
+        var hospitalRecords: [HospitalRecord]
+        var caregiverName: String?
+    }
+
+    /// دواء واحد مع التزامه في الفترة.
+    struct MedicationRow: Equatable, Identifiable {
+        var id: String { name }
+        let name: String
+        let ingredient: String?
+        let dosage: String
+        let instruction: String
+        let scheduleSummary: String
+        let dailyTimes: [Date]
+        let isCritical: Bool
+        /// الجرعات التي حان وقتها في الفترة.
+        let due: Int
+        let taken: Int
+        let skipped: Int
+        let missed: Int
+        /// متوسط التأخر بالدقائق للجرعات المأخوذة.
+        let averageDelayMinutes: Int
+        let snoozes: Int
+        /// شعور سلبي بعد الجرعة (دوخة، معدة، تعب) مجمّعاً.
+        let negativeFeelings: [(feeling: CheckInFeeling, count: Int)]
+        let courseEndDate: Date?
+
+        var adherencePercent: Int { due == 0 ? 0 : Int((Double(taken) / Double(due) * 100).rounded()) }
+
+        static func == (lhs: MedicationRow, rhs: MedicationRow) -> Bool {
+            lhs.name == rhs.name && lhs.due == rhs.due && lhs.taken == rhs.taken && lhs.skipped == rhs.skipped && lhs.missed == rhs.missed
+                && lhs.averageDelayMinutes == rhs.averageDelayMinutes && lhs.snoozes == rhs.snoozes && lhs.scheduleSummary == rhs.scheduleSummary
+        }
+    }
+
+    /// ازدواجية دوائية قائمة بين دواءين نشطين.
+    struct DuplicatePair: Equatable, Identifiable {
+        var id: String { "\(first)|\(second)" }
+        let first: String
+        let second: String
+        let message: String
+    }
+
+    /// ملخص الالتزام الكلي.
+    struct Adherence: Equatable {
+        let due: Int
+        let taken: Int
+        let skipped: Int
+        let missed: Int
+        let streakDays: Int
+        /// أسوأ فترة يوم (الأكثر تفويتاً) إن وُجدت.
+        let weakestPeriod: DayPeriod?
+        /// الالتزام أسبوعاً بأسبوع (الأقدم أولاً) كنسبة مئوية؛ `nil` لأسبوع بلا جرعات.
+        let weeklyPercents: [Int?]
+
+        var percent: Int { due == 0 ? 0 : Int((Double(taken) / Double(due) * 100).rounded()) }
+    }
+
+    /// ملخص البطاقة اليومية (المزاج والأعراض).
+    struct Wellbeing: Equatable {
+        let days: Int
+        let moods: [(mood: Mood, count: Int)]
+        let symptoms: [(symptom: Symptom, count: Int)]
+        let painDays: Int
+        let severePainDays: Int
+        let commonPainZone: BodyZone?
+
+        static func == (lhs: Wellbeing, rhs: Wellbeing) -> Bool {
+            lhs.days == rhs.days && lhs.painDays == rhs.painDays && lhs.severePainDays == rhs.severePainDays
+                && lhs.moods.map(\.count) == rhs.moods.map(\.count) && lhs.symptoms.map(\.count) == rhs.symptoms.map(\.count)
+        }
+    }
+
+    /// إحصاء قياس واحد في الفترة.
+    struct VitalStat: Equatable, Identifiable {
+        var id: VitalKind { kind }
+        let kind: VitalKind
+        let count: Int
+        let latest: VitalEntry
+        let minimum: Double
+        let maximum: Double
+        let average: Double
+        /// للضغط: متوسط الانبساطي.
+        let averageSecondary: Double?
+        let abnormalCount: Int
+    }
+
+    /// ملخص بيانات صحتي (الساعة).
+    struct WatchSummary: Equatable {
+        let restingHeartRate: Double?
+        let averageHeartRate: Double?
+        let bloodOxygen: Double?
+        let bloodPressure: BloodPressureReading?
+        let averageSleepHours: Double?
+        let ecg: String?
+        let weight: Double?
+        let glucose: Double?
+        let lastSync: Date?
+
+        var isEmpty: Bool {
+            restingHeartRate == nil && averageHeartRate == nil && bloodOxygen == nil && bloodPressure == nil
+                && averageSleepHours == nil && ecg == nil && weight == nil && glucose == nil
+        }
+    }
+
+    struct AssessmentRow: Equatable, Identifiable {
+        var id: UUID { result.id }
+        let title: String
+        let result: AssessmentResult
+    }
+
+    let generatedAt: Date
+    let periodDays: Int
+    let patient: Patient
+    let medications: [MedicationRow]
+    let duplicates: [DuplicatePair]
+    let adherence: Adherence
+    let wellbeing: Wellbeing?
+    let vitals: [VitalStat]
+    let watch: WatchSummary?
+    let assessments: [AssessmentRow]
+    let upcomingAppointments: [ReminderItem]
+    let recentAppointments: [ReminderItem]
+    /// الملاحظات السلوكية التي سجّلتها العائلة (أرق، نسيان، شهية…) في الفترة، الأحدث أولاً.
+    let behaviorNotes: [CareFeedEvent]
+    /// السياق الخفي لكل ملاحظة (بمعرّفها): ما أُخذ أو فُوّت من دواء ذلك اليوم ونوم الليلة السابقة.
+    let noteContexts: [String: String]
+
+    /// نقاط تستحق انتباه الطبيب، مستخلصة آلياً من الأرقام أعلاه.
+    let highlights: [String]
+
+
+    // MARK: - البناء
+
+    static func build(
+        profile: MedicalProfile?,
+        fallbackName: String,
+        home: HomeModel,
+        doseCheckIns: [DoseCheckIn],
+        dailyCheckIns: [DailyCheckIn],
+        vitals: [VitalEntry],
+        healthSnapshot: HealthSnapshot?,
+        healthHistory: [HealthDailyRecord],
+        lastHealthSync: Date?,
+        assessments: [AssessmentResult],
+        caregiverName: String?,
+        behaviorNotes: [CareFeedEvent] = [],
+        periodDays: Int = 30,
+
+        now: Date = .now,
+        calendar: Calendar = .current
+    ) -> DoctorReport {
+        let start = calendar.date(byAdding: .day, value: -periodDays, to: calendar.startOfDay(for: now)) ?? now
+
+        // المريض
+        let name = (profile?.name.isEmpty == false ? profile?.name : nil) ?? fallbackName
+        let ageText: String
+        if let birthDate = profile?.birthDate, let years = calendar.dateComponents([.year], from: birthDate, to: now).year {
+            ageText = "\(years) سنة"
+        } else {
+            ageText = profile?.ageGroup.title ?? "—"
+        }
+        let patient = Patient(
+            name: name.isEmpty ? "المريض" : name,
+            ageText: ageText,
+            bloodType: profile?.bloodType?.rawValue,
+            conditions: (profile?.conditions ?? []).map(\.title).sorted(),
+            healthNotes: profile?.healthNotes ?? "",
+            hospitalRecords: profile?.hospitalRecords ?? [],
+            caregiverName: caregiverName
+        )
+
+        // الأدوية
+        let periodDoses = home.items.filter { $0.type == .medication && $0.time >= start && $0.time <= now }
+        let feelingsByDrug = Dictionary(grouping: doseCheckIns.filter { $0.date >= start && $0.feeling.isNegative }, by: \.doseTitle)
+        let medications: [MedicationRow] = home.medications.map { info in
+            let doses = periodDoses.filter { $0.title == info.name }
+            let taken = doses.filter { $0.status == .taken }
+            let delays = taken.compactMap(\.delayMinutes).map { max(0, $0) }
+            let feelings = Dictionary(grouping: feelingsByDrug[info.name] ?? [], by: \.feeling)
+                .map { (feeling: $0.key, count: $0.value.count) }
+                .sorted { $0.count > $1.count }
+            let schedule = home.schedule(of: info.name)
+            return MedicationRow(
+                name: info.name,
+                ingredient: DrugCatalog.normalize(info.name).displayIngredient,
+                dosage: info.dosage,
+                instruction: info.instruction.title,
+                scheduleSummary: schedule?.summary ?? "—",
+                dailyTimes: schedule?.displayTimes(calendar: calendar, now: now) ?? [],
+                isCritical: info.isCritical,
+                due: doses.count,
+                taken: taken.count,
+                skipped: doses.filter { $0.status == .skipped }.count,
+                missed: doses.filter { $0.status == .pending }.count,
+                averageDelayMinutes: delays.isEmpty ? 0 : Int((delays.reduce(0, +) / Double(delays.count)).rounded()),
+                snoozes: doses.reduce(0) { $0 + $1.snoozeCount },
+                negativeFeelings: feelings,
+                courseEndDate: info.courseEndDate
+            )
+        }
+        .sorted { ($0.isCritical ? 0 : 1, $0.name) < ($1.isCritical ? 0 : 1, $1.name) }
+
+        // الازدواجية بين الأدوية النشطة
+        var duplicates: [DuplicatePair] = []
+        let names = home.medications.map(\.name)
+        for (index, first) in names.enumerated() {
+            let others = Array(names.dropFirst(index + 1))
+            if let match = DrugCatalog.duplicateMatch(for: first, in: others) {
+                duplicates.append(DuplicatePair(first: first, second: match.existingName, message: match.message))
+            }
+        }
+
+        // الالتزام الكلي
+        let takenAll = periodDoses.filter { $0.status == .taken }.count
+        let missedByPeriod = Dictionary(grouping: periodDoses.filter { $0.status != .taken }, by: \.period)
+        let weakest = missedByPeriod.max { $0.value.count < $1.value.count }.flatMap { $0.value.count >= 2 ? $0.key : nil }
+        var weekly: [Int?] = []
+        var weekStart = start
+        while weekStart < now {
+            let weekEnd = calendar.date(byAdding: .day, value: 7, to: weekStart) ?? now
+            let weekDoses = periodDoses.filter { $0.time >= weekStart && $0.time < weekEnd }
+            weekly.append(weekDoses.isEmpty ? nil : Int((Double(weekDoses.filter { $0.status == .taken }.count) / Double(weekDoses.count) * 100).rounded()))
+            weekStart = weekEnd
+        }
+        let adherence = Adherence(
+            due: periodDoses.count,
+            taken: takenAll,
+            skipped: periodDoses.filter { $0.status == .skipped }.count,
+            missed: periodDoses.filter { $0.status == .pending }.count,
+            streakDays: home.currentStreakDays(now: now),
+            weakestPeriod: weakest,
+            weeklyPercents: weekly
+        )
+
+        // البطاقة اليومية
+        let periodCheckIns = dailyCheckIns.filter { $0.date >= start }
+        let wellbeing: Wellbeing? = periodCheckIns.isEmpty ? nil : {
+            let moods = Dictionary(grouping: periodCheckIns, by: \.mood).map { (mood: $0.key, count: $0.value.count) }.sorted { $0.count > $1.count }
+            var symptomCounts: [Symptom: Int] = [:]
+            for checkIn in periodCheckIns { for symptom in checkIn.symptoms { symptomCounts[symptom, default: 0] += 1 } }
+            let symptoms = symptomCounts.map { (symptom: $0.key, count: $0.value) }.sorted { $0.count > $1.count }
+            let painful = periodCheckIns.filter { $0.bodyZone != .none }
+            let zone = Dictionary(grouping: painful, by: \.bodyZone).max { $0.value.count < $1.value.count }?.key
+            return Wellbeing(
+                days: periodCheckIns.count,
+                moods: moods,
+                symptoms: symptoms,
+                painDays: painful.count,
+                severePainDays: periodCheckIns.filter(\.isSeverePain).count,
+                commonPainZone: zone
+            )
+        }()
+
+        // القياسات اليدوية
+        let vitalStats: [VitalStat] = VitalKind.allCases.compactMap { kind in
+            let entries = vitals.filter { $0.kind == kind && $0.date >= start }.sorted { $0.date > $1.date }
+            guard let latest = entries.first else { return nil }
+            let values = entries.map(\.value)
+            let secondaries = entries.compactMap(\.secondary)
+            return VitalStat(
+                kind: kind,
+                count: entries.count,
+                latest: latest,
+                minimum: values.min() ?? 0,
+                maximum: values.max() ?? 0,
+                average: values.reduce(0, +) / Double(values.count),
+                averageSecondary: secondaries.isEmpty ? nil : secondaries.reduce(0, +) / Double(secondaries.count),
+                abnormalCount: entries.filter { $0.level != .normal }.count
+            )
+        }
+
+        // صحتي
+        let watch: WatchSummary? = healthSnapshot.map { snapshot in
+            let recent = healthHistory.filter { $0.day >= start }
+            let resting = recent.compactMap(\.restingHeartRate)
+            let average = recent.compactMap(\.averageHeartRate)
+            let sleep = recent.compactMap(\.sleepHours)
+            return WatchSummary(
+                restingHeartRate: resting.isEmpty ? snapshot.restingHeartRate?.value : resting.reduce(0, +) / Double(resting.count),
+                averageHeartRate: average.isEmpty ? snapshot.heartRateToday?.average : average.reduce(0, +) / Double(average.count),
+                bloodOxygen: snapshot.bloodOxygen?.value,
+                bloodPressure: snapshot.bloodPressure,
+                averageSleepHours: sleep.isEmpty ? snapshot.sleep.map { $0.asleepSeconds / 3600 } : sleep.reduce(0, +) / Double(sleep.count),
+                ecg: snapshot.ecg?.classificationText,
+                weight: snapshot.weight?.value,
+                glucose: snapshot.glucose?.value,
+                lastSync: lastHealthSync
+            )
+        }
+        let watchSummary = (watch?.isEmpty ?? true) ? nil : watch
+
+        // التقييمات: آخر نتيجة لكل اختبار
+        var seenAssessments: Set<String> = []
+        let assessmentRows: [AssessmentRow] = assessments.sorted { $0.date > $1.date }.compactMap { result -> AssessmentRow? in
+
+            guard seenAssessments.insert(result.assessmentID).inserted else { return nil }
+            return AssessmentRow(title: AssessmentCatalog.assessment(id: result.assessmentID)?.title ?? result.assessmentID, result: result)
+        }
+
+        // المواعيد
+        let appointments = home.items.filter { $0.type == .appointment }.sorted { $0.time < $1.time }
+        let upcoming = appointments.filter { $0.time > now }.prefix(5)
+        let recent = appointments.filter { $0.time <= now && $0.time >= start }.suffix(5)
+
+        // النقاط البارزة
+        var highlights: [String] = []
+        if adherence.due > 0 {
+            if adherence.percent < 70 {
+                highlights.append("الالتزام بالدواء منخفض (\(adherence.percent)٪ من \(adherence.due) جرعة خلال \(periodDays) يوماً).")
+            } else if adherence.percent >= 90 {
+                highlights.append("التزام جيد بالدواء (\(adherence.percent)٪ خلال \(periodDays) يوماً).")
+            }
+        }
+        if let weakest { highlights.append("أكثر الجرعات تفويتاً في فترة \(weakest.title).") }
+        for medication in medications where medication.due >= 5 && medication.adherencePercent < 60 {
+            highlights.append("\(medication.name): أُخذت \(medication.taken) من \(medication.due) جرعة فقط.")
+        }
+        for medication in medications where medication.averageDelayMinutes >= 45 {
+            highlights.append("\(medication.name): متوسط التأخر عن الموعد \(medication.averageDelayMinutes) دقيقة.")
+        }
+        for medication in medications {
+            for feeling in medication.negativeFeelings where feeling.count >= 2 {
+                highlights.append("\(medication.name): سُجّل «\(feeling.feeling.title)» \(feeling.count) مرات بعد الجرعة.")
+            }
+        }
+        for duplicate in duplicates { highlights.append("ازدواجية محتملة: \(duplicate.first) و\(duplicate.second).") }
+        for stat in vitalStats where stat.abnormalCount > 0 {
+            highlights.append("\(stat.kind.title): \(stat.abnormalCount) قراءة خارج النطاق من \(stat.count).")
+        }
+        if let wellbeing {
+            if wellbeing.severePainDays > 0 { highlights.append("ألم شديد (٧ فأكثر) في \(wellbeing.severePainDays) من \(wellbeing.days) يوماً مسجّلاً.") }
+            for symptom in wellbeing.symptoms where symptom.count >= 3 {
+                highlights.append("عرض متكرر: \(symptom.symptom.title) (\(symptom.count) مرات).")
+            }
+        }
+        for row in assessmentRows where row.result.level != .low {
+            highlights.append("\(row.title): \(row.result.bandTitle).")
+        }
+        let periodNotes = behaviorNotes.filter { $0.date >= start }.sorted { $0.date > $1.date }
+        // الربط السياقي: ملاحظة «عصبي قبل المغرب» تُقرأ مع جرعات ذلك اليوم ونوم ليلته السابقة.
+        var noteContexts: [String: String] = [:]
+        for note in periodNotes {
+            var parts: [String] = []
+            let dayDoses = home.items.filter { $0.type == .medication && calendar.isDate($0.time, inSameDayAs: note.date) && $0.time <= note.date }
+            let missed = dayDoses.filter { $0.status != .taken }.map(\.title)
+            if !dayDoses.isEmpty {
+                parts.append(missed.isEmpty ? "أخذ كل جرعات ذلك اليوم (\(dayDoses.count))" : "لم يُؤكَّد: \(missed.joined(separator: "، "))")
+            }
+            if let record = healthHistory.first(where: { calendar.isDate($0.day, inSameDayAs: note.date) }), let sleep = record.sleepHours {
+                parts.append("نوم الليلة السابقة \(sleep.formatted(.number.precision(.fractionLength(1)))) س")
+            }
+            if !parts.isEmpty { noteContexts[note.id] = parts.joined(separator: " · ") }
+        }
+
+        let tagCounts = Dictionary(grouping: periodNotes.compactMap(\.tag), by: { $0 }).mapValues(\.count)
+        for (tag, count) in tagCounts.sorted(by: { $0.value > $1.value }) where count >= 3 && tag != .improvement {
+            highlights.append("ملاحظة متكررة من العائلة: \(tag.title) (\(count) مرات).")
+        }
+
+
+        return DoctorReport(
+            generatedAt: now,
+            periodDays: periodDays,
+            patient: patient,
+            medications: medications,
+            duplicates: duplicates,
+            adherence: adherence,
+            wellbeing: wellbeing,
+            vitals: vitalStats,
+            watch: watchSummary,
+            assessments: assessmentRows,
+            upcomingAppointments: Array(upcoming),
+            recentAppointments: Array(recent),
+            behaviorNotes: periodNotes,
+            noteContexts: noteContexts,
+            highlights: highlights
+        )
+
+
+    }
+}
+
+extension HomeModel {
+    /// أزواج الأدوية النشطة المتشابهة في المادة الفعالة أو الفئة، لتنبيه المستخدم في قائمة الأدوية.
+    func duplicateMedicationPairs() -> [DoctorReport.DuplicatePair] {
+        var pairs: [DoctorReport.DuplicatePair] = []
+        let names = medications.map(\.name)
+        for (index, first) in names.enumerated() {
+            if let match = DrugCatalog.duplicateMatch(for: first, in: Array(names.dropFirst(index + 1))) {
+                pairs.append(DoctorReport.DuplicatePair(first: first, second: match.existingName, message: match.message))
+            }
+        }
+        return pairs
+    }
+}

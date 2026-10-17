@@ -7,7 +7,9 @@ struct AppointmentDetailsView: View {
     let itemID: ReminderItem.ID
 
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.openURL) private var openURL
+    @Environment(\.openInMaps) private var openInMaps
+    /// الملف الطبي للمريض، لعرض المستشفى ورقم الملف المرتبطين بالموعد.
+    @Environment(ProfileModel.self) private var profileModel: ProfileModel?
 
     @State private var editingItem: ReminderItem?
     @State private var isPickingLeadTime = false
@@ -30,6 +32,10 @@ struct AppointmentDetailsView: View {
                             detail: item.detail,
                             time: item.time
                         )
+
+                        if let record = hospitalRecord(for: item) {
+                            HospitalRecordCard(record: record)
+                        }
 
                         if let location = item.location, !location.isEmpty {
                             LocationCard(location: location) {
@@ -85,7 +91,7 @@ struct AppointmentDetailsView: View {
         }
         .toolbar(isShowingWindow ? .hidden : .visible, for: .navigationBar)
         .centeredModal(item: $editingItem) { item in
-            AddAppointmentView(model: model, existing: item, onDismiss: { editingItem = nil })
+            AddAppointmentView(model: model, existing: item, profile: profileModel?.profile, onDismiss: { editingItem = nil })
         }
         .centeredModal(isPresented: $isPickingLeadTime) {
             LeadTimePickerWindow(
@@ -119,11 +125,13 @@ struct AppointmentDetailsView: View {
         .tint(JorahColor.tint)
     }
 
-    /// يفتح خرائط Apple مباشرة في وضع التوجيه إلى عنوان العيادة.
+    /// يعرض اختيار خرائط Apple أو Google ثم يفتح التوجيه بالسيارة إلى عنوان العيادة.
     private func openDirections(to location: String) {
-        guard let query = location.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
-              let url = URL(string: "maps://?daddr=\(query)&dirflg=d") else { return }
-        openURL(url)
+        openInMaps(.directions(to: location, mode: .driving))
+    }
+
+    private func hospitalRecord(for item: ReminderItem) -> HospitalRecord? {
+        profileModel?.profile?.hospitalRecord(id: item.hospitalRecordID)
     }
 
     private func shareText(for item: ReminderItem) -> String {
@@ -131,6 +139,7 @@ struct AppointmentDetailsView: View {
         var lines = ["📅 موعد: \(item.title)"]
         if !item.detail.isEmpty { lines.append("👨‍⚕️ \(item.detail)") }
         lines.append("🕒 \(item.time.formatted(style))")
+        if let record = hospitalRecord(for: item) { lines.append("🗂️ \(record.summaryLine)") }
         if let location = item.location, !location.isEmpty { lines.append("📍 \(location)") }
         if let notes = item.notes, !notes.isEmpty { lines.append("📝 \(notes)") }
         lines.append("— من تطبيق جرعة")
@@ -254,10 +263,21 @@ private struct CountdownText: View {
 
 // MARK: - الموقع
 
-/// بطاقة الموقع: عنوان العيادة وزر «بدء التوجيه» يفتح الخرائط.
+/// بطاقة الموقع: عنوان العيادة وزر «بدء التوجيه» يعرض اختيار خرائط Apple أو Google.
 private struct LocationCard: View {
     let location: String
     let onNavigate: () -> Void
+
+    /// يُقرأ هنا ليُعاد رسم التلميح فور تغيير التفضيل من الإعدادات أو نافذة الاختيار.
+    @AppStorage(MapsPreference.storageKey) private var preferenceRaw = MapsPreference.askEveryTime.rawValue
+
+    private var hint: (text: String, symbolName: String) {
+        let preference = MapsPreference(rawValue: preferenceRaw) ?? .askEveryTime
+        if let provider = preference.fixedProvider {
+            return ("يفتح في \(provider.title)", provider.symbolName)
+        }
+        return ("ستختار بين خرائط Apple وGoogle عند الضغط", "map")
+    }
 
     var body: some View {
         FormCard(title: "الموقع", symbolName: "mappin.and.ellipse", tint: JorahColor.success) {
@@ -283,6 +303,60 @@ private struct LocationCard: View {
                 onNavigate()
             }
             .padding(.top, 10)
+
+            Label(hint.text, systemImage: hint.symbolName)
+                .font(.caption)
+                .foregroundStyle(JorahColor.textSecondary)
+                .frame(maxWidth: .infinity)
+                .padding(.top, 6)
+        }
+    }
+}
+
+// MARK: - الملف الطبي في المستشفى
+
+/// بطاقة المستشفى ورقم الملف الطبي المرتبط بالموعد، مع زر نسخ الرقم لاستخدامه في الاستقبال.
+private struct HospitalRecordCard: View {
+    let record: HospitalRecord
+
+    @State private var didCopy = false
+
+    var body: some View {
+        FormCard(title: "الملف الطبي", symbolName: "folder.fill.badge.person.crop", tint: JorahColor.appointment) {
+            HStack(spacing: 10) {
+                Image(systemName: "building.2")
+                    .font(.body)
+                    .foregroundStyle(JorahColor.textSecondary)
+                    .frame(width: 24)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(record.hospitalName)
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(JorahColor.textPrimary)
+                    Text("رقم الملف: \(record.fileNumber)")
+                        .font(.title3.weight(.bold).monospacedDigit())
+                        .foregroundStyle(JorahColor.appointment)
+                    if !record.notes.isEmpty {
+                        Text(record.notes)
+                            .font(.caption)
+                            .foregroundStyle(JorahColor.textSecondary)
+                    }
+                }
+                Spacer(minLength: 0)
+                IconButton(
+                    symbolName: didCopy ? "checkmark.circle.fill" : "doc.on.doc",
+                    label: didCopy ? "تم نسخ رقم الملف" : "نسخ رقم الملف",
+                    tint: didCopy ? JorahColor.success : JorahColor.textSecondary
+                ) {
+                    UIPasteboard.general.string = record.fileNumber
+                    withAnimation(.spring(duration: 0.25)) { didCopy = true }
+                    Task {
+                        try? await Task.sleep(for: .seconds(2))
+                        withAnimation(.spring(duration: 0.25)) { didCopy = false }
+                    }
+                }
+                .contentTransition(.symbolEffect(.replace))
+            }
+            .padding(.vertical, 6)
         }
     }
 }

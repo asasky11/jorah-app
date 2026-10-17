@@ -12,10 +12,15 @@ struct SettingsView: View {
     var safeZoneMonitor: SafeZoneMonitor? = nil
 
     /// خدمة المزامنة يملكها جذر التطبيق؛ قد تغيب في المعاينات.
-    @Environment(CloudSyncService.self) private var cloudSync: CloudSyncService?
+    /// قفل التطبيق بـ Face ID؛ للتحقق قبل تفعيل الخيار.
+    @Environment(AppLockService.self) private var appLock: AppLockService?
+    /// حالة ربط التقويم لعرضها تحت مفتاحي Apple وGoogle.
+    @Environment(CalendarSyncService.self) private var calendarSync: CalendarSyncService?
+    @Environment(ICloudBackupService.self) private var iCloudBackup: ICloudBackupService?
 
     @State private var isPickingTone = false
     @State private var isShowingAbout = false
+    @State private var isShowingWhatsNew = false
     @State private var isConfirmingSignOut = false
     @State private var infoMessage: String?
 
@@ -28,15 +33,8 @@ struct SettingsView: View {
 
             ScrollView {
                 VStack(spacing: JorahMetrics.cardSpacing) {
+                    // المزامنة السحابية تعمل في الخلفية تلقائياً؛ لا تحتاج بطاقة أو زراً.
                     AccountCard(account: auth.account, profile: profileModel.profile)
-
-                    CloudSyncCard(
-                        statusText: cloudSync?.statusText ?? FirebaseBootstrap.statusDescription,
-                        isAvailable: cloudSync?.isAvailable ?? false,
-                        isSyncing: cloudSync?.status == .syncing,
-                        hasCloudAccount: auth.account?.firebaseUID != nil,
-                        onSyncNow: syncNow
-                    )
 
                     FormCard(title: "التنبيهات والأدوية", symbolName: "bell.badge.fill", tint: JorahColor.warning) {
                         SettingToggle(symbolName: "pills", title: "إشعارات الأدوية", isOn: $settingsModel.settings.medicationNotifications)
@@ -49,10 +47,14 @@ struct SettingsView: View {
                         FormDivider()
                         SettingToggle(symbolName: "brain.head.profile", title: "إشعارات مساعد الرعاية", subtitle: "عند اكتشاف خلل أو تعديل الجدول، وملخص يومي صباحاً", isOn: $settingsModel.settings.assistantNotifications)
                         FormDivider()
+                        SettingToggle(symbolName: "megaphone.fill", title: "مناسبات التوعية الصحية", subtitle: "ثيم وإعلان في شهر سرطان الثدي واليوم العالمي للسكري وغيرها", isOn: $settingsModel.settings.awarenessCampaigns)
+                        FormDivider()
                         SettingLinkRow(symbolName: settings.tone.symbolName, title: "صوت التنبيهات", value: settings.tone.title) {
                             isPickingTone = true
                         }
                     }
+
+                    WaterReminderCard(settingsModel: settingsModel, routine: profileModel.profile?.routine ?? .standard)
 
                     AppearanceCard(
                         appearance: $settingsModel.settings.appearance,
@@ -68,21 +70,38 @@ struct SettingsView: View {
                     )
 
                     FormCard(title: "التقويم والمواعيد", symbolName: "calendar.badge.clock", tint: JorahColor.appointment) {
-                        SettingToggle(symbolName: "calendar", title: "ربط تقويم Apple", isOn: $settingsModel.settings.appleCalendarSync)
+                        SettingToggle(symbolName: "calendar", title: "ربط تقويم Apple", subtitle: "تُضاف مواعيدك الطبية إلى تقويم «جرعة» في iCloud مع تنبيه قبل الموعد", isOn: $settingsModel.settings.appleCalendarSync)
+                        CalendarSyncStatusRow(status: calendarSync?.status(for: .apple) ?? .off, isSyncing: calendarSync?.isSyncing ?? false)
                         FormDivider()
-                        SettingToggle(symbolName: "globe", title: "ربط تقويم Google", isOn: $settingsModel.settings.googleCalendarSync)
+                        SettingToggle(symbolName: "globe", title: "ربط تقويم Google", subtitle: "عبر حساب Google المضاف إلى تقويم iPhone", isOn: $settingsModel.settings.googleCalendarSync)
+                        CalendarSyncStatusRow(status: calendarSync?.status(for: .google) ?? .off, isSyncing: calendarSync?.isSyncing ?? false)
                         FormDivider()
                         SettingToggle(symbolName: "arrow.triangle.2.circlepath", title: "المزامنة التلقائية", subtitle: "مع شركاء الرعاية فور أي تغيير", isOn: $settingsModel.settings.autoSync)
                         FormDivider()
                         SettingToggle(symbolName: "airplane", title: "تنبيهات السفر والمنطقة الزمنية", isOn: $settingsModel.settings.travelTimeZoneAlerts)
+                        FormDivider()
+                        MapsProviderRow()
                     }
 
                     FormCard(title: "الخصوصية والأمان", symbolName: "lock.shield.fill", tint: JorahColor.success) {
-                        SettingToggle(symbolName: "faceid", title: "قفل التطبيق بـ Face ID", isOn: $settingsModel.settings.appLockWithBiometrics)
+                        SettingToggle(
+                            symbolName: appLock?.biometry.symbolName ?? "faceid",
+                            title: "قفل التطبيق بـ \(appLock?.biometry.title ?? "Face ID")",
+                            subtitle: "يُطلب التحقق عند فتح التطبيق وبعد العودة من الخلفية، مع الرجوع إلى رمز الجهاز",
+                            isOn: Binding(
+                                get: { settings.appLockWithBiometrics },
+                                set: { isOn in toggleAppLock(isOn) }
+                            )
+                        )
+                        FormDivider()
+                        SettingToggle(symbolName: "location.fill.viewfinder", title: "مشاركة موقعي مع شركاء الرعاية", subtitle: "يُرسل تلقائياً عبر السحاب لمن ربط حسابه بك، وفوراً عند الخروج من النطاق الآمن", isOn: $settingsModel.settings.shareLocationWithCaregivers)
                         FormDivider()
                         SettingToggle(symbolName: "chart.bar.xaxis", title: "مشاركة إحصائيات مجهولة الهوية", subtitle: "لتحسين التطبيق دون أي بيانات شخصية", isOn: $settingsModel.settings.shareAnonymousAnalytics)
                         FormDivider()
-                        SettingToggle(symbolName: "icloud", title: "النسخ الاحتياطي على iCloud", isOn: $settingsModel.settings.iCloudBackup)
+                        SettingToggle(symbolName: "icloud", title: "النسخ الاحتياطي على iCloud", subtitle: "تُحفظ نسخة من بياناتك في iCloud الخاص بك وتُستعاد تلقائياً على أجهزتك الأخرى، دون الحاجة إلى حساب", isOn: $settingsModel.settings.iCloudBackup)
+                        if settingsModel.settings.iCloudBackup, let iCloudBackup {
+                            ICloudStatusRow(service: iCloudBackup)
+                        }
                     }
 
                     FormCard(title: "الدعم وعن التطبيق", symbolName: "questionmark.circle.fill", tint: JorahColor.tint) {
@@ -97,6 +116,8 @@ struct SettingsView: View {
                         .buttonStyle(.pressable)
                         FormDivider()
                         SettingLinkRow(symbolName: "info.circle", title: "حول جرعة", value: nil) { isShowingAbout = true }
+                        FormDivider()
+                        SettingLinkRow(symbolName: "sparkles", title: "ما الجديد في هذا الإصدار", value: ReleaseNotes.currentBuildKey) { isShowingWhatsNew = true }
                         FormDivider()
                         SettingLinkRow(symbolName: "star", title: "تقييم التطبيق", value: nil) {
                             infoMessage = "سيتوفر التقييم بعد نشر التطبيق في App Store."
@@ -129,7 +150,10 @@ struct SettingsView: View {
         }
         .navigationTitle("الإعدادات")
         .toolbarTitleDisplayMode(.inline)
-        .toolbar((isPickingTone || isShowingAbout) ? .hidden : .visible, for: .navigationBar)
+        .toolbar((isPickingTone || isShowingAbout || isShowingWhatsNew) ? .hidden : .visible, for: .navigationBar)
+        .centeredModal(isPresented: $isShowingWhatsNew) {
+            WhatsNewWindow(note: ReleaseNotes.current, onDismiss: { isShowingWhatsNew = false })
+        }
         .centeredModal(isPresented: $isPickingTone) {
             TonePickerWindow(selection: settingsModel.settings.tone, onSelect: { tone in
                 settingsModel.settings.tone = tone
@@ -154,92 +178,32 @@ struct SettingsView: View {
     }
 
     /// رفع فوري للقطة الحالية من زر «مزامنة الآن».
-    private func syncNow() {
-        guard let cloudSync, let uid = auth.account?.firebaseUID else {
-            infoMessage = auth.account?.provider == .guest
-                ? "المزامنة السحابية تتطلب تسجيل الدخول بحساب Google أو Apple أو البريد."
-                : "المزامنة السحابية غير مفعّلة بعد. راجع دليل الإعداد FIREBASE_SETUP.md في المشروع."
+    /// تفعيل القفل يتطلب نجاح تحقق واحد أولاً حتى لا يُقفل المستخدم على نفسه بجهاز بلا Face ID أو رمز.
+    private func toggleAppLock(_ isOn: Bool) {
+        guard isOn else {
+            settingsModel.settings.appLockWithBiometrics = false
             return
         }
-        let snapshot = CloudSnapshot(
-            updatedAt: .now,
-            profile: profileModel.profile,
-            medications: home.medications,
-            items: home.items,
-            caregivers: caregivers.caregivers,
-            safeZone: safeZoneMonitor?.zone
-        )
-        Task { await cloudSync.upload(snapshot, uid: uid) }
+        guard let appLock else {
+            settingsModel.settings.appLockWithBiometrics = true
+            return
+        }
+        guard appLock.canAuthenticate else {
+            infoMessage = "لا يمكن تفعيل القفل: عيّن رمز قفل للجهاز أو سجّل Face ID من إعدادات النظام أولاً."
+            return
+        }
+        Task {
+            if await appLock.verifyBeforeEnabling() {
+                settingsModel.settings.appLockWithBiometrics = true
+                infoMessage = "تم تفعيل قفل التطبيق. سيُطلب \(appLock.biometry.title) عند فتح التطبيق وبعد العودة من الخلفية."
+            } else if let message = appLock.errorMessage {
+                infoMessage = message
+            }
+        }
     }
 }
 
 // MARK: - البطاقات
-
-/// بطاقة المزامنة السحابية: الحالة، زر المزامنة الفورية، أو إرشاد الإعداد عند غيابها.
-private struct CloudSyncCard: View {
-    let statusText: String
-    let isAvailable: Bool
-    let isSyncing: Bool
-    let hasCloudAccount: Bool
-    let onSyncNow: () -> Void
-
-    private var statusTint: Color {
-        if !isAvailable { return JorahColor.warning }
-        return hasCloudAccount ? JorahColor.success : JorahColor.textSecondary
-    }
-
-    var body: some View {
-        FormCard(title: "المزامنة السحابية", symbolName: "icloud.and.arrow.up.fill", tint: JorahColor.appointment) {
-            HStack(spacing: 10) {
-                Image(systemName: isAvailable ? (hasCloudAccount ? "checkmark.icloud" : "person.icloud") : "icloud.slash")
-                    .font(.body)
-                    .foregroundStyle(statusTint)
-                    .frame(width: 24)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(isAvailable ? "Firebase" : "غير مفعّلة")
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(JorahColor.textPrimary)
-                    Text(statusText)
-                        .font(.caption)
-                        .foregroundStyle(JorahColor.textSecondary)
-                        .lineLimit(2)
-                }
-                Spacer()
-                if isSyncing {
-                    ProgressView()
-                }
-            }
-            .frame(minHeight: JorahMetrics.minTouchTarget)
-
-            FormDivider()
-
-            if isAvailable {
-                Button {
-                    onSyncNow()
-                } label: {
-                    Label("مزامنة الآن", systemImage: "arrow.triangle.2.circlepath")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(JorahColor.tint)
-                        .frame(maxWidth: .infinity)
-                        .frame(minHeight: JorahMetrics.minTouchTarget)
-                }
-                .buttonStyle(.pressable)
-                .disabled(isSyncing)
-                Text(hasCloudAccount
-                     ? "تُحفظ أدويتك ومواعيدك وملفك الطبي وشركاء الرعاية تلقائياً بعد كل تغيير، وتُستعاد عند الدخول من أي جهاز."
-                     : "سجّل الدخول بحساب Google أو Apple أو البريد لتفعيل الحفظ السحابي لهذا الحساب.")
-                    .font(.footnote)
-                    .foregroundStyle(JorahColor.textSecondary)
-                    .padding(.top, 4)
-            } else {
-                Text("لتفعيل الحفظ السحابي وتسجيل الدخول عبر Google: أضف حزمتي Firebase وGoogleSignIn وملف GoogleService-Info.plist إلى المشروع. الخطوات كاملة في ملف FIREBASE_SETUP.md.")
-                    .font(.footnote)
-                    .foregroundStyle(JorahColor.textSecondary)
-                    .padding(.top, 4)
-            }
-        }
-    }
-}
 
 /// بطاقة الحساب: الصورة والاسم وطريقة الدخول.
 private struct AccountCard: View {
@@ -251,7 +215,7 @@ private struct AccountCard: View {
         case .apple: "تسجيل الدخول عبر Apple"
         case .google: "تسجيل الدخول عبر Google"
         case .email: account?.email ?? "البريد الإلكتروني"
-        case .guest: "ضيف (دون حساب)"
+        case .guest: "ضيف • بيانات تجريبية"
         case nil: "غير مسجّل"
         }
     }
@@ -272,6 +236,154 @@ private struct AccountCard: View {
         }
         .padding(JorahMetrics.cardPadding)
         .glassCard()
+    }
+}
+
+/// سطر حالة تحت مفتاح iCloud: آخر نسخة، أو سبب التعذر مع رابط إعدادات النظام.
+private struct ICloudStatusRow: View {
+    let service: ICloudBackupService
+
+    private var tint: Color {
+        switch service.status {
+        case .backedUp, .idle: JorahColor.success
+        case .syncing, .unknown: JorahColor.textSecondary
+        case .noAccount, .failed: JorahColor.warning
+        }
+    }
+
+    private var symbolName: String {
+        switch service.status {
+        case .backedUp: "checkmark.icloud"
+        case .idle: "icloud"
+        case .syncing, .unknown: "arrow.triangle.2.circlepath.icloud"
+        case .noAccount: "icloud.slash"
+        case .failed: "exclamationmark.icloud"
+        }
+    }
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: symbolName)
+                .font(.footnote)
+                .foregroundStyle(tint)
+                .frame(width: 24)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(service.statusText)
+                    .font(.caption)
+                    .foregroundStyle(JorahColor.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                if case .noAccount = service.status, let url = URL(string: UIApplication.openSettingsURLString) {
+                    Link("فتح الإعدادات", destination: url)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(JorahColor.tint)
+                }
+            }
+            Spacer(minLength: 0)
+            if case .syncing = service.status { ProgressView().controlSize(.small) }
+        }
+        .padding(.top, 2)
+        .animation(.spring(duration: 0.3), value: service.statusText)
+    }
+}
+
+/// سطر حالة تحت مفتاح ربط التقويم: متصل وعدد المواعيد، أو سبب التعذر مع رابط إعدادات النظام.
+private struct CalendarSyncStatusRow: View {
+    let status: CalendarSyncService.TargetStatus
+    let isSyncing: Bool
+
+    var body: some View {
+        if let text = status.text {
+            HStack(alignment: .top, spacing: 8) {
+                if isSyncing {
+                    ProgressView().controlSize(.small)
+                } else {
+                    Image(systemName: status.isProblem ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                        .font(.caption)
+                        .foregroundStyle(status.isProblem ? JorahColor.warning : JorahColor.success)
+                }
+                Text(text)
+                    .font(.caption)
+                    .foregroundStyle(status.isProblem ? JorahColor.warning : JorahColor.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                if status == .accessDenied, let url = URL(string: UIApplication.openSettingsURLString) {
+                    Link("الإعدادات", destination: url)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(JorahColor.tint)
+                }
+            }
+            .padding(.leading, 34)
+            .padding(.bottom, 6)
+            .transition(.opacity)
+        }
+    }
+}
+
+/// تذكيرات شرب الماء: تفعيل، الفاصل بالساعات، معاينة الأوقات وفق روتين المريض، ونصيحة اليوم.
+private struct WaterReminderCard: View {
+    let settingsModel: SettingsModel
+    let routine: DailyRoutine
+
+    private let arabic = Locale(identifier: "ar")
+
+    private var plan: HydrationPlan {
+        HydrationPlan(
+            isEnabled: settingsModel.settings.waterReminders,
+            intervalHours: settingsModel.settings.waterIntervalHours,
+            routine: routine,
+            tone: settingsModel.settings.tone
+        )
+    }
+
+    private var timesText: String {
+        HydrationReminderScheduler.reminderMinutes(for: plan)
+            .map { routine.time($0).formatted(Date.FormatStyle(date: .omitted, time: .shortened).locale(arabic)) }
+            .joined(separator: "، ")
+    }
+
+    var body: some View {
+        @Bindable var settings = settingsModel
+        FormCard(title: "تذكير شرب الماء", symbolName: "drop.fill", tint: JorahColor.appointment) {
+            SettingToggle(symbolName: "drop", title: "تذكيرات شرب الماء", subtitle: "مع رسائل توعية صحية في كل تذكير", isOn: $settings.settings.waterReminders)
+
+            if settings.settings.waterReminders {
+                FormDivider()
+                FormRow(symbolName: "clock.arrow.2.circlepath", title: "كل") {
+                    Picker("الفاصل", selection: $settings.settings.waterIntervalHours) {
+                        ForEach(HydrationReminderScheduler.intervalOptions, id: \.self) { hours in
+                            Text(hours == 2 ? "ساعتين" : "\(hours) ساعات").tag(hours)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .frame(maxWidth: 220)
+                }
+                Text(timesText.isEmpty ? "عدّل أوقات الاستيقاظ والنوم في الملف الطبي لتوزيع التذكيرات." : "الأوقات: \(timesText)")
+                    .font(.footnote)
+                    .foregroundStyle(JorahColor.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 6)
+            }
+
+            FormDivider()
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: "lightbulb.fill")
+                    .font(.body)
+                    .foregroundStyle(JorahColor.appointment)
+                    .frame(width: 24)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("نصيحة اليوم")
+                        .font(.caption)
+                        .foregroundStyle(JorahColor.textSecondary)
+                    Text(HydrationReminderScheduler.tipOfTheDay())
+                        .font(.subheadline)
+                        .foregroundStyle(JorahColor.textPrimary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.vertical, 6)
+        }
+        .animation(.spring(duration: 0.3), value: settings.settings.waterReminders)
     }
 }
 
@@ -321,10 +433,10 @@ private struct AppearanceCard: View {
                         .foregroundStyle(JorahColor.success)
                         .frame(width: 24)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("وضع رعاية الزهايمر الميسّر")
+                        Text("الوضع المبسّط")
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(JorahColor.textPrimary)
-                        Text("واجهة فاتحة بعناصر كبيرة وربط بمقدم الرعاية")
+                        Text("واجهة فاتحة بعناصر كبيرة وربط بمقدم الرعاية، للزهايمر وكبار السن وأصحاب الأمراض المزمنة")
                             .font(.caption)
                             .foregroundStyle(JorahColor.textSecondary)
                     }
@@ -336,7 +448,8 @@ private struct AppearanceCard: View {
             if isAlzheimerModeEnabled {
                 FormDivider()
                 IconTextField(symbolName: "house", placeholder: "عنوان المنزل لزر «طريقي إلى البيت»", text: $homeAddress)
-                Text("يُستخدم لتوجيه المريض إلى المنزل. إن تُرك فارغاً تُستخدم بطاقة «المنزل» في الخرائط.")
+                    .adaptiveTextDirection(for: homeAddress)
+                Text("احتياطي فقط: إن حُدد موقع المنزل في النطاق الآمن فهو وجهة العودة الدقيقة. وإن تُرك هذا فارغاً أيضاً تُستخدم بطاقة «المنزل» في الخرائط.")
                     .font(.footnote)
                     .foregroundStyle(JorahColor.textSecondary)
                 FormDivider()
@@ -351,6 +464,74 @@ private struct AppearanceCard: View {
 }
 
 // MARK: - الصفوف
+
+/// تفضيل تطبيق الخرائط: السؤال عند كل مرة، أو خرائط Apple أو Google دائماً.
+private struct MapsProviderRow: View {
+    @AppStorage(MapsPreference.storageKey) private var preferenceRaw = MapsPreference.askEveryTime.rawValue
+
+    private var preference: MapsPreference { MapsPreference(rawValue: preferenceRaw) ?? .askEveryTime }
+
+    private var hintText: String {
+        switch preference {
+        case .askEveryTime:
+            "عند الضغط على أي زر خريطة تظهر نافذة لاختيار خرائط Apple أو Google."
+        case .appleMaps:
+            "تُفتح مواقع العيادات والتوجيه إلى المنزل في خرائط Apple مباشرة."
+        case .googleMaps:
+            MapsLauncher.isGoogleMapsInstalled
+                ? "تطبيق خرائط Google مثبت وسيُستخدم مباشرة للتوجيه وروابط الموقع."
+                : "تطبيق خرائط Google غير مثبت؛ ستُفتح الروابط في نسخة الويب من خرائط Google حتى تثبته."
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                Image(systemName: "map")
+                    .font(.body)
+                    .foregroundStyle(JorahColor.textSecondary)
+                    .frame(width: 24)
+                Text("تطبيق الخرائط")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(JorahColor.textPrimary)
+                Spacer()
+            }
+
+            HStack(spacing: 8) {
+                ForEach(MapsPreference.allCases) { option in
+                    let isSelected = option == preference
+                    Button {
+                        withAnimation(.spring(duration: 0.25)) { preferenceRaw = option.rawValue }
+                    } label: {
+                        VStack(spacing: 6) {
+                            Image(systemName: option.symbolName)
+                                .font(.title3)
+                            Text(option.title)
+                                .font(.caption.weight(.semibold))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
+                        }
+                            .foregroundStyle(isSelected ? .white : JorahColor.textPrimary)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 64)
+                            .background(
+                                isSelected ? AnyShapeStyle(JorahColor.appointment) : AnyShapeStyle(Color.primary.opacity(0.06)),
+                                in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            )
+                    }
+                    .buttonStyle(.pressable)
+                    .accessibilityAddTraits(isSelected ? .isSelected : [])
+                }
+            }
+
+            Text(hintText)
+                .font(.footnote)
+                .foregroundStyle(JorahColor.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.vertical, 6)
+    }
+}
 
 private struct SettingToggle: View {
     let symbolName: String
@@ -442,6 +623,8 @@ private struct TonePickerWindow: View {
                 ForEach(NotificationTone.allCases) { tone in
                     let isSelected = tone == selection
                     Button {
+                        // تُسمع عيّنة النغمة فور الاختيار ليتأكد المستخدم أنها مسموعة على جهازه.
+                        TonePreviewPlayer.shared.preview(tone)
                         onSelect(tone)
                     } label: {
                         HStack(spacing: 12) {
@@ -451,6 +634,9 @@ private struct TonePickerWindow: View {
                                 .font(.body.weight(isSelected ? .semibold : .regular))
                                 .foregroundStyle(JorahColor.textPrimary)
                             Spacer()
+                            Image(systemName: "speaker.wave.2")
+                                .font(.caption)
+                                .foregroundStyle(JorahColor.textSecondary)
                         }
                         .padding(.horizontal, 14)
                         .frame(height: 50)
@@ -461,7 +647,7 @@ private struct TonePickerWindow: View {
                     }
                     .buttonStyle(.pressable)
                 }
-                Text("نغمة «صوت القريب المسجّل» تتطلب تسجيل مقدم الرعاية لصوته من شاشة شركاء الرعاية.")
+                Text("تُسمع عيّنة عند اختيار أي نغمة. خيار «تنبيه منطوق» يرنّ بنغمة النظام في شاشة القفل، ويقرأ نص التذكير بصوت عربي عندما يصل والتطبيق مفتوح. إن كان الهاتف على الصامت فلن يُسمع إلا التنبيه المنطوق.")
                     .font(.footnote)
                     .foregroundStyle(JorahColor.textSecondary)
                     .padding(.top, 6)
@@ -495,7 +681,7 @@ private struct AboutWindow: View {
                 Text("جرعة | Jor'ah")
                     .font(.title3.weight(.bold))
                     .foregroundStyle(JorahColor.textPrimary)
-                Text("منظّم الأدوية والمواعيد الطبية، مع رعاية مشتركة للعائلة ووضع ميسّر لكبار السن ومرضى الزهايمر. بياناتك الصحية تُحفظ مشفّرة ولا تُشارك مع أي طرف إعلاني.")
+                Text("منظّم الأدوية والمواعيد الطبية، مع رعاية مشتركة للعائلة ووضع مبسّط لكبار السن ومرضى الزهايمر وأصحاب الأمراض المزمنة. بياناتك الصحية تُحفظ مشفّرة ولا تُشارك مع أي طرف إعلاني.")
                     .font(.footnote)
                     .foregroundStyle(JorahColor.textSecondary)
                     .multilineTextAlignment(.center)

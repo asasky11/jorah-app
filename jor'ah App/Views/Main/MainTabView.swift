@@ -27,7 +27,13 @@ enum MainTab: CaseIterable, Identifiable, Equatable {
         }
     }
 
-    var selectedSymbolName: String { symbolName + ".fill" }
+    /// رمز الحالة المحددة؛ «calendar» لا يملك نسخة ممتلئة في SF Symbols فيُستخدم كما هو وإلا ظهر فارغاً.
+    var selectedSymbolName: String {
+        switch self {
+        case .calendar: "calendar"
+        default: symbolName + ".fill"
+        }
+    }
 
     /// التبويبان على يمين زر الإضافة في الواجهة العربية.
     static let leading: [MainTab] = [.home, .calendar]
@@ -46,7 +52,11 @@ struct MainTabView: View {
     let model: HomeModel
     let caregiverModel: CaregiverModel
     let safeZoneMonitor: SafeZoneMonitor
+    let returnHomeMedia: ReturnHomeMediaStore
     let insightsAgent: InsightsAgent
+    /// تفعيل الوضع المبسّط من زر الوضع المبسّط السريع بجانب زر الإضافة؛ الجذر (`ContentView`) ينفّذه
+    /// ليُلغي أيضاً حالة «عرض مقدم الرعاية المؤقت» إن كانت مفعّلة، لا الملف الطبي وحده.
+    let onActivateSimplifiedMode: () -> Void
 
     @State private var selectedTab: MainTab = .home
     @State private var isShowingAddOptions = false
@@ -54,17 +64,33 @@ struct MainTabView: View {
     /// يُخفى شريط التنقل عندما تُفتح شاشة تفاصيل بالدفع الجانبي.
     @State private var isDetailPresented = false
 
+    @Environment(\.activeCampaign) private var campaign
+    /// مفتاح آخر مناسبة أُعلن عنها، حتى يظهر الإعلان مرة واحدة فقط في كل سنة.
+    @AppStorage("jorah.campaign.announced") private var announcedCampaignKey = ""
+    /// المناسبة المعروضة حالياً في نافذة الإعلان الوسطية.
+    @State private var announcingCampaign: AwarenessCampaign?
+
     var body: some View {
         Group {
             switch selectedTab {
             case .home:
-                HomeView(model: model, agent: insightsAgent, userName: userName, isDetailPresented: $isDetailPresented) {
-                    withAnimation(.spring(duration: 0.25)) { selectedTab = .profile }
-                }
+                HomeView(
+                    model: model,
+                    agent: insightsAgent,
+                    userName: userName,
+                    isDetailPresented: $isDetailPresented,
+                    onOpenProfile: { withAnimation(.spring(duration: 0.25)) { selectedTab = .profile } },
+                    onAddCheckup: { addSelection = .appointment },
+                    suggestsSimplifiedMode: (profileModel.profile?.needsSimplifiedMode ?? false) && !(profileModel.profile?.isAlzheimerModeEnabled ?? false),
+                    onEnableSimplifiedMode: { profileModel.update { $0.isAlzheimerModeEnabled = true } }
+                )
+
             case .calendar:
                 CalendarView(model: model, isDetailPresented: $isDetailPresented)
             case .medications:
-                MedicationsView(model: model, isDetailPresented: $isDetailPresented)
+                MedicationsView(model: model, profile: profileModel.profile, caregiverNames: caregiverModel.caregivers.map(\.name), isDetailPresented: $isDetailPresented)
+
+
             case .profile:
                 ProfileHubView(
                     userName: userName,
@@ -74,6 +100,7 @@ struct MainTabView: View {
                     auth: auth,
                     home: model,
                     safeZoneMonitor: safeZoneMonitor,
+                    returnHomeMedia: returnHomeMedia,
                     insightsAgent: insightsAgent,
                     isDetailPresented: $isDetailPresented
                 )
@@ -95,9 +122,15 @@ struct MainTabView: View {
         .centeredModal(item: $addSelection) { type in
             switch type {
             case .medication:
-                AddMedicationView(model: model, onDismiss: { addSelection = nil })
+                AddMedicationView(
+                    model: model,
+                    profile: profileModel.profile,
+                    caregiverName: caregiverModel.caregivers.first(where: { $0.status == .active })?.name ?? caregiverModel.caregivers.first?.name ?? "شريك الرعاية",
+                    caregiverPhone: profileModel.profile?.caregiverPhone.isEmpty == false ? profileModel.profile?.caregiverPhone ?? "" : caregiverModel.caregivers.first(where: { !$0.phone.isEmpty })?.phone ?? "",
+                    onDismiss: { addSelection = nil }
+                )
             case .appointment:
-                AddAppointmentView(model: model, onDismiss: { addSelection = nil })
+                AddAppointmentView(model: model, profile: profileModel.profile, onDismiss: { addSelection = nil })
             }
         }
         .overlay {
@@ -107,13 +140,37 @@ struct MainTabView: View {
                         isShowingAddOptions = false
                         addSelection = type
                     },
-                    onDismiss: { isShowingAddOptions = false }
+                    onDismiss: { isShowingAddOptions = false },
+                    onActivateSimplifiedMode: {
+                        isShowingAddOptions = false
+                        onActivateSimplifiedMode()
+                    }
                 )
                 .transition(.opacity)
             }
         }
         .animation(.easeOut(duration: 0.25), value: isShowingAddOptions)
+        // إعلان المناسبة التوعوية: نافذة وسطية مرة واحدة في بداية كل مناسبة.
+        .centeredModal(item: $announcingCampaign) { campaign in
+            CampaignAnnouncementWindow(
+                campaign: campaign,
+                onAddCheckup: {
+                    dismissAnnouncement(campaign)
+                    addSelection = .appointment
+                },
+                onDismiss: { dismissAnnouncement(campaign) }
+            )
+        }
+        .onChange(of: campaign?.id, initial: true) {
+            guard let campaign, announcedCampaignKey != campaign.yearKey(), addSelection == nil else { return }
+            announcingCampaign = campaign
+        }
         .tint(JorahColor.tint)
+    }
+
+    private func dismissAnnouncement(_ campaign: AwarenessCampaign) {
+        announcedCampaignKey = campaign.yearKey()
+        announcingCampaign = nil
     }
 }
 
@@ -251,7 +308,9 @@ private struct PlaceholderTabView: View {
         model: HomeModel(items: ReminderItem.sampleItems()),
         caregiverModel: CaregiverModel(defaults: UserDefaults(suiteName: "preview") ?? .standard),
         safeZoneMonitor: SafeZoneMonitor(defaults: UserDefaults(suiteName: "preview") ?? .standard),
-        insightsAgent: InsightsAgent(defaults: UserDefaults(suiteName: "preview") ?? .standard)
+        returnHomeMedia: ReturnHomeMediaStore(),
+        insightsAgent: InsightsAgent(defaults: UserDefaults(suiteName: "preview") ?? .standard),
+        onActivateSimplifiedMode: {}
     )
         .environment(\.layoutDirection, .rightToLeft)
         .environment(\.locale, Locale(identifier: "ar"))
@@ -267,7 +326,9 @@ private struct PlaceholderTabView: View {
         model: HomeModel(items: ReminderItem.sampleItems()),
         caregiverModel: CaregiverModel(defaults: UserDefaults(suiteName: "preview") ?? .standard),
         safeZoneMonitor: SafeZoneMonitor(defaults: UserDefaults(suiteName: "preview") ?? .standard),
-        insightsAgent: InsightsAgent(defaults: UserDefaults(suiteName: "preview") ?? .standard)
+        returnHomeMedia: ReturnHomeMediaStore(),
+        insightsAgent: InsightsAgent(defaults: UserDefaults(suiteName: "preview") ?? .standard),
+        onActivateSimplifiedMode: {}
     )
         .environment(\.layoutDirection, .rightToLeft)
         .environment(\.locale, Locale(identifier: "ar"))

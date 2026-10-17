@@ -198,16 +198,35 @@ export function ageText(timestamp: number, now = Date.now()): string {
   return `قبل ${Math.floor(hours / 24)} يوم`;
 }
 
-/** صيغة نسبية مسمّاة («قبل ٣ دقائق»، «أمس») كما في `.relative(presentation: .named)`. */
+/**
+ * صيغة نسبية مسمّاة («قبل ٣ دقائق»، «أمس») كما في `.relative(presentation: .named)`.
+ * مكتوبة يدوياً لأن Hermes على أندرويد لا يوفر Intl.RelativeTimeFormat (استدعاؤه يرمي
+ * «undefined cannot be used as a constructor» ويُسقط بطاقة متابعة العلاج كلها).
+ */
 export function relativeText(timestamp: number, now = Date.now()): string {
   const diff = now - timestamp;
   const minutes = Math.round(diff / 60000);
   if (Math.abs(minutes) < 1) return 'الآن';
-  const rtf = new Intl.RelativeTimeFormat('ar', { numeric: 'auto' });
-  if (Math.abs(minutes) < 60) return rtf.format(-minutes, 'minute');
-  const hours = Math.round(minutes / 60);
-  if (Math.abs(hours) < 24) return rtf.format(-hours, 'hour');
-  return rtf.format(-Math.round(hours / 24), 'day');
+  const future = minutes < 0;
+  const abs = Math.abs(minutes);
+  const unit = (value: number, one: string, two: string, few: string, many: string) => {
+    if (value === 1) return one;
+    if (value === 2) return two;
+    if (value >= 3 && value <= 10) return `${value} ${few}`;
+    return `${value} ${many}`;
+  };
+  let text: string;
+  if (abs < 60) text = unit(abs, 'دقيقة', 'دقيقتين', 'دقائق', 'دقيقة');
+  else {
+    const hours = Math.round(abs / 60);
+    if (hours < 24) text = unit(hours, 'ساعة', 'ساعتين', 'ساعات', 'ساعة');
+    else {
+      const days = Math.round(hours / 24);
+      if (days === 1) return future ? 'غداً' : 'أمس';
+      text = unit(days, 'يوم', 'يومين', 'أيام', 'يوماً');
+    }
+  }
+  return future ? `بعد ${text}` : `قبل ${text}`;
 }
 
 // MARK: - الأخطاء
@@ -252,9 +271,18 @@ const asRole = (value: unknown): CaregiverRole => (value === 'editor' ? 'editor'
 
 // MARK: - جهة المريض: الدعوات
 
-/** يسجّل رمز الدعوة في `invites/{code}` ليتمكن الشريك من ربط حسابه. */
+/** الرموز التي سُجّلت سحابياً في هذه الجلسة؛ إعادة فتح نافذة المشاركة لا تعيد الكتابة. */
+const registeredInviteCodes = new Set<string>();
+
+/**
+ * يسجّل رمز الدعوة في `invites/{code}` ليتمكن الشريك من ربط حسابه.
+ * الرمز الحالي يُعاد استخدامه عشر دقائق، فلا نكتبه مرتين: القواعد تسمح بإعادة تسجيله للمريض
+ * نفسه، لكن تجنّب الكتابة المكررة أسرع ولا يعتمد على ذلك.
+ */
 export async function registerInvite(invite: InviteCode, patientUID: string, patientName: string): Promise<void> {
   const firestore = requireDB();
+  const key = `${patientUID}|${invite.code}`;
+  if (registeredInviteCodes.has(key)) return;
   await setDoc(doc(firestore, 'invites', invite.code), {
     patientUID,
     patientName: safeName(patientName),
@@ -262,6 +290,7 @@ export async function registerInvite(invite: InviteCode, patientUID: string, pat
     createdAt: Timestamp.fromMillis(invite.createdAt),
     role: invite.role,
   });
+  registeredInviteCodes.add(key);
 }
 
 /** القواعد تشترط اسماً من ١ إلى ٨٠ حرفاً. */
