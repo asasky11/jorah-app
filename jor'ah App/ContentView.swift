@@ -651,10 +651,9 @@ struct ContentView: View {
                 upcoming: homeModel.items,
                 onSave: { checkIn in
                     dailyCheckInStore.save(checkIn)
-                    if let suggestion = ScheduleAdvisor.rescheduleSuggestion(for: checkIn, upcoming: homeModel.items) {
-                        homeModel.shiftUpcomingDosesToday(of: suggestion.medicationName, byMinutes: suggestion.minutesShift)
-                    }
+                    applyCheckInDecisions(checkIn)
                     if checkIn.isSeverePain, let uid = cloudUID {
+
                         let name = patientDisplayName
                         let zone = checkIn.bodyZone
                         let level = checkIn.painLevel ?? 0
@@ -1083,7 +1082,55 @@ struct ContentView: View {
         }
     }
 
+    /// خوارزمية إعادة الجدولة حسب الأعراض والألم (ملف التعليمات ٢.٠): بلا كتابة، من لمسة واحدة على الشاشة.
+    private func applyCheckInDecisions(_ checkIn: DailyCheckIn) {
+        let level = checkIn.painLevel ?? 0
+        if let suggestion = ScheduleAdvisor.rescheduleSuggestion(for: checkIn, upcoming: homeModel.items) {
+            homeModel.shiftUpcomingDosesToday(of: suggestion.medicationName, byMinutes: suggestion.minutesShift)
+            NotificationService.shared.post(id: "checkin.reschedule", title: "عُدّل موعد جرعتك القادمة", body: suggestion.reason, thread: "assistant")
+            AgentSupervisor.shared.log(.scheduleAdvisor, "إعادة جدولة حسب الأعراض", outcome: .info, detail: suggestion.reason, value: Double(suggestion.minutesShift))
+        }
+        // دوخة أو خمول: تنبيه المرافق في المنزل للانتباه من السقوط.
+        if checkIn.symptoms.contains(.dizziness) || checkIn.symptoms.contains(.drowsiness) {
+            publishCareNote("يشعر \(patientDisplayName) بدوخة أو خمول اليوم؛ انتبهوا له من السقوط.", tag: .other)
+        }
+        // ألم متوسط: تنبيه شريك الرعاية.
+        if (4...6).contains(level) {
+            publishCareNote("سجّل \(patientDisplayName) ألماً متوسطاً (\(level)/١٠) في \(checkIn.bodyZone.title)؛ عُدّل توقيت جرعته القادمة.", tag: .other)
+        }
+        // ألم شديد في المعدة: إيقاف المهيّج مؤقتاً لبقية اليوم.
+        let paused = ScheduleAdvisor.irritantsToPause(for: checkIn, medications: homeModel.medications)
+        for name in paused {
+            homeModel.pauseRemainingDosesToday(of: name, reason: "أُوقف مؤقتاً بسبب ألم شديد في المعدة (\(level)/١٠)")
+        }
+        if !paused.isEmpty {
+            NotificationService.shared.post(
+                id: "checkin.pause",
+                title: "أُوقفت مؤقتاً جرعات اليوم المتبقية من \(paused.joined(separator: "، "))",
+                body: "بسبب الألم الشديد في المعدة. تناول المسكن الآمن المسجّل في ملفك إن وُجد، وراجع الطبيب قبل استئناف الدواء.",
+                level: .timeSensitive,
+                thread: "safety"
+            )
+        }
+        // قلق أو ضيق: تذكير بصوت القريب وتخفيف الإشعارات غير الضرورية اليوم.
+        if ScheduleAdvisor.prefersCalmNotifications(checkIn) {
+            if let next = homeModel.nextDue, familiarVoice.asset(for: next.title).hasVoice {
+                familiarVoice.play(for: next.title)
+            }
+            UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: ["checkin.reschedule"])
+        }
+    }
+
+    /// يكتب ملاحظة تلقائية في سجل العائلة ليراها الشركاء (بلا حساب سحابي لا شيء يُرسل).
+    private func publishCareNote(_ text: String, tag: BehaviorTag) {
+        guard let uid = cloudUID, careFeedService.isAvailable else { return }
+        let event = CareFeedEvent(kind: .note, authorUID: uid, authorName: "وكيل جرعة", text: text, tag: tag)
+        careFeedStore.insert(event, for: uid)
+        Task { await careFeedService.publish(event, patientUID: uid) }
+    }
+
     /// يرفع ملخص المؤشرات إلى شركاء الرعاية عندما تكون المشاركة مفعّلة والمستخدم بحساب سحابي.
+
     private func publishHealthIfEnabled(_ snapshot: HealthSnapshot) {
         let manualBloodPressure = vitalsStore.latestBloodPressure
         guard settingsModel.settings.shareHealthWithCaregivers, let uid = cloudUID, !snapshot.isEmpty || manualBloodPressure != nil else { return }

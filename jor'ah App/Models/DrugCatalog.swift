@@ -498,6 +498,8 @@ enum DrugCatalog {
         switch instruction {
         case .none: return "خذها مع كوب ماء كامل."
         case .withFood: return "خذها مع الأكل مباشرة."
+        case .afterFood: return "خذها بعد الأكل بربع ساعة إلى نصف ساعة لحماية المعدة."
+
         case .beforeFood: return "خذها قبل الأكل بنصف ساعة."
         case .emptyStomach: return "خذها على معدة فارغة قبل الإفطار."
         case .beforeSleep: return "خذها قبل النوم مباشرة مع كوب ماء."

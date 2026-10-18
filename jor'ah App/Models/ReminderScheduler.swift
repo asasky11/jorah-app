@@ -191,7 +191,12 @@ final class ReminderScheduler {
             for medication in plan.medications where medication.courseEndDate != nil {
                 scheduled.append(contentsOf: courseEndingRequests(for: medication, now: now))
             }
+            // خوارزمية المخزون: تنبيه إعادة الصرف قبل النفاد بـ ٤٨ ساعة، إتلاف القطرة بعد ٢٨ يوماً، وتهنئة إتمام الكورس.
+            for medication in plan.medications {
+                scheduled.append(contentsOf: inventoryRequests(for: medication, items: plan.items, now: now))
+            }
         }
+
 
         return scheduled
             .sorted { $0.date < $1.date }
@@ -401,7 +406,58 @@ final class ReminderScheduler {
         return result
     }
 
+    // MARK: - المخزون والصلاحية وإتمام الكورس
+
+    private func inventoryRequests(for medication: MedicationInfo, items: [ReminderItem], now: Date) -> [(date: Date, request: UNNotificationRequest)] {
+        var result: [(Date, UNNotificationRequest)] = []
+        let doses = items.filter { $0.type == .medication && $0.title == medication.name }
+        let perDay = medication.schedule?.minutes.count ?? max(1, Set(doses.filter { calendar.isDateInToday($0.time) }.map(\.id)).count)
+
+        // إعادة الصرف قبل النفاد بيومين (أو عند بقاء ٣ جرعات).
+        let status = InventoryStatus.compute(form: medication.dosageForm, initialStock: medication.remainingCount, doseAmount: medication.doseAmount, dosesPerDay: perDay, durationDays: medication.courseEndDate.map { max(1, (calendar.dateComponents([.day], from: calendar.startOfDay(for: now), to: calendar.startOfDay(for: $0)).day ?? 0) + 1) }, startDate: now, openedAt: medication.openedAt, calendar: calendar)
+        if let warning = status.refillWarningDate, let runOut = status.runOutDate {
+            let fire = warning > now ? warning : (runOut > now ? now.addingTimeInterval(60) : nil)
+            if let fire, let at = calendar.date(bySettingHour: 10, minute: 0, second: 0, of: fire).map({ $0 > now ? $0 : fire }) {
+                let content = UNMutableNotificationContent()
+                content.title = "أعد صرف \(medication.name) قبل أن ينفد"
+                content.body = "العبوة تنفد \(runOut.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted).locale(arabic))) بالمعدل الحالي. اطلب إعادة الصرف من الصيدلية أو عبر وصفتي."
+                content.sound = NotificationService.sound(for: preferredTone)
+                content.threadIdentifier = "refill"
+                content.attachAppLogo()
+                result.append((at, courseEndingRequest(id: "refill", medication: medication, content: content, date: at)))
+            }
+        }
+
+        // القطرات: إتلاف العبوة بعد ٢٨ يوماً من الفتح.
+        if let discard = medication.discardDate, discard > now {
+            let content = UNMutableNotificationContent()
+            content.title = "انتهت صلاحية عبوة \(medication.name)"
+            content.body = "مضى ٢٨ يوماً على فتح القطرة؛ أتلف العبوة حتى لو تبقى فيها سائل واستخدم عبوة جديدة."
+            content.sound = NotificationService.sound(for: preferredTone)
+            content.threadIdentifier = "refill"
+            content.attachAppLogo()
+            result.append((discard, courseEndingRequest(id: "discard", medication: medication, content: content, date: discard)))
+        }
+
+        // تهنئة إتمام الخطة العلاجية: بعد آخر جرعة في اليوم الأخير بنصف ساعة.
+        if let endDate = medication.courseEndDate,
+           let lastDose = doses.filter({ calendar.isDate($0.time, inSameDayAs: endDate) }).map(\.time).max(),
+           lastDose.addingTimeInterval(30 * 60) > now {
+            let content = UNMutableNotificationContent()
+            content.title = "🎉 أتممت خطة علاج \(medication.name)"
+            content.body = "أحسنت! اكتملت مدة العلاج التي حددها الطبيب. سيتوقف التذكير تلقائياً، وراجع الطبيب إن احتجت الاستمرار."
+            content.sound = NotificationService.sound(for: preferredTone)
+            content.threadIdentifier = "courseEnding"
+            content.attachAppLogo()
+            result.append((lastDose.addingTimeInterval(30 * 60), courseEndingRequest(id: "completed", medication: medication, content: content, date: lastDose.addingTimeInterval(30 * 60))))
+        }
+        return result
+    }
+
+    private var preferredTone: NotificationTone { NotificationService.shared.preferredTone }
+
     private func courseEndingRequest(id suffix: String, medication: MedicationInfo, content: UNNotificationContent, date: Date) -> UNNotificationRequest {
+
         let components = calendar.dateComponents([.year, .month, .day, .hour, .minute, .second], from: date)
         let trigger = UNCalendarNotificationTrigger(dateMatching: components, repeats: false)
         return UNNotificationRequest(identifier: "\(Self.identifierPrefix)\(suffix).\(medication.id)", content: content, trigger: trigger)

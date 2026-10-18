@@ -283,7 +283,7 @@ final class HomeModel {
     func markPending(_ id: ReminderItem.ID) {
         guard let item = item(withID: id), item.status != .pending else { return }
         if item.status == .taken, let index = medications.firstIndex(where: { $0.name == item.title }) {
-            medications[index].remainingCount = min(medications[index].packageSize, medications[index].remainingCount + 1)
+            medications[index].restoreOne()
         }
         update(id) {
             $0.status = .pending
@@ -306,7 +306,7 @@ final class HomeModel {
             guard let current = item(withID: previous.id) else { continue }
             if current.status == .taken, previous.status != .taken,
                let index = medications.firstIndex(where: { $0.name == previous.title }) {
-                medications[index].remainingCount = min(medications[index].packageSize, medications[index].remainingCount + 1)
+                medications[index].restoreOne()
             }
             update(previous.id) { $0 = previous }
         }
@@ -331,7 +331,19 @@ final class HomeModel {
         }
     }
 
+    /// يوقف مؤقتاً الجرعات المتبقية اليوم لدواء (ألم شديد من دواء مهيّج): تُعلَّم متخطاة بسبب مسجَّل.
+    func pauseRemainingDosesToday(of name: String, reason: String, now: Date = .now) {
+        for index in items.indices
+        where items[index].type == .medication && items[index].title == name && items[index].status == .pending
+            && items[index].time > now && calendar.isDate(items[index].time, inSameDayAs: now) {
+            items[index].status = .skipped
+            items[index].completedAt = now
+            items[index].notes = reason
+        }
+    }
+
     /// يزيح جرعات دواء معيّن المعلّقة اليوم فقط بعدد دقائق (بطاقة المزاج والأعراض اليومية)؛
+
     /// لا يمسّ أيام أخرى حتى يبقى التعديل مؤقتاً تبعاً للشعور اللحظي لا تغييراً دائماً في الجدول.
     func shiftUpcomingDosesToday(of name: String, byMinutes minutes: Int, now: Date = .now) {
         for index in items.indices

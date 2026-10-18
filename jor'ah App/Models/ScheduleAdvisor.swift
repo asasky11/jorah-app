@@ -95,9 +95,16 @@ enum ScheduleAdvisor {
         let warnings = DrugCatalog.contextWarnings(for: name, profile: profile)
 
         let timing = drug.entry?.timing ?? .anyTime
-        var times = baseTimes(count: max(1, dosesPerDay), timing: timing, instruction: effectiveInstruction, routine: routine)
-        times = avoidEveningIfNeeded(times, timing: timing, routine: routine)
+        var times: [SuggestedDoseTime]
+        if isAntibiotic(name) {
+            // المضادات الحيوية: تباعد متساوٍ تماماً على مدار ٢٤ ساعة (٨ صباحاً و٨ مساءً لمرتين).
+            times = evenlySpacedTimes(count: max(1, dosesPerDay), firstMinutes: routine.breakfastMinutes, reasonPrefix: "تباعد متساوٍ للمضاد الحيوي")
+        } else {
+            times = baseTimes(count: max(1, dosesPerDay), timing: timing, instruction: effectiveInstruction, routine: routine)
+            times = avoidEveningIfNeeded(times, timing: timing, routine: routine)
+        }
         times = applyGaps(to: times, interactions: interactions, existing: existing, routine: routine)
+
 
         let verdict: ScheduleVerdict
         switch (interactions + warnings).map(\.severity).max() {
@@ -117,7 +124,76 @@ enum ScheduleAdvisor {
         )
     }
 
+    // MARK: قواعد الشكل والتباعد (ملف التعليمات ٢.٠)
+
+    /// هل الدواء مضاد حيوي (يحتاج تباعداً متساوياً وإكمال المدة)؟
+    static func isAntibiotic(_ name: String) -> Bool {
+        guard let entry = DrugCatalog.entry(for: name) else { return false }
+        return [.penicillin, .macrolide, .cephalosporin, .tetracycline, .fluoroquinolone, .otherAntibiotic].contains(entry.drugClass)
+    }
+
+    /// هل الدواء مهيّج للمعدة فيُربط تلقائياً بـ«بعد الأكل»؟
+    static func irritatesStomach(_ name: String) -> Bool {
+        guard let entry = DrugCatalog.entry(for: name) else { return false }
+        return [.nsaid, .corticosteroid, .antigout, .iron, .potassium, .bisphosphonate].contains(entry.drugClass) || isAntibiotic(name)
+    }
+
+    /// طريقة التناول الموصى بها من فئة الدواء إن لم يحددها المستخدم: المهيّجات بعد الأكل، مثبطات الحموضة قبل الإفطار.
+    static func recommendedInstruction(for name: String) -> IntakeInstruction? {
+        guard let entry = DrugCatalog.entry(for: name) else { return nil }
+        if entry.drugClass == .protonPumpInhibitor { return .beforeFood }
+        if irritatesStomach(name) { return .afterFood }
+        return entry.defaultInstruction == .none ? nil : entry.defaultInstruction
+    }
+
+    /// الفاصل بالساعات بين الجرعات (٢٤ ÷ عدد المرات).
+    static func intervalHours(dosesPerDay: Int) -> Int { max(1, 24 / max(1, dosesPerDay)) }
+
+    /// أوقات متباعدة بالتساوي من وقت أول جرعة: مرتان = كل ١٢ ساعة، ثلاث = كل ٨، أربع = كل ٦.
+    static func evenlySpacedTimes(count: Int, firstMinutes: Int, reasonPrefix: String = "بفاصل متساوٍ") -> [SuggestedDoseTime] {
+        let interval = (24 * 60) / max(1, count)
+        return (0..<max(1, count)).map { index in
+            let minutes = (firstMinutes + index * interval) % (24 * 60)
+            let hours = interval / 60
+            return SuggestedDoseTime(minutes: minutes, reason: index == 0 ? "أول جرعة في اليوم" : "\(reasonPrefix): كل \(hours) ساعات")
+        }
+    }
+
+    /// يبني بقية أوقات اليوم من وقت أول جرعة: تباعد متساوٍ للمضادات الحيوية، وربط بالوجبات لغيرها
+    /// (مع إبقاء أول جرعة كما اختارها المستخدم).
+    static func timesFromFirstDose(name: String, firstMinutes: Int, count: Int, instruction: IntakeInstruction, routine: DailyRoutine, profile: MedicalProfile?, existing: [ExistingMedication]) -> [SuggestedDoseTime] {
+        if isAntibiotic(name) || count >= 4 {
+            return evenlySpacedTimes(count: count, firstMinutes: firstMinutes)
+        }
+        let analysis = analyze(name: name, instruction: instruction, dosesPerDay: count, profile: profile, existing: existing)
+        var times = analysis.suggestedTimes.sorted { $0.minutes < $1.minutes }
+        guard !times.isEmpty else { return evenlySpacedTimes(count: count, firstMinutes: firstMinutes) }
+        times[0] = SuggestedDoseTime(minutes: firstMinutes, reason: "أول جرعة كما اخترتها")
+        // إن اقتربت جرعة تالية من الأولى أكثر من ساعتين تُزاح للحفاظ على فاصل معقول.
+        for index in 1..<times.count where times[index].minutes - times[index - 1].minutes < 120 {
+            times[index] = SuggestedDoseTime(minutes: min(23 * 60 + 30, times[index - 1].minutes + 120), reason: "أُزيحت لترك فاصل ساعتين على الأقل")
+        }
+        return times
+    }
+
+    /// يفحص أوقاتاً اختارها المستخدم: المضاد الحيوي بأوقات متقاربة يُرفض ويُقترح التباعد الصحيح.
+    static func spacingIssue(name: String, minutes: [Int]) -> (message: String, suggested: [SuggestedDoseTime])? {
+        guard isAntibiotic(name), minutes.count >= 2 else { return nil }
+        let sorted = minutes.sorted()
+        let ideal = (24 * 60) / sorted.count
+        var gaps: [Int] = []
+        for index in 1..<sorted.count { gaps.append(sorted[index] - sorted[index - 1]) }
+        gaps.append(24 * 60 - sorted[sorted.count - 1] + sorted[0])
+        guard gaps.contains(where: { abs($0 - ideal) > 90 }) else { return nil }
+        let suggested = evenlySpacedTimes(count: sorted.count, firstMinutes: sorted[0], reasonPrefix: "تباعد متساوٍ للمضاد الحيوي")
+        return ("أوقات المضاد الحيوي متقاربة؛ يجب أن تتباعد بالتساوي (كل \(ideal / 60) ساعات) حتى يبقى مستواه ثابتاً في الدم ولا تنشط البكتيريا.", suggested)
+    }
+
+    /// تنبيه ثابت للمضادات الحيوية.
+    static let antibioticReminder = "يجب إكمال مدة المضاد الحيوي كاملة حتى لو اختفت الأعراض وشعرت بالتحسن."
+
     /// تحذير حي عند اختيار وقت مساءً أو ليلاً يدوياً لدواء يُفضَّل تناوله صباحاً (كمدرّات البول)،
+
     /// حتى لو لم يأتِ هذا الوقت من الاقتراح التلقائي بل كتبه المستخدم بنفسه.
     static func eveningRisk(for name: String, at minutes: Int, routine: DailyRoutine) -> String? {
         guard let entry = DrugCatalog.entry(for: name), entry.timing == .morning else { return nil }
@@ -161,6 +237,10 @@ enum ScheduleAdvisor {
                 case .withFood:
                     minutes = anchor.minutes
                     reason = "مع \(anchor.mealName) لأن الدواء يُؤخذ مع الأكل"
+                case .afterFood:
+                    minutes = anchor.minutes + 20
+                    reason = "بعد \(anchor.mealName) بعشرين دقيقة لحماية المعدة"
+
                 case .beforeFood:
                     minutes = anchor.minutes - 30
                     reason = "قبل \(anchor.mealName) بنصف ساعة لأن الدواء يُؤخذ قبل الأكل"
@@ -250,13 +330,19 @@ enum ScheduleAdvisor {
     static func rescheduleSuggestion(for checkIn: DailyCheckIn, upcoming: [ReminderItem], now: Date = .now) -> RescheduleSuggestion? {
         var minutesShift = 0
         var reason = ""
+        let level = checkIn.painLevel ?? 0
         if checkIn.symptoms.contains(.stomach) || checkIn.bodyZone == .stomach {
             minutesShift = 30
-            reason = "بسبب انزعاج في المعدة، تأجّلت جرعتك القادمة اليوم لتكون أقرب لوجبة لا على معدة فارغة."
+            reason = "بسبب انزعاج في المعدة، تأجّلت جرعتك القادمة اليوم لتكون بعد الوجبة مباشرة لا على معدة فارغة."
         }
-        if (checkIn.symptoms.contains(.dizziness) || checkIn.mood == .tired), minutesShift < 60 {
+        if (checkIn.symptoms.contains(.dizziness) || checkIn.symptoms.contains(.drowsiness) || checkIn.mood == .tired), minutesShift < 60 {
             minutesShift = 60
-            reason = "بسبب الدوخة أو الإرهاق، أُجّلت جرعتك القادمة اليوم قليلاً حتى يستقر شعورك."
+            reason = "بسبب الدوخة أو الخمول، أُجّلت جرعتك القادمة اليوم ضمن نافذة الأمان حتى يستقر شعورك."
+        }
+        // ألم متوسط (٤–٦): تعديل توقيت الدواء المسبب للتهيج.
+        if (4...6).contains(level), minutesShift < 45, checkIn.bodyZone != .none {
+            minutesShift = max(minutesShift, 45)
+            reason = "بسبب الألم المتوسط، أُجّلت الجرعة القادمة اليوم قليلاً وأُبلغ شريك الرعاية."
         }
         guard minutesShift > 0,
               let next = upcoming
@@ -265,4 +351,17 @@ enum ScheduleAdvisor {
         else { return nil }
         return RescheduleSuggestion(medicationName: next.title, minutesShift: minutesShift, reason: reason)
     }
+
+    /// قرار الألم الشديد (٧–١٠) في المعدة: الدواء المهيّج غير الحرج يُوقف لبقية اليوم ويُعاد الطبيب للقرار.
+    /// يعيد أسماء الأدوية التي ستُتخطّى جرعاتها المتبقية اليوم.
+    static func irritantsToPause(for checkIn: DailyCheckIn, medications: [MedicationInfo]) -> [String] {
+        guard checkIn.isSeverePain, checkIn.bodyZone == .stomach || checkIn.symptoms.contains(.stomach) else { return [] }
+        return medications.filter { !$0.isCritical && irritatesStomach($0.name) }.map(\.name)
+    }
+
+    /// هل يدل تسجيل اليوم على حاجة لتخفيف الإشعارات (قلق أو ضيق)؟
+    static func prefersCalmNotifications(_ checkIn: DailyCheckIn) -> Bool {
+        checkIn.mood == .anxious || checkIn.mood == .upset
+    }
+
 }

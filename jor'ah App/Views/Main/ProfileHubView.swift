@@ -19,9 +19,6 @@ enum ProfileRoute: Hashable {
     case medicalID
     /// تقرير حالة المريض للطبيب.
     case doctorReport
-    /// مشرف الوكلاء الأذكياء.
-    case agentSupervisor
-
 
     /// تعديل بيانات الملف الطبي مباشرة (معالج الإعداد في وضع التعديل).
     case editProfile
@@ -244,19 +241,6 @@ struct ProfileHubView: View {
 
                             FormDivider().padding(.horizontal, 12)
 
-                            NavigationLink(value: ProfileRoute.agentSupervisor) {
-                                HubRow(
-                                    symbolName: "person.badge.shield.checkmark.fill",
-                                    title: "مشرف الوكلاء الأذكياء",
-                                    subtitle: "أدوار الوكلاء، جودة عملهم، وتصحيح معاييرهم",
-                                    tint: Color(hex: 0x6B4E9E)
-                                )
-                            }
-                            .buttonStyle(.pressable)
-
-
-                            FormDivider().padding(.horizontal, 12)
-
                             NavigationLink(value: ProfileRoute.settings) {
                                 HubRow(
                                     symbolName: "gearshape.fill",
@@ -337,8 +321,6 @@ struct ProfileHubView: View {
                     HealthDashboardView(health: healthService, settingsModel: settingsModel)
                 case .assessments:
                     AssessmentsHubView(store: assessmentStore, home: home, profile: profileModel.profile)
-                case .agentSupervisor:
-                    AgentSupervisorView(home: home, insights: insightsAgent, monitor: safeZoneMonitor, cloudUID: auth.account?.firebaseUID)
                 case .doctorReport:
 
                     DoctorReportView(

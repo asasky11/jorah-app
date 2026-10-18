@@ -777,8 +777,11 @@ private struct CurrentDoseCard: View {
     private let lateAmber = Color(hex: 0xC98A1E)
 
     private var description: String {
-        let color = info?.color.feminineTitle ?? "البيضاء"
-        return "حبة \(dose.period.title) (\(color))"
+        guard let info, info.dosageForm != .tablet else {
+            let color = info?.color.feminineTitle ?? "البيضاء"
+            return "حبة \(dose.period.title) (\(color))"
+        }
+        return "\(info.dosageForm.title) \(dose.period.title): \(info.dosageForm.doseText(amount: info.doseAmount, site: info.dropSite))"
     }
 
     private var accent: Color { isLate ? lateAmber : takeGreen }

@@ -62,7 +62,7 @@ enum PillColor: String, Codable, CaseIterable, Identifiable, Equatable {
 
 /// تعليمات تناول الدواء.
 enum IntakeInstruction: String, Codable, CaseIterable, Identifiable, Equatable {
-    case none, withFood, beforeFood, emptyStomach, beforeSleep
+    case none, withFood, beforeFood, emptyStomach, beforeSleep, afterFood
 
     var id: Self { self }
 
@@ -73,6 +73,7 @@ enum IntakeInstruction: String, Codable, CaseIterable, Identifiable, Equatable {
         case .beforeFood: "قبل الأكل"
         case .emptyStomach: "على الريق"
         case .beforeSleep: "قبل النوم"
+        case .afterFood: "بعد الأكل"
         }
     }
 
@@ -83,8 +84,16 @@ enum IntakeInstruction: String, Codable, CaseIterable, Identifiable, Equatable {
         case .beforeFood: "clock.badge"
         case .emptyStomach: "sunrise"
         case .beforeSleep: "moon.zzz"
+        case .afterFood: "fork.knife.circle"
         }
     }
+
+    /// فك ترميز متسامح: قيمة غير معروفة (من إصدار أحدث) تُعامل كـ«بدون تعليمات».
+    init(from decoder: any Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = IntakeInstruction(rawValue: raw) ?? .none
+    }
+
 }
 
 /// بطاقة تعريفية لصنف دوائي واحد: شكله ولونه، تعليماته، ومخزونه في العلبة.
@@ -109,8 +118,34 @@ struct MedicationInfo: Identifiable, Equatable, Codable {
     /// الجدول المحفوظ (الأوقات والتكرار) لتمديد الجرعات تلقائياً وتعديل الجدولة لاحقاً؛
     /// `nil` للأدوية المضافة قبل هذه الخاصية، ويُستنتج من جرعاتها عند أول فرصة.
     var schedule: MedicationSchedule?
+    /// الشكل الصيدلاني (حبوب افتراضياً للبيانات القديمة).
+    var dosageForm: DosageForm = .tablet
+    /// مقدار الجرعة الواحدة بوحدة الشكل الصيدلاني (حبة، مل، نقطة، كيس).
+    var doseAmount: Double = 1
+    /// موضع القطرة.
+    var dropSite: DropSite?
+    /// تاريخ فتح العبوة لأول مرة (لصلاحية القطرات ٢٨ يوماً).
+    var openedAt: Date?
+    /// بداية الكورس العلاجي، لحساب التغطية وتهنئة الإتمام.
+    var courseStartDate: Date?
+    /// عدّاد أنصاف الحبات المستهلكة قبل خصم حبة كاملة.
+    var consumedHalves: Int = 0
+
+
+    /// صلاحية العبوة بعد الفتح، للقطرات.
+    var discardDate: Date? {
+        guard let days = dosageForm.expiryAfterOpeningDays, let openedAt else { return nil }
+        return Calendar.current.date(byAdding: .day, value: days, to: openedAt)
+    }
+
+    /// مدة الكورس بالأيام إن حُددت.
+    var courseDays: Int? {
+        guard let start = courseStartDate, let end = courseEndDate else { return nil }
+        return (Calendar.current.dateComponents([.day], from: Calendar.current.startOfDay(for: start), to: Calendar.current.startOfDay(for: end)).day ?? 0) + 1
+    }
 
     init(
+
 
         name: String,
         dosage: String = "",
@@ -122,8 +157,14 @@ struct MedicationInfo: Identifiable, Equatable, Codable {
         lowStockThreshold: Int = 5,
         isCritical: Bool = false,
         courseEndDate: Date? = nil,
-        schedule: MedicationSchedule? = nil
+        schedule: MedicationSchedule? = nil,
+        dosageForm: DosageForm = .tablet,
+        doseAmount: Double = 1,
+        dropSite: DropSite? = nil,
+        openedAt: Date? = nil,
+        courseStartDate: Date? = nil
     ) {
+
 
         self.name = name
         self.dosage = dosage
@@ -136,7 +177,13 @@ struct MedicationInfo: Identifiable, Equatable, Codable {
         self.isCritical = isCritical
         self.courseEndDate = courseEndDate
         self.schedule = schedule
+        self.dosageForm = dosageForm
+        self.doseAmount = max(0.25, doseAmount)
+        self.dropSite = dropSite
+        self.openedAt = openedAt
+        self.courseStartDate = courseStartDate
     }
+
 
 
     var isLowStock: Bool { remainingCount <= lowStockThreshold }
@@ -152,9 +199,27 @@ struct MedicationInfo: Identifiable, Equatable, Codable {
         remainingCount = packageSize
     }
 
+    /// يخصم جرعة واحدة من المخزون بوحدة الشكل الصيدلاني (نصف حبة تُقرَّب إلى حبة عند تناوب الخصم).
     mutating func consumeOne() {
-        remainingCount = max(0, remainingCount - 1)
+        guard dosageForm.tracksQuantity else { return }
+        if doseAmount < 1 {
+            // نصف حبة: تُخصم حبة كل جرعتين.
+            consumedHalves += 1
+            if consumedHalves >= Int((1 / doseAmount).rounded()) {
+                consumedHalves = 0
+                remainingCount = max(0, remainingCount - 1)
+            }
+            return
+        }
+        remainingCount = max(0, remainingCount - Int(doseAmount.rounded()))
     }
+
+    /// يعيد جرعة واحدة إلى المخزون (تراجع عن تأكيد).
+    mutating func restoreOne() {
+        guard dosageForm.tracksQuantity else { return }
+        remainingCount = min(packageSize, remainingCount + max(1, Int(doseAmount.rounded())))
+    }
+
 }
 
 extension MedicationInfo {

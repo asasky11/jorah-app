@@ -348,7 +348,7 @@ private struct LowStockRow: View {
                     Text(info.name)
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(JorahColor.textPrimary)
-                    Text(info.isOutOfStock ? "نفدت العلبة، أعد التعبئة الآن" : "تبقّى \(info.remainingCount) حبات فقط")
+                    Text(info.isOutOfStock ? "نفدت العلبة، أعد التعبئة الآن" : "تبقّى \(info.remainingCount) \(info.dosageForm.packageUnit) فقط")
                         .font(.caption)
                         .foregroundStyle(JorahColor.alert)
                 }

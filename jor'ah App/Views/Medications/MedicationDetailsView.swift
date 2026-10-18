@@ -180,19 +180,35 @@ private struct StockCard: View {
                     .font(.system(size: 40, weight: .bold, design: .rounded))
                     .monospacedDigit()
                     .foregroundStyle(info.isLowStock ? JorahColor.alert : JorahColor.textPrimary)
-                Text("حبة متبقية من \(info.packageSize)")
+                Text("\(info.dosageForm.packageUnit) متبقية من \(info.packageSize)")
                     .font(.subheadline)
                     .foregroundStyle(JorahColor.textSecondary)
                 Spacer()
             }
             StockBar(info: info)
                 .padding(.top, 6)
-            Text(info.isLowStock
-                 ? "اقترب نفاد العلبة. ستصلك رسالة تذكير لإعادة التعبئة."
-                 : "سيصلك تنبيه عندما يتبقى \(info.lowStockThreshold) حبات أو أقل.")
+            Text(info.dosageForm.tracksQuantity
+                 ? (info.isLowStock ? "اقترب نفاد العلبة. ستصلك رسالة تذكير لإعادة التعبئة." : "يُخصم \(info.dosageForm.doseText(amount: info.doseAmount)) مع كل جرعة، وسنذكّرك بإعادة الصرف قبل النفاد بيومين.")
+                 : "المرهم يُتابَع بعدد أيام الاستخدام التي حددها الطبيب لا بالكمية.")
                 .font(.footnote)
                 .foregroundStyle(JorahColor.textSecondary)
                 .padding(.top, 8)
+            if let discard = info.discardDate {
+                Label(discard > .now
+                      ? "تُتلف العبوة \(discard.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted).locale(Locale(identifier: "ar")))) (٢٨ يوماً من الفتح)."
+                      : "انتهت صلاحية العبوة بعد الفتح؛ أتلفها واستخدم عبوة جديدة.",
+                      systemImage: "calendar.badge.exclamationmark")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(discard > .now ? JorahColor.warning : JorahColor.alert)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 6)
+            }
+            Label(info.dosageForm.usageGuidance, systemImage: "lightbulb.fill")
+                .font(.footnote)
+                .foregroundStyle(JorahColor.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 6)
+
             PrimaryButton(title: "تأكيد إعادة التعبئة", symbolName: "arrow.clockwise", tint: JorahColor.success, height: 48) {
                 onRefill()
             }
@@ -603,7 +619,7 @@ private struct RefillWindow: View {
             VStack(spacing: JorahMetrics.cardSpacing) {
                 FormCard(title: LocalizedStringKey(info.name), symbolName: "shippingbox.fill", tint: JorahColor.success) {
                     Stepper(value: $packageSize, in: 1...365) {
-                        FormLabel(symbolName: "cube.box", title: "حبات العلبة الكاملة", value: packageSize)
+                        FormLabel(symbolName: "cube.box", title: "سعة العبوة الكاملة (\(info.dosageForm.packageUnit))", value: packageSize)
                     }
                     .frame(minHeight: JorahMetrics.minTouchTarget)
                     FormDivider()
@@ -639,8 +655,11 @@ private struct RefillWindow: View {
         var updated = info
         updated.packageSize = packageSize
         updated.remainingCount = min(remaining, packageSize)
+        // عبوة جديدة ممتلئة تعني فتحاً جديداً للقطرة؛ يبدأ عدّاد الـ٢٨ يوماً من جديد.
+        if updated.dosageForm.expiryAfterOpeningDays != nil, remaining >= packageSize { updated.openedAt = .now }
         onSave(updated)
     }
+
 }
 
 private struct FormLabel: View {

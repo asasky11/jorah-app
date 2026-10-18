@@ -23,7 +23,6 @@ struct OnboardingView: View {
                     }
                 }
                 .tabViewStyle(.page(indexDisplayMode: .never))
-                .animation(.spring(duration: 0.4), value: pageIndex)
 
                 VStack(spacing: 20) {
                     PageDots(count: pages.count, current: pageIndex)
@@ -35,9 +34,7 @@ struct OnboardingView: View {
                         if isLastPage {
                             onFinish()
                         } else {
-                            withAnimation(.spring(duration: 0.4)) {
-                                pageIndex += 1
-                            }
+                            pageIndex += 1
                         }
                     }
                 }

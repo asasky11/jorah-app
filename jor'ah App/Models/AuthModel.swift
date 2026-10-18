@@ -124,7 +124,7 @@ final class AuthModel {
             let localAccount = Account(
                 userID: credential.user,
                 displayName: name,
-                email: credential.email ?? account?.email,
+                email: (credential.email?.isEmpty == false ? credential.email : nil) ?? account?.email,
                 provider: .apple
             )
             save(localAccount)
@@ -157,7 +157,9 @@ final class AuthModel {
                 let result = try await Auth.auth().signIn(with: firebaseCredential)
                 var cloudAccount = baseAccount
                 cloudAccount.firebaseUID = result.user.uid
-                if cloudAccount.email == nil { cloudAccount.email = result.user.email }
+                // Apple لا يُرسل البريد إلا في أول تفويض؛ Firebase يحتفظ به بعدها على حساب هذا
+                // المعرّف، فنستعيده منه إن غاب محلياً (مثلاً بعد حذف التطبيق وإعادة تثبيته).
+                if cloudAccount.email?.isEmpty != false { cloudAccount.email = result.user.email }
                 save(cloudAccount)
                 if result.additionalUserInfo?.isNewUser == true { pendingWelcome = true }
             } catch {
@@ -200,7 +202,11 @@ final class AuthModel {
                 }
                 let credential = GoogleAuthProvider.credential(withIDToken: idToken, accessToken: result.user.accessToken.tokenString)
                 let authResult = try await Auth.auth().signIn(with: credential)
-                let name = result.user.profile?.name ?? authResult.user.displayName ?? "مستخدم جرعة"
+                let googleName = result.user.profile?.name
+                let firebaseName = authResult.user.displayName
+                let name = (googleName?.isEmpty == false ? googleName : nil)
+                    ?? (firebaseName?.isEmpty == false ? firebaseName : nil)
+                    ?? "مستخدم جرعة"
                 save(Account(
                     userID: "google:\(authResult.user.uid)",
                     displayName: name,
@@ -335,6 +341,12 @@ final class AuthModel {
     }
 
     private func save(_ newAccount: Account) {
+        var newAccount = newAccount
+        // بعض مزوّدي الدخول (خاصة Google) قد يعيدون اسماً فارغاً وليس nil، فلا يلتقطه `??`؛
+        // هذا الحارس يمنع ظهور الاسم فارغاً تماماً في كل شاشة تعرضه.
+        if newAccount.displayName.trimmingCharacters(in: .whitespaces).isEmpty {
+            newAccount.displayName = "مستخدم جرعة"
+        }
         account = newAccount
         if let data = try? JSONEncoder().encode(newAccount) {
             defaults.set(data, forKey: storageKey)
