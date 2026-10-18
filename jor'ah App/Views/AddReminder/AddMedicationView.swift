@@ -26,6 +26,10 @@ struct AddMedicationView: View {
     @State private var doseAmount: Double = 1
     @State private var dropSite: DropSite = .bothEyes
     @State private var packageSize = 30
+    /// المتبقي فعلاً الآن (قد يكون المستخدم تناول جزءاً من العبوة قبل البدء بالتطبيق).
+    @State private var remainingNow = 30
+    @State private var hasUsedSome = false
+
     @State private var pillShape: PillShape = .round
     @State private var pillColor: PillColor = .white
     // الخطوة ٣: المرات
@@ -75,11 +79,13 @@ struct AddMedicationView: View {
     private var doseMinutes: [Int] { doseTimes.map { DailyRoutine.minutes(of: $0) } }
     private var spacingIssue: (message: String, suggested: [SuggestedDoseTime])? { ScheduleAdvisor.spacingIssue(name: trimmedName, minutes: doseMinutes) }
     private var inventory: InventoryStatus {
-        InventoryStatus.compute(form: form, initialStock: packageSize, doseAmount: doseAmount, dosesPerDay: dosesPerDay, durationDays: isOngoing ? nil : durationDays)
+        InventoryStatus.compute(form: form, initialStock: effectiveStock, doseAmount: doseAmount, dosesPerDay: dosesPerDay, durationDays: isOngoing ? nil : durationDays)
     }
+    /// المخزون الفعلي الذي تُبنى عليه الجدولة: المتبقي الآن إن استُهلك جزء، وإلا العبوة كاملة.
+    private var effectiveStock: Int { hasUsedSome ? min(remainingNow, packageSize) : packageSize }
     /// عدد الجرعات التي تغطيها العبوة فعلاً.
     private var dosesCoveredByStock: Int? {
-        form.tracksQuantity ? Int((Double(packageSize) / max(0.25, doseAmount)).rounded(.down)) : nil
+        form.tracksQuantity ? Int((Double(effectiveStock) / max(0.25, doseAmount)).rounded(.down)) : nil
     }
     /// عدد الجرعات التي ستُجدول الآن: المدة (أو أسبوعان) بحدّ ما يغطيه المخزون.
     private var scheduledDoseCount: Int {
@@ -96,7 +102,7 @@ struct AddMedicationView: View {
     private var canAdvance: Bool {
         switch step {
         case 1: return !trimmedName.isEmpty
-        case 2: return packageSize > 0 && doseAmount > 0
+        case 2: return packageSize > 0 && doseAmount > 0 && (!hasUsedSome || remainingNow <= packageSize)
         case 3: return dosesPerDay >= 1
         case 4: return !doseTimes.isEmpty && (repeatOption != .weekdays || !selectedWeekdays.isEmpty) && (isOngoing || durationDays >= 1)
         default: return analysis?.duplicate == nil
@@ -287,6 +293,9 @@ struct AddMedicationView: View {
                                 form = option
                                 doseAmount = option.defaultDoseAmount
                                 packageSize = option.defaultPackageSize
+                                remainingNow = option.defaultPackageSize
+                                hasUsedSome = false
+
                             }
                         } label: {
                             VStack(spacing: 6) {
@@ -366,7 +375,43 @@ struct AddMedicationView: View {
                     }
                 }
                 .frame(minHeight: JorahMetrics.minTouchTarget)
+                .onChange(of: packageSize) { if !hasUsedSome || remainingNow > packageSize { remainingNow = packageSize } }
+                if form.tracksQuantity {
+                    FormDivider()
+                    Toggle(isOn: $hasUsedSome) {
+                        Label("بدأت الدواء قبل التطبيق؟ (استُهلك جزء من العبوة)", systemImage: "minus.circle")
+                            .font(.subheadline)
+                            .foregroundStyle(JorahColor.textPrimary)
+                    }
+                    .tint(JorahColor.warning)
+                    .frame(minHeight: JorahMetrics.minTouchTarget)
+                    .onChange(of: hasUsedSome) { if !hasUsedSome { remainingNow = packageSize } }
+                    if hasUsedSome {
+                        Stepper(value: $remainingNow, in: 0...packageSize, step: form == .syrup ? 5 : 1) {
+                            HStack(spacing: 10) {
+                                Image(systemName: "number")
+                                    .foregroundStyle(JorahColor.textSecondary)
+                                    .frame(width: 24)
+                                Text("المتبقي الآن فعلاً")
+                                    .font(.subheadline)
+                                    .foregroundStyle(JorahColor.textPrimary)
+                                Spacer()
+                                Text("\(remainingNow) \(form.packageUnit)")
+                                    .font(.body.weight(.bold))
+                                    .monospacedDigit()
+                                    .foregroundStyle(remainingNow == 0 ? JorahColor.alert : JorahColor.warning)
+                            }
+                        }
+                        .frame(minHeight: JorahMetrics.minTouchTarget)
+                        Text("مثال: شريط فيه ١٠ حبات تناولت منه ٤ قبل البدء، فالمتبقي ٦. الجدول والتنبيهات تُبنى على المتبقي لا على سعة العبوة.")
+                            .font(.footnote)
+                            .foregroundStyle(JorahColor.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .transition(.opacity.combined(with: .move(edge: .top)))
+                    }
+                }
                 if let days = form.expiryAfterOpeningDays {
+
                     Label("تُتلف العبوة بعد \(days) يوماً من فتحها حتى لو تبقى فيها سائل؛ سنذكّرك بذلك.", systemImage: "calendar.badge.exclamationmark")
                         .font(.footnote)
                         .foregroundStyle(JorahColor.warning)
@@ -559,7 +604,11 @@ struct AddMedicationView: View {
                     .fixedSize(horizontal: false, vertical: true)
                 if let covered = dosesCoveredByStock {
                     FormDivider()
-                    SummaryRow(symbolName: "number.square", title: "الجرعات التي تغطيها العبوة", value: "\(covered) جرعة")
+                    if hasUsedSome {
+                        SummaryRow(symbolName: "shippingbox", title: "المتبقي الآن من العبوة", value: "\(effectiveStock) من \(packageSize) \(form.packageUnit)")
+                    }
+                    SummaryRow(symbolName: "number.square", title: "الجرعات التي يغطيها المتبقي", value: "\(covered) جرعة")
+
                     SummaryRow(symbolName: "calendar.badge.checkmark", title: "ستُجدول الآن", value: "\(scheduledDoseCount) جرعة")
                     Text("لن تُجدول جرعات بلا دواء يغطيها. سنذكّرك قبل النفاد بيومين (أو عند بقاء ٣ جرعات) لإعادة الصرف، وبعد التعبئة يستكمل الجدول تلقائياً.")
                         .font(.footnote)
@@ -700,7 +749,7 @@ struct AddMedicationView: View {
             color: pillColor,
             instruction: instruction,
             packageSize: packageSize,
-            remainingCount: packageSize,
+            remainingCount: effectiveStock,
             lowStockThreshold: max(1, Int((doseAmount * 3).rounded(.up))),
             isCritical: isCritical,
             courseEndDate: courseEndDate,
