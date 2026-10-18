@@ -25,6 +25,10 @@ struct CaregiverSyncView: View {
     @State private var editingCaregiver: Caregiver?
     @State private var isAddingCaregiver = false
     @State private var isJoiningPatient = false
+    /// الربط العكسي: الشريك يعرض رمزه، والمريض يمسح رمز قريبه.
+    @State private var isShowingMyCode = false
+    @State private var isScanningCaregiverCode = false
+
     /// الرمز لا يعمل على هاتف القريب دون حساب سحابي للمريض؛ يُنبَّه قبل عرضه.
     @State private var isShowingSignInRequired = false
     @State private var inviteError: String?
@@ -39,8 +43,10 @@ struct CaregiverSyncView: View {
 
                     InviteCard(
                         onShowCode: { showInvite(role: .viewOnly) },
-                        onAddManually: { isAddingCaregiver = true }
+                        onAddManually: { isAddingCaregiver = true },
+                        onScanCaregiverCode: cloudUID == nil ? nil : { isScanningCaregiverCode = true }
                     )
+
 
                     LocationSharingCard(
                         isEnabled: isLocationSharingEnabled,
@@ -52,8 +58,10 @@ struct CaregiverSyncView: View {
 
                     FollowPatientCard(
                         patients: patientLink?.patients ?? [],
-                        onJoin: { isJoiningPatient = true }
+                        onJoin: { isJoiningPatient = true },
+                        onShowMyCode: cloudUID == nil ? nil : { isShowingMyCode = true }
                     )
+
 
                     PartnersSection(caregivers: model.caregivers) { caregiver in
                         editingCaregiver = caregiver
@@ -125,7 +133,34 @@ struct CaregiverSyncView: View {
                 onDismiss: { editingCaregiver = nil }
             )
         }
+        .centeredModal(isPresented: $isShowingMyCode) {
+            CaregiverCodeWindow(
+                caregiverUID: cloudUID,
+                caregiverName: patientName,
+                onLinked: { patient in patientLink?.link(patient) },
+                onDismiss: { isShowingMyCode = false }
+            )
+        }
+        .centeredModal(isPresented: $isScanningCaregiverCode) {
+            ScanCaregiverCodeWindow(
+                patientUID: cloudUID,
+                patientName: patientName,
+                onAccepted: { accepted in
+                    // يُضاف الشريك نشطاً فوراً؛ إن كان موجوداً بالاسم تُحدَّث بطاقته بمعرّفه السحابي.
+                    if let existing = model.caregivers.first(where: { $0.followerUID == accepted.caregiverUID || $0.name == accepted.caregiverName }) {
+                        var updated = existing
+                        updated.followerUID = accepted.caregiverUID
+                        updated.status = .active
+                        model.update(updated)
+                    } else {
+                        model.add(Caregiver(name: accepted.caregiverName, relation: .relative, status: .active, followerUID: accepted.caregiverUID))
+                    }
+                },
+                onDismiss: { isScanningCaregiverCode = false }
+            )
+        }
         .centeredModal(isPresented: $isJoiningPatient) {
+
             JoinPatientWindow(
                 followerUID: cloudUID,
                 followerName: patientName,
@@ -235,6 +270,9 @@ private struct LocationSharingCard: View {
 private struct FollowPatientCard: View {
     let patients: [LinkedPatient]
     let onJoin: () -> Void
+    /// الربط العكسي: عرض رمز الشريك ليمسحه المريض.
+    var onShowMyCode: (() -> Void)? = nil
+
 
     var body: some View {
         FormCard(title: "متابعة مريض", symbolName: "figure.walk.motion", tint: JorahColor.appointment) {
@@ -281,9 +319,21 @@ private struct FollowPatientCard: View {
             ) {
                 onJoin()
             }
+            if let onShowMyCode {
+                Button(action: onShowMyCode) {
+                    Label("أو اعرض رمزي ليمسحه المريض", systemImage: "qrcode")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(JorahColor.appointment)
+                        .frame(maxWidth: .infinity)
+                        .frame(minHeight: JorahMetrics.minTouchTarget)
+                }
+                .buttonStyle(.pressable)
+                .padding(.top, 4)
+            }
         }
     }
 }
+
 
 // MARK: - حالة المزامنة
 
@@ -324,6 +374,9 @@ private struct SyncStatusCard: View {
 private struct InviteCard: View {
     let onShowCode: () -> Void
     let onAddManually: () -> Void
+    /// الربط العكسي: المريض يمسح رمز قريبه بدل أن يعرض رمزه.
+    var onScanCaregiverCode: (() -> Void)? = nil
+
 
     var body: some View {
         FormCard(title: "دعوة قريب", symbolName: "link.badge.plus", tint: JorahColor.tint) {
@@ -353,6 +406,18 @@ private struct InviteCard: View {
                 }
                 .buttonStyle(.pressable)
             }
+            if let onScanCaregiverCode {
+                Button(action: onScanCaregiverCode) {
+                    Label("أو امسح رمز القريب من هاتفه", systemImage: "qrcode.viewfinder")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(JorahColor.appointment)
+                        .frame(maxWidth: .infinity)
+                        .frame(minHeight: JorahMetrics.minTouchTarget)
+                }
+                .buttonStyle(.pressable)
+                .padding(.top, 4)
+            }
+
         }
     }
 }

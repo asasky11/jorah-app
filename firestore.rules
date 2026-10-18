@@ -18,7 +18,21 @@ rules_version = '2';
 // one caregiver consumes it atomically with their follower record so competing
 // acceptances cannot both establish a relationship.
 //
+// Collection: caregiverInvites
+// Document ID: 256-bit base64url token generated on the CAREGIVER's phone (reverse pairing).
+// Fields:
+//   - caregiverUID: string (required, immutable, must equal the creator's uid)
+//   - caregiverName: string (required, 1–80 chars)
+//   - createdAt: timestamp (required, not in the future)
+//   - expiresAt: timestamp (required, in the future, at most 15 minutes ahead)
+//   - redeemedBy: string (set atomically by the PATIENT who scanned the code = patient uid)
+//   - patientName: string (set by the patient on redemption, 1–80 chars)
+// Access: the caregiver shows this token as a QR; the patient scans it and, in one transaction,
+//   creates users/{patientUID}/followers/{caregiverUID} and marks the token redeemed. The caregiver's
+//   phone listens to the token document to learn the patient's uid and name. Listing never allowed.
+//
 // Collection: partnerInvites
+
 // Document ID: the invitee's email address, lowercased and trimmed (≤ 254 chars)
 // Fields:
 //   - patientUID: string (required, immutable, must equal the creator's uid)
@@ -301,7 +315,56 @@ service cloud.firestore {
         && data.expiresAt <= request.time + duration.value(15, 'm');
     }
 
+    function isValidCaregiverInvite(data, code) {
+      return hasOnlyAllowedFields(['caregiverUID', 'caregiverName', 'createdAt', 'expiresAt'])
+        && hasRequiredFields(['caregiverUID', 'caregiverName', 'createdAt', 'expiresAt'])
+        && isValidCode(code)
+        && data.caregiverUID == request.auth.uid
+        && isValidName(data.caregiverName)
+        && isNotFuture(data.createdAt)
+        && data.expiresAt is timestamp
+        && data.expiresAt > request.time
+        && data.expiresAt <= request.time + duration.value(15, 'm');
+    }
+
+    // The patient redeems a caregiver token: only redeemedBy (= patient uid) and patientName change,
+    // the follower document under the patient must be created in the same transaction.
+    function isValidCaregiverInviteRedemption(code) {
+      let followerPath = /databases/$(database)/documents/users/$(request.auth.uid)/followers/$(resource.data.caregiverUID);
+      return isAuthenticated()
+        && isValidCode(code)
+        && resource.data.caregiverUID != request.auth.uid
+        && resource.data.expiresAt > request.time
+        && !('redeemedBy' in resource.data)
+        && request.resource.data.keys().hasOnly(['caregiverUID', 'caregiverName', 'createdAt', 'expiresAt', 'redeemedBy', 'patientName'])
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['redeemedBy', 'patientName'])
+        && request.resource.data.redeemedBy == request.auth.uid
+        && isValidName(request.resource.data.patientName)
+        && existsAfter(followerPath);
+    }
+
+    // A follower document created by the PATIENT after scanning the caregiver's token.
+    function caregiverInviteGrantsAccess(code, followerUID) {
+      let invite = getAfter(/databases/$(database)/documents/caregiverInvites/$(code)).data;
+      return invite.caregiverUID == followerUID
+        && invite.expiresAt > request.time
+        && invite.redeemedBy == request.auth.uid;
+    }
+
+    function isValidOwnerCreatedFollower(data, uid, followerUID) {
+      return isOwner(uid)
+        && followerUID != uid
+        && hasOnlyAllowedFields(['code', 'name', 'joinedAt', 'role'])
+        && hasRequiredFields(['code', 'name', 'joinedAt'])
+        && isValidCode(data.code)
+        && isValidName(data.name)
+        && (!('role' in data) || isValidCaregiverRole(data.role))
+        && data.joinedAt == request.time
+        && caregiverInviteGrantsAccess(data.code, followerUID);
+    }
+
     function isValidPartnerInvite(data, contactKey) {
+
       return hasOnlyAllowedFields(['patientUID', 'patientName', 'code', 'relation', 'createdAt', 'expiresAt', 'role'])
         && hasRequiredFields(['patientUID', 'patientName', 'code', 'relation', 'createdAt', 'expiresAt'])
         && isValidEmail(contactKey)
@@ -564,8 +627,21 @@ service cloud.firestore {
     }
 
     // ===============================================================
+    // caregiverInvites/{code}  (reverse pairing: caregiver shows, patient scans)
+    // ===============================================================
+
+    match /caregiverInvites/{code} {
+      allow get: if isAuthenticated();
+      allow list: if false;
+      allow create: if isAuthenticated() && isValidCaregiverInvite(request.resource.data, code);
+      allow update: if isAuthenticated() && isValidCaregiverInviteRedemption(code);
+      allow delete: if isAuthenticated() && resource.data.caregiverUID == request.auth.uid;
+    }
+
+    // ===============================================================
     // partnerInvites/{contactKey}
     // ===============================================================
+
 
     match /partnerInvites/{contactKey} {
       // Only the addressed person (by sign-in email) or the inviting patient can read it.
@@ -648,11 +724,13 @@ service cloud.firestore {
       // (see isValidPatientNotificationsUpdate) without touching the caregiver's identity fields.
       match /followers/{followerUID} {
         allow read: if isOwner(uid) || (isAuthenticated() && request.auth.uid == followerUID);
-        allow create: if isAuthenticated()
-          && request.auth.uid == followerUID
-          && followerUID != uid
-          && hasOnlyAllowedFields(['code', 'name', 'joinedAt', 'email', 'role'])
-          && isValidFollower(request.resource.data, uid);
+        allow create: if (isAuthenticated()
+            && request.auth.uid == followerUID
+            && followerUID != uid
+            && hasOnlyAllowedFields(['code', 'name', 'joinedAt', 'email', 'role'])
+            && isValidFollower(request.resource.data, uid))
+          || isValidOwnerCreatedFollower(request.resource.data, uid, followerUID);
+
         allow update: if (isAuthenticated()
             && request.auth.uid == followerUID
             && followerUID != uid

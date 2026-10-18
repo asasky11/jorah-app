@@ -341,7 +341,117 @@ final class LocationShareService {
         #endif
     }
 
+    // MARK: - الربط العكسي: الشريك يعرض الرمز والمريض يمسحه
+
+    /// نتيجة قبول المريض لرمز الشريك.
+    struct AcceptedCaregiver: Equatable {
+        let caregiverUID: String
+        let caregiverName: String
+    }
+
+    /// يسجّل رمز الشريك في `caregiverInvites/{code}` ليعرضه كـ QR يمسحه المريض.
+    func registerCaregiverInvite(_ invite: InviteCode, caregiverUID: String, caregiverName: String) async throws {
+        guard isAvailable else { throw LinkError.unavailable }
+        #if canImport(FirebaseFirestore)
+        let trimmedName = String(caregiverName.trimmingCharacters(in: .whitespacesAndNewlines).prefix(80))
+        try await Firestore.firestore()
+            .document("caregiverInvites/\(invite.code)")
+            .setData([
+                "caregiverUID": caregiverUID,
+                "caregiverName": trimmedName.isEmpty ? "شريك رعاية" : trimmedName,
+                "expiresAt": invite.expiresAt,
+                "createdAt": invite.createdAt
+            ])
+        #endif
+    }
+
+    /// تدفق لحظي على رمز الشريك: يعيد المريض الذي مسحه فور قبوله (معرّفه واسمه).
+    func caregiverInviteRedemptionUpdates(code: String) -> AsyncStream<(patientUID: String, patientName: String)?> {
+        AsyncStream { continuation in
+            #if canImport(FirebaseFirestore)
+            let listener = Firestore.firestore().document("caregiverInvites/\(code)").addSnapshotListener { snapshot, _ in
+                guard let data = snapshot?.data(), let patientUID = data["redeemedBy"] as? String else {
+                    continuation.yield(nil)
+                    return
+                }
+                continuation.yield((patientUID, data["patientName"] as? String ?? "المريض"))
+            }
+            continuation.onTermination = { _ in listener.remove() }
+            #else
+            continuation.yield(nil)
+            continuation.finish()
+            #endif
+        }
+    }
+
+    /// المريض يمسح رمز الشريك: يُنشئ مستند المتابع تحت حسابه ويعلّم الرمز مستخدماً في معاملة واحدة.
+    func acceptCaregiverInvite(code rawCode: String, patientUID: String?, patientName: String) async throws -> AcceptedCaregiver {
+        guard isAvailable else { throw LinkError.unavailable }
+        guard let patientUID else { throw LinkError.notSignedIn }
+        guard let code = InviteCode.code(fromScanned: rawCode) else { throw LinkError.notFound }
+        #if canImport(FirebaseFirestore)
+        let db = Firestore.firestore()
+        let inviteRef = db.document("caregiverInvites/\(code)")
+        let trimmedPatient = String(patientName.trimmingCharacters(in: .whitespacesAndNewlines).prefix(80))
+        let safePatientName = trimmedPatient.isEmpty ? "المريض" : trimmedPatient
+        var accepted: AcceptedCaregiver?
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            db.runTransaction({ transaction, errorPointer -> Any? in
+                do {
+                    let snapshot = try transaction.getDocument(inviteRef)
+                    guard let data = snapshot.data(), let caregiverUID = data["caregiverUID"] as? String else {
+                        errorPointer?.pointee = LinkError.notFound as NSError
+                        return nil
+                    }
+                    guard caregiverUID != patientUID else {
+                        errorPointer?.pointee = LinkError.ownCode as NSError
+                        return nil
+                    }
+                    guard let expiresAt = (data["expiresAt"] as? Timestamp)?.dateValue(), expiresAt > .now else {
+                        errorPointer?.pointee = LinkError.expired as NSError
+                        return nil
+                    }
+                    if let redeemedBy = data["redeemedBy"] as? String, redeemedBy != patientUID {
+                        errorPointer?.pointee = LinkError.alreadyUsed as NSError
+                        return nil
+                    }
+                    let caregiverName = data["caregiverName"] as? String ?? "شريك رعاية"
+                    let followerRef = db.document("users/\(patientUID)/followers/\(caregiverUID)")
+                    transaction.setData([
+                        "code": code,
+                        "name": caregiverName,
+                        "role": CaregiverRole.viewOnly.rawValue,
+                        "joinedAt": FieldValue.serverTimestamp()
+                    ], forDocument: followerRef)
+                    transaction.updateData(["redeemedBy": patientUID, "patientName": safePatientName], forDocument: inviteRef)
+                    accepted = AcceptedCaregiver(caregiverUID: caregiverUID, caregiverName: caregiverName)
+                    return nil
+                } catch {
+                    errorPointer?.pointee = error as NSError
+                    return nil
+                }
+            }, completion: { _, error in
+                if let error {
+                    let nsError = error as NSError
+                    if nsError.domain == FirestoreErrorDomain, nsError.code == FirestoreErrorCode.permissionDenied.rawValue {
+                        continuation.resume(throwing: LinkError.denied)
+                    } else {
+                        continuation.resume(throwing: error)
+                    }
+                } else {
+                    continuation.resume()
+                }
+            })
+        }
+        guard let accepted else { throw LinkError.notFound }
+        return accepted
+        #else
+        throw LinkError.unavailable
+        #endif
+    }
+
     // MARK: - الدعوات الموجّهة بالبريد
+
 
     /// مفتاح الدعوة الموجّهة: البريد بحروف صغيرة. أرقام الجوال لا تصلح لأن حساب الشريك لا يعرف رقم صاحبه.
     static func partnerInviteKey(for contact: String) -> String? {
