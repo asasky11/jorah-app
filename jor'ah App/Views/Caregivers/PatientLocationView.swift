@@ -35,6 +35,9 @@ struct PatientLocationView: View {
     @Environment(\.openInMaps) private var openInMaps
 
     @State private var location: SharedLocation?
+    /// منزل المريض المثبّت (مركز النطاق الآمن) كما حدده من هاتفه؛ لا يتحرك مع تنقّله.
+    @State private var zone: SharedZone?
+
     /// أوقف المريض مشاركة موقعه من جهازه.
     @State private var isSharingPaused = false
     @State private var alerts: [LocationAlert] = []
@@ -48,7 +51,10 @@ struct PatientLocationView: View {
             ScrollView {
                 VStack(spacing: JorahMetrics.cardSpacing) {
                     // ١) الموقع الحي والنطاق الآمن: الخريطة، الحالة، الحركة والبطارية.
-                    PatientMap(location: location, isSharingPaused: isSharingPaused, patientName: patient.name, cameraPosition: $cameraPosition)
+                    PatientMap(location: location, zone: zone, isSharingPaused: isSharingPaused, patientName: patient.name, cameraPosition: $cameraPosition)
+
+                    HomePinStatusRow(patientName: patient.name, zone: zone, location: location)
+
 
                     StatusCard(patientName: patient.name, location: location, isSharingPaused: isSharingPaused, isAvailable: share?.isAvailable ?? false)
 
@@ -146,9 +152,25 @@ struct PatientLocationView: View {
             for await update in share.locationUpdates(patientUID: patient.uid) {
                 let isFirst = location == nil
                 location = update
+                // الكاميرا لا تلاحق كل تحديث حتى لا يبدو كل موقع كأنه المنزل؛ تُضبط أول مرة وعند الطوارئ فقط،
+                // ودائماً بحيث يبقى المنزل المثبّت ظاهراً مع المريض.
                 if let update, isFirst || update.isOutsideSafeZone {
                     withAnimation(.spring(duration: 0.4)) {
-                        cameraPosition = .region(MKCoordinateRegion(center: update.point.coordinate, latitudinalMeters: 800, longitudinalMeters: 800))
+                        cameraPosition = .region(Self.region(including: zone?.center ?? update.point, and: update.point, minimumMeters: max(800, (zone?.redRadius ?? 0) * 2.4)))
+                    }
+                }
+
+            }
+        }
+        // منزل المريض المثبّت من النطاق الآمن؛ الخريطة تُمركز أول مرة لتشمل المنزل والمريض معاً.
+        .task(id: patient.uid) {
+            guard let share else { return }
+            for await update in share.zoneUpdates(patientUID: patient.uid) {
+                let isFirst = zone == nil
+                zone = update
+                if isFirst, let update {
+                    withAnimation(.spring(duration: 0.4)) {
+                        cameraPosition = .region(Self.region(including: update.center, and: location?.point, minimumMeters: update.redRadius * 2.4))
                     }
                 }
             }
@@ -156,6 +178,7 @@ struct PatientLocationView: View {
         .task(id: patient.uid) {
             guard let share else { return }
             for await isSharing in share.sharingStatusUpdates(patientUID: patient.uid) {
+
                 withAnimation(.spring(duration: 0.3)) { isSharingPaused = isSharing == false }
             }
         }
@@ -190,7 +213,19 @@ struct PatientLocationView: View {
 }
 
 extension PatientLocationView {
+    /// منطقة خريطة تشمل نقطتين (المنزل والمريض) بهامش، ولا تقل عن حد أدنى بالأمتار.
+    static func region(including first: GeoPoint, and second: GeoPoint?, minimumMeters: Double) -> MKCoordinateRegion {
+        guard let second else {
+            return MKCoordinateRegion(center: first.coordinate, latitudinalMeters: minimumMeters, longitudinalMeters: minimumMeters)
+        }
+        let center = CLLocationCoordinate2D(latitude: (first.latitude + second.latitude) / 2, longitude: (first.longitude + second.longitude) / 2)
+        let distance = first.location.distance(from: second.location)
+        let span = max(minimumMeters, distance * 2.6)
+        return MKCoordinateRegion(center: center, latitudinalMeters: span, longitudinalMeters: span)
+    }
+
     /// يعلن للعائلة أن هذا الشريك سيرافق المريض في الموعد.
+
     private func claim(_ appointment: ReminderItem, with composer: CareFeedComposer) {
         let base = composer.makeEvent(kind: .appointmentClaim)
         let event = CareFeedEvent(id: base.id, kind: .appointmentClaim, authorUID: base.authorUID, authorName: base.authorName, itemID: appointment.id, itemTitle: appointment.title)
@@ -204,6 +239,8 @@ extension PatientLocationView {
 
 private struct PatientMap: View {
     let location: SharedLocation?
+    /// المنزل المثبّت وطوقاه الأخضر والأحمر؛ ثابتان على الخريطة مهما تنقّل المريض.
+    var zone: SharedZone? = nil
     let isSharingPaused: Bool
     let patientName: String
     @Binding var cameraPosition: MapCameraPosition
@@ -211,7 +248,25 @@ private struct PatientMap: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Map(position: $cameraPosition) {
+                if let zone {
+                    MapCircle(center: zone.center.coordinate, radius: zone.redRadius)
+                        .foregroundStyle(JorahColor.alert.opacity(0.06))
+                        .stroke(JorahColor.alert.opacity(0.45), style: StrokeStyle(lineWidth: 1.5, dash: [6, 4]))
+                    MapCircle(center: zone.center.coordinate, radius: zone.greenRadius)
+                        .foregroundStyle(JorahColor.success.opacity(0.12))
+                        .stroke(JorahColor.success.opacity(0.7), lineWidth: 2)
+                    Annotation("منزل \(patientName)", coordinate: zone.center.coordinate, anchor: .bottom) {
+                        Image(systemName: "house.fill")
+                            .font(.headline)
+                            .foregroundStyle(.white)
+                            .frame(width: 36, height: 36)
+                            .background(JorahColor.primary, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(.white, lineWidth: 2))
+                            .shadow(radius: 4, y: 2)
+                    }
+                }
                 if let location {
+
                     let tint = location.isOutsideSafeZone ? JorahColor.alert : JorahColor.success
                     if location.accuracy > 0 {
                         MapCircle(center: location.point.coordinate, radius: location.accuracy)
@@ -733,5 +788,52 @@ private struct EventsTimelineCard: View {
         case .caution: "ابتعد \(alert.patientName) قليلاً عن المنزل"
         case .emergency: "🚨 \(alert.patientName) خارج النطاق بمفرده" + (alert.reason.map { " · \($0)" } ?? "")
         }
+    }
+}
+
+/// سطر تحت الخريطة يوضح أن المنزل مثبّت من هاتف المريض وكم يبعد عنه الآن، أو أنه لم يُحدَّد بعد.
+private struct HomePinStatusRow: View {
+    let patientName: String
+    let zone: SharedZone?
+    let location: SharedLocation?
+
+    private var distanceText: String? {
+        guard let zone, let location else { return nil }
+        let meters = zone.center.location.distance(from: location.point.location)
+        let measurement = Measurement(value: meters, unit: UnitLength.meters)
+        let display = meters >= 1000 ? measurement.converted(to: .kilometers) : measurement
+        return display.formatted(.measurement(width: .wide, usage: .asProvided, numberFormatStyle: .number.precision(.fractionLength(0...1))).locale(Locale(identifier: "ar")))
+    }
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: zone == nil ? "house.slash" : "house.fill")
+                .font(.body)
+                .foregroundStyle(zone == nil ? JorahColor.warning : JorahColor.primary)
+                .frame(width: 24)
+            VStack(alignment: .leading, spacing: 2) {
+                if zone != nil {
+                    Text("منزل \(patientName) مثبّت على الخريطة")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(JorahColor.textPrimary)
+                    Text(distanceText.map { "يبعد عنه الآن \($0). المنزل لا يتغير بتنقّله؛ يُعدَّل فقط من إعدادات النطاق الآمن على هاتفه." }
+                         ?? "المنزل لا يتغير بتنقّله؛ يُعدَّل فقط من إعدادات النطاق الآمن على هاتفه.")
+                        .font(.caption)
+                        .foregroundStyle(JorahColor.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    Text("لم يُحدَّد منزل \(patientName) بعد")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(JorahColor.textPrimary)
+                    Text("ثبّت موقع المنزل من هاتفه: ملفي ← النطاق الآمن ← «استخدام موقعي الحالي» وهو في البيت. بعدها يظهر المنزل ثابتاً هنا مع طوقي الأمان.")
+                        .font(.caption)
+                        .foregroundStyle(JorahColor.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(JorahMetrics.cardPadding)
+        .glassCard()
     }
 }
