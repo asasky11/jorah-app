@@ -18,6 +18,12 @@ struct PatientDailyStatus: Equatable {
     let endingCourses: [EndingMedicationCourse]
     let isAlzheimerModeEnabled: Bool
     let snapshotUpdatedAt: Date
+    let lastMood: String?
+    let lastPainLevel: Int?
+    let lastPainZone: String?
+    let lastCheckInAt: Date?
+    let refillAlerts: [String]
+
 
     /// بعد هذه المدة من وقت الجرعة دون تأكيد تُعدّ متأخرة ويُنبَّه شريك الرعاية.
     static let lateThresholdMinutes = 30
@@ -38,7 +44,13 @@ struct PatientDailyStatus: Equatable {
         endingCourses = summary.endingCourses
         isAlzheimerModeEnabled = summary.isAlzheimerModeEnabled
         snapshotUpdatedAt = summary.updatedAt
+        lastMood = summary.lastMood
+        lastPainLevel = summary.lastPainLevel
+        lastPainZone = summary.lastPainZone
+        lastCheckInAt = summary.lastCheckInAt
+        refillAlerts = summary.refillAlerts ?? []
     }
+
 
     /// توافق مع الاستدعاءات القديمة التي تملك اللقطة الكاملة (المعاينات والفحوص).
     init(snapshot: CloudSnapshot, now: Date = .now, calendar: Calendar = .current) {
@@ -185,6 +197,50 @@ struct PatientCareStatusCard: View {
             StatTile(value: status.nextDose.map { $0.time.formatted(Date.FormatStyle(date: .omitted, time: .shortened).locale(arabic)) } ?? "—", title: "الجرعة التالية", tint: JorahColor.appointment)
         }
         .padding(.vertical, 4)
+
+        // المزاج ومستوى الألم من البطاقة اليومية على هاتف المريض.
+        HStack(spacing: 10) {
+            StatTile(value: status.lastMood ?? "—", title: "المزاج اليوم", tint: JorahColor.warning)
+            StatTile(
+                value: status.lastPainLevel.map { "\($0)/١٠" } ?? "٠/١٠",
+                title: status.lastPainZone.map { "ألم: \($0)" } ?? "مستوى الألم",
+                tint: (status.lastPainLevel ?? 0) >= 7 ? JorahColor.alert : ((status.lastPainLevel ?? 0) >= 4 ? JorahColor.warning : JorahColor.success)
+            )
+        }
+        .padding(.bottom, 4)
+
+        // تنبيه كهرماني استباقي عند قرب نفاد أي دواء، مع زر طلب إعادة الصرف.
+        if !status.refillAlerts.isEmpty {
+            FormDivider()
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: "shippingbox.fill")
+                    .foregroundStyle(JorahColor.warning)
+                    .frame(width: 24)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("يقترب نفاد: \(status.refillAlerts.joined(separator: "، "))")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(JorahColor.textPrimary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text("اطلب إعادة الصرف قبل أن تنفد الجرعات.")
+                        .font(.caption)
+                        .foregroundStyle(JorahColor.textSecondary)
+                    if let url = URL(string: "https://ul.wasfaty.sa") {
+                        Link(destination: url) {
+                            Label("طلب إعادة الصرف عبر وصفتي", systemImage: "arrow.up.forward.app")
+                                .font(.caption.weight(.bold))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 12)
+                                .frame(height: 34)
+                                .background(JorahColor.warning, in: Capsule())
+                        }
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.vertical, 4)
+            .background(JorahColor.warning.opacity(0.08), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        }
+
 
         if !status.overdue.isEmpty {
             FormDivider()

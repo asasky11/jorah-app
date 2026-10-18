@@ -47,17 +47,23 @@ struct PatientLocationView: View {
 
             ScrollView {
                 VStack(spacing: JorahMetrics.cardSpacing) {
+                    // ١) الموقع الحي والنطاق الآمن: الخريطة، الحالة، الحركة والبطارية.
                     PatientMap(location: location, isSharingPaused: isSharingPaused, patientName: patient.name, cameraPosition: $cameraPosition)
 
                     StatusCard(patientName: patient.name, location: location, isSharingPaused: isSharingPaused, isAvailable: share?.isAvailable ?? false)
 
-                    CompanionSharingCard(
-                        patientName: patient.name,
-                        isSharing: patient.sharesCompanionLocation,
-                        onToggle: { isOn in patientLink?.setCompanionSharing(isOn, patientUID: patient.uid) }
-                    )
+                    if let battery = location?.batteryLevel, battery <= 0.2 {
+                        Label("بطارية هاتف \(patient.name) منخفضة (\(Int(battery * 100))٪)؛ قد ينقطع تتبع موقعه. ذكّره بالشحن.", systemImage: "battery.25")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(JorahColor.alert)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(JorahMetrics.cardPadding)
+                            .glassCard()
+                    }
 
-                    // متابعة العلاج عن بُعد: جرعات اليوم والمتأخر منها ومواعيد الأسبوع من لقطة المريض السحابية.
+                    // ٢) الحالة اليومية واحتياجات الدواء: الجرعات، المزاج والألم، إعادة الصرف.
+
                     PatientCareStatusCard(
                         patient: patient,
                         cloudUID: cloudUID,
@@ -70,8 +76,24 @@ struct PatientLocationView: View {
                     )
 
 
-                    // سجل العائلة: من أعطى الدواء ومتى، التوثيق بالصورة، الملاحظات، ورسائل الطمأنة.
-                    CareFeedCard(events: careFeedStore?.events(for: patient.uid) ?? [], composer: composer)
+                    // ٣) مركز التواصل السريع الناطق.
+                    if let composer {
+                        QuickCommsCard(composer: composer, patientName: patient.name)
+                    }
+
+                    // ٤) سجل الأحداث: من أعطى الدواء ومتى، التوثيق، الملاحظات، الرسائل، والخروج والدخول.
+                    EventsTimelineCard(
+                        events: careFeedStore?.events(for: patient.uid) ?? [],
+                        alerts: alerts,
+                        composer: composer
+                    )
+
+                    CompanionSharingCard(
+                        patientName: patient.name,
+                        isSharing: patient.sharesCompanionLocation,
+                        onToggle: { isOn in patientLink?.setCompanionSharing(isOn, patientUID: patient.uid) }
+                    )
+
 
 
                     if let location {
@@ -96,9 +118,7 @@ struct PatientLocationView: View {
                         }
                     }
 
-                    AlertsCard(alerts: alerts, onOpen: { alert in
-                        openInMaps(.show(latitude: alert.point.latitude, longitude: alert.point.longitude, label: "موقع \(alert.patientName)"))
-                    })
+
 
                     Button(role: .destructive) {
                         isConfirmingUnlink = true
@@ -611,4 +631,107 @@ struct JoinPatientWindow: View {
     .environment(LocationShareService())
     .environment(\.layoutDirection, .rightToLeft)
     .environment(\.locale, Locale(identifier: "ar"))
+}
+
+/// سجل الأحداث الموحّد: أحداث العائلة (جرعات، توثيق، رسائل، ملاحظات) وحركات الخروج والدخول من النطاق الآمن
+/// في جدول زمني واحد، الأحدث أولاً.
+private struct EventsTimelineCard: View {
+    let events: [CareFeedEvent]
+    let alerts: [LocationAlert]
+    let composer: CareFeedComposer?
+
+    @Environment(\.openInMaps) private var openInMaps
+
+    private struct Entry: Identifiable {
+        let id: String
+        let date: Date
+        let symbolName: String
+        let tint: Color
+        let text: String
+        let alert: LocationAlert?
+    }
+
+    private var entries: [Entry] {
+        let feed = events.prefix(40).map { event in
+            Entry(id: "f.\(event.id)", date: event.date, symbolName: event.kind.symbolName, tint: tint(for: event.kind), text: event.headline, alert: nil)
+        }
+        let zone = alerts.prefix(20).map { alert in
+            Entry(id: "a.\(alert.id)", date: alert.date, symbolName: symbol(for: alert.kind), tint: alert.kind.isOutside ? JorahColor.alert : JorahColor.success, text: title(for: alert), alert: alert)
+        }
+        return (feed + zone).sorted { $0.date > $1.date }
+    }
+
+    var body: some View {
+        FormCard(title: "سجل الأحداث والإشعارات", symbolName: "list.bullet.rectangle.portrait.fill", tint: JorahColor.tint) {
+            if entries.isEmpty {
+                Text("لا أحداث بعد. يظهر هنا كل تأكيد جرعة أو رسالة أو خروج من النطاق الآمن لحظياً.")
+                    .font(.footnote)
+                    .foregroundStyle(JorahColor.textSecondary)
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            }
+            ForEach(Array(entries.prefix(40).enumerated()), id: \.element.id) { index, entry in
+                HStack(alignment: .top, spacing: 10) {
+                    Image(systemName: entry.symbolName)
+                        .font(.body)
+                        .foregroundStyle(entry.tint)
+                        .frame(width: 24)
+                        .padding(.top, 2)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(entry.text)
+                            .font(.subheadline)
+                            .foregroundStyle(JorahColor.textPrimary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Text(entry.date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened).locale(Locale(identifier: "ar"))))
+                            .font(.caption2)
+                            .foregroundStyle(JorahColor.textSecondary)
+                    }
+                    Spacer(minLength: 0)
+                    if let alert = entry.alert {
+                        Button {
+                            openInMaps(.show(latitude: alert.point.latitude, longitude: alert.point.longitude, label: "موقع \(alert.patientName)"))
+                        } label: {
+                            Image(systemName: "map")
+                                .font(.body)
+                                .foregroundStyle(JorahColor.appointment)
+                                .frame(width: JorahMetrics.minTouchTarget, height: JorahMetrics.minTouchTarget)
+                        }
+                        .buttonStyle(.pressable)
+                        .accessibilityLabel("عرض الموقع على الخريطة")
+                    }
+                }
+                .padding(.vertical, 6)
+                if index < min(entries.count, 40) - 1 { FormDivider() }
+            }
+        }
+    }
+
+    private func tint(for kind: CareFeedKind) -> Color {
+        switch kind {
+        case .doseTaken, .photoProof: JorahColor.success
+        case .voiceDrop, .voiceReminder: JorahColor.appointment
+        case .helpRequest, .voiceMessage, .familyPlan, .agentAlert, .textCard: Color(hex: 0x6B4E9E)
+        case .appointmentClaim: JorahColor.tint
+        case .note: JorahColor.warning
+        }
+    }
+
+    private func symbol(for kind: ZoneEvent.Kind) -> String {
+        switch kind {
+        case .exit: "figure.walk.departure"
+        case .returned: "house.fill"
+        case .accompanied: "figure.2.and.child.holdinghands"
+        case .caution: "eye.trianglebadge.exclamationmark"
+        case .emergency: "exclamationmark.triangle.fill"
+        }
+    }
+
+    private func title(for alert: LocationAlert) -> String {
+        switch alert.kind {
+        case .exit: "خرج \(alert.patientName) من النطاق الآمن"
+        case .returned: "عاد \(alert.patientName) إلى المنزل"
+        case .accompanied: "خرج \(alert.patientName) برفقة \(alert.companionName ?? "أحد أفراد العائلة")"
+        case .caution: "ابتعد \(alert.patientName) قليلاً عن المنزل"
+        case .emergency: "🚨 \(alert.patientName) خارج النطاق بمفرده" + (alert.reason.map { " · \($0)" } ?? "")
+        }
+    }
 }

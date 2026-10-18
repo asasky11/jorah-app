@@ -389,10 +389,17 @@ struct ContentView: View {
             guard notify, profileModel.profile?.isAlzheimerModeEnabled == true, let text = event.text else { return }
             announcer.stop()
             announcer.speak("\(event.authorName) يقول: \(text)")
+        case .textCard:
+            guard notify, let text = event.text else { return }
+            NotificationService.shared.post(id: "textCard.\(event.id)", title: "رسالة من \(event.authorName) 💬", body: text, level: .timeSensitive, thread: "family")
+            announcer.stop()
+            announcer.speak("رسالة من \(event.authorName): \(text)")
+
         case .note, .helpRequest, .voiceMessage, .agentAlert:
             break
         }
     }
+
 
     // MARK: - النشرة المسائية
 
@@ -488,8 +495,10 @@ struct ContentView: View {
         let content = UNMutableNotificationContent()
         switch event.kind {
         case .helpRequest:
-            content.title = "🤝 \(patientName) يحتاج للتحدث مع العائلة الآن"
-            var parts = ["افتح جرعة لرؤية موقعه واتصل به."]
+            let isLocationShare = (event.text ?? "").contains("موقع")
+            content.title = isLocationShare ? "📍 أرسل \(patientName) موقعه لعائلته" : "🤝 \(patientName) يحتاج للتحدث مع العائلة الآن"
+            var parts = [isLocationShare ? "افتح جرعة لرؤية موقعه بدقة على الخريطة." : "افتح جرعة لرؤية موقعه واتصل به."]
+
             if let battery = event.batteryLevel { parts.append("بطارية هاتفه \(Int(battery * 100))٪.") }
             content.body = parts.joined(separator: " ")
             content.interruptionLevel = .timeSensitive
@@ -512,9 +521,10 @@ struct ContentView: View {
             content.title = "💛 \(patientName) يسأل عنك"
             content.body = event.text ?? ""
             content.interruptionLevel = .active
-        case .note, .voiceDrop, .voiceReminder, .familyPlan:
+        case .note, .voiceDrop, .voiceReminder, .familyPlan, .textCard:
             return
         }
+
         content.sound = NotificationService.sound(for: NotificationService.shared.preferredTone)
 
         content.threadIdentifier = "family"
@@ -668,6 +678,10 @@ struct ContentView: View {
         .onChange(of: vitalsStore.entries) {
             publishHealthIfEnabled(health.snapshot)
         }
+        // المزاج والألم وتنبيهات إعادة الصرف تصل للشركاء ضمن ملخص الرعاية.
+        .onChange(of: dailyCheckInStore.entries) { scheduleCareShare() }
+        .onChange(of: homeModel.medications.map { "\($0.name)|\($0.remainingCount)" }) { scheduleCareShare() }
+
         .onChange(of: scenePhase, initial: true) { _, phase in
             guard phase == .active else { return }
             // بطاقة الحساب تعكس الجلسة السحابية الفعلية لا علامة «ضيف» قديمة.
@@ -849,6 +863,8 @@ struct ContentView: View {
         // كل تغيير محلي يُرفع إلى السحاب بعد ثوانٍ من آخر تعديل.
         .onChange(of: homeModel.items) { scheduleCloudUpload(); scheduleCareShare() }
         .onChange(of: homeModel.medications) { scheduleCloudUpload() }
+
+
         .onChange(of: profileModel.profile?.isAlzheimerModeEnabled) { scheduleCareShare() }
         .onChange(of: profileModel.profile?.name) { scheduleCareShare() }
         // بعد كل دخول بحساب سحابي يُنشر الملخص ليراه الشركاء حتى لو لم يتغير الجدول محلياً.
@@ -1190,7 +1206,8 @@ struct ContentView: View {
 
     /// ملخص ما يراه الشركاء من الجدول (جرعات اليوم والمواعيد القادمة ووضع الزهايمر).
     private var currentCareSummary: SharedCareSummary {
-        SharedCareSummary(items: homeModel.items, medications: homeModel.medications, profile: profileModel.profile, patientName: patientDisplayName)
+        SharedCareSummary(items: homeModel.items, medications: homeModel.medications, profile: profileModel.profile, patientName: patientDisplayName, latestCheckIn: dailyCheckInStore.latest)
+
     }
 
     /// ينشر ملخص الرعاية للشركاء بعد مهلة قصيرة؛ لا يحتاج أي إعداد لأن الشريك لا يصل إليه إلا بعد قبول الدعوة.

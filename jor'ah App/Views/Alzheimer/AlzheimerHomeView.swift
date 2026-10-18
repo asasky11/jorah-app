@@ -186,7 +186,18 @@ struct AlzheimerHomeView: View {
                     isShowingVoice = true
                 }
 
+                // أزرار الاستغاثة السريعة بلمسة واحدة: إرسال الموقع، وطلب التحدث مع العائلة.
+                GiantButton(
+                    title: "أرسل مكاني لعائلتي 📍",
+                    symbolName: "location.fill",
+                    tint: Color(hex: 0x2D8A6B),
+                    leading: { Image(systemName: "paperplane.fill").font(.title2) }
+                ) {
+                    sendMyLocation()
+                }
+
                 CalmHelpButton { requestHelp() }
+
 
 
 
@@ -451,21 +462,59 @@ struct AlzheimerHomeView: View {
     }
 
     private func playVoiceDrop(_ event: CareFeedEvent) {
-
+        familiarVoice?.stop()
+        if event.kind == .textCard, let text = event.text {
+            // البطاقة النصية تُقرأ بصوت مسموع.
+            voiceDropPlayer.stop()
+            voice.stop()
+            voice.speak("رسالة من \(event.authorName): \(text)")
+            careFeed?.markVoiceDropPlayed(event.id)
+            return
+        }
         guard let data = event.mediaData else { return }
         voice.stop()
-        familiarVoice?.stop()
         voiceDropPlayer.play(data, id: event.id)
         careFeed?.markVoiceDropPlayed(event.id)
     }
+
 
     /// صورة مرسل الرسالة: من بطاقة الشريك المحلية بمعرّف حسابه، وإلا الصورة المضمّنة في الرسالة.
     private func photo(forAuthor event: CareFeedEvent) -> Data? {
         caregivers.caregivers.first { $0.followerUID == event.authorUID }?.photoData ?? event.authorPhotoData
     }
 
+    /// «أرسل مكاني لعائلتي»: يرسل الإحداثيات فوراً لكل الشركاء مع تأكيد صوتي مطمئن للمريض.
+    private func sendMyLocation() {
+        let patient = profile.name.isEmpty ? "المريض" : profile.name
+        let location = monitor.currentLocation
+        if let uid = cloudUID, let careFeedService, careFeedService.isAvailable {
+            let event = CareFeedEvent(
+                kind: .helpRequest,
+                authorUID: uid,
+                authorName: patient,
+                text: "أرسل موقعه لعائلته",
+                latitude: location?.latitude,
+                longitude: location?.longitude,
+                batteryLevel: monitor.batteryLevel
+            )
+            careFeed?.insert(event, for: uid)
+            Task { await careFeedService.publish(event, patientUID: uid) }
+        } else if !caregiverPhone.isEmpty, let location {
+            let digits = PhoneDialer.normalizedDigits(caregiverPhone)
+            let message = "من تطبيق جرعة: موقع \(patient) الآن https://maps.apple.com/?ll=\(location.latitude),\(location.longitude)"
+            if let body = message.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed), let url = URL(string: "sms:\(digits)&body=\(body)") {
+                openURL(url)
+            }
+        }
+        voice.stop()
+        voice.speak(location == nil
+                    ? "أُرسل طلبك لعائلتك. ابقَ في مكانك وسيتصلون بك."
+                    : "أُرسل مكانك لعائلتك الآن. أنت بأمان، ابقَ في مكانك وسيصلون إليك.")
+    }
+
     /// زر العون الهادئ: ينشر طلباً لكل الشركاء مع الموقع والبطارية، ويطمئن المريض فوراً بالصوت والصورة.
     private func requestHelp() {
+
         let patient = profile.name.isEmpty ? "المريض" : profile.name
         let names = caregivers.caregivers.filter { $0.status == .active }.map(\.name)
         let fallbackNames = names.isEmpty ? caregivers.caregivers.map(\.name) : names

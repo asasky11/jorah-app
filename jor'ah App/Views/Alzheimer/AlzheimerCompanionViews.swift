@@ -189,7 +189,8 @@ struct VoiceDropCard: View {
         Button(action: onPlay) {
             VStack(spacing: 14) {
                 HStack {
-                    Label("رسالة طمأنة من \(event.authorName)", systemImage: "waveform.circle.fill")
+                    Label(event.kind == .textCard ? "رسالة من \(event.authorName)" : "رسالة طمأنة من \(event.authorName)", systemImage: event.kind == .textCard ? "text.bubble.fill" : "waveform.circle.fill")
+
                         .font(.headline)
                         .foregroundStyle(Color(hex: 0x2F6FA8))
                     Spacer()
@@ -197,8 +198,16 @@ struct VoiceDropCard: View {
                         .font(.caption)
                         .foregroundStyle(Color(hex: 0x5B6B78))
                 }
-                FamilyFace(photoData: photoData, initial: String(event.authorName.prefix(1)), size: 120)
-                Label(isPlaying ? "جارٍ التشغيل…" : "المس هنا لتسمع \(event.authorName)", systemImage: isPlaying ? "speaker.wave.3.fill" : "play.circle.fill")
+                FamilyFace(photoData: photoData, initial: String(event.authorName.prefix(1)), size: event.kind == .textCard ? 84 : 120)
+                if event.kind == .textCard, let text = event.text {
+                    Text(text)
+                        .font(.system(size: 30, weight: .bold))
+                        .foregroundStyle(Color(hex: 0x0E3A5A))
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Label(isPlaying ? "جارٍ التشغيل…" : (event.kind == .textCard ? "المس لتسمع الرسالة" : "المس هنا لتسمع \(event.authorName)"), systemImage: isPlaying ? "speaker.wave.3.fill" : "play.circle.fill")
+
                     .font(.system(size: 24, weight: .bold))
                     .foregroundStyle(.white)
                     .frame(maxWidth: .infinity)

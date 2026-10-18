@@ -24,6 +24,15 @@ struct SharedCareSummary: Codable, Equatable {
     /// الأدوية محددة المدة التي تنتهي خلال الأسبوعين القادمين أو انتهت قبل ٣ أيام فأقل.
     var endingCourses: [EndingMedicationCourse] = []
     var updatedAt: Date
+    /// آخر مزاج مسجّل من البطاقة اليومية (اختياري حتى تبقى اللقطات القديمة قابلة للقراءة).
+    var lastMood: String?
+    /// آخر مستوى ألم مسجّل (١–١٠) وموضعه.
+    var lastPainLevel: Int?
+    var lastPainZone: String?
+    var lastCheckInAt: Date?
+    /// أدوية اقترب نفادها (تنبيه إعادة الصرف الاستباقي).
+    var refillAlerts: [String]?
+
 
     /// نافذة المواعيد والكورسات المنتهية التي تُشارك مع الشريك.
     static let appointmentsWindowDays = 14
@@ -31,7 +40,8 @@ struct SharedCareSummary: Codable, Equatable {
     private static let endedCourseGraceDays = 3
 
     /// يبني الملخص من جدول المريض الكامل.
-    init(items allItems: [ReminderItem], medications: [MedicationInfo] = [], profile: MedicalProfile?, patientName: String, now: Date = .now, calendar: Calendar = .current) {
+    init(items allItems: [ReminderItem], medications: [MedicationInfo] = [], profile: MedicalProfile?, patientName: String, latestCheckIn: DailyCheckIn? = nil, now: Date = .now, calendar: Calendar = .current) {
+
         let horizon = calendar.date(byAdding: .day, value: Self.appointmentsWindowDays, to: now) ?? now
         var shared = allItems.filter { item in
             switch item.type {
@@ -53,7 +63,67 @@ struct SharedCareSummary: Codable, Equatable {
             }
             .sorted { $0.endDate < $1.endDate }
         self.updatedAt = now
+        if let latestCheckIn, calendar.isDate(latestCheckIn.date, inSameDayAs: now) {
+            lastMood = latestCheckIn.mood.title
+            lastPainLevel = latestCheckIn.painLevel
+            lastPainZone = latestCheckIn.bodyZone == .none ? nil : latestCheckIn.bodyZone.title
+            lastCheckInAt = latestCheckIn.date
+        }
+        let lowStock = medications.filter { $0.isLowStock && $0.dosageForm.tracksQuantity }.map(\.name)
+        refillAlerts = lowStock.isEmpty ? nil : lowStock
     }
+
+    /// مخطط المزامنة الصامت (ملف التعليمات ٣.٠) كما يُبنى على هاتف الشريك من الملخص والموقع وسجل العائلة.
+    func syncSnapshotJSON(location: SharedLocation?, feedToday: [CareFeedEvent], now: Date = .now) -> String {
+        let status = PatientDailyStatus(summary: self, now: now)
+        let locationState: String = switch location?.state {
+        case "emergency": "OUTSIDE_SAFE_ZONE_ALONE"
+        case "caution": "NEAR_SAFE_ZONE_EDGE"
+        case "accompanied": "OUTSIDE_WITH_COMPANION"
+        case nil: "UNKNOWN"
+        default: "SAFE_INSIDE_HOME"
+        }
+        let motion: String = switch location?.motion {
+        case "walking": "WALKING"
+        case "automotive": "IN_VEHICLE"
+        case "stationary": "STATIONARY"
+        default: "UNKNOWN"
+        }
+        var patientStatus: [String: Any] = ["location_state": locationState, "motion_activity": motion, "last_pain_level": lastPainLevel ?? 0]
+        if let location {
+            patientStatus["coordinates"] = ["latitude": location.point.latitude, "longitude": location.point.longitude]
+            if let battery = location.batteryLevel { patientStatus["battery_percentage"] = Int(battery * 100) }
+        }
+        if let lastMood { patientStatus["last_mood"] = lastMood }
+
+        var adherence: [String: Any] = [
+            "total_scheduled_today": status.totalDoses,
+            "completed_today": status.takenDoses,
+            "pending_count": status.totalDoses - status.takenDoses,
+            "refill_alerts_active": !(refillAlerts ?? []).isEmpty
+        ]
+        if let first = refillAlerts?.first { adherence["refill_drug_name"] = first }
+
+        let isEmergency = location?.state == "emergency"
+        let hasMessage = feedToday.contains { $0.kind == .voiceDrop || $0.kind == .textCard }
+        let hasHelp = feedToday.contains { $0.kind == .helpRequest }
+        let actions: [String: Any] = [
+            "sound_message_queued": hasMessage,
+            "live_tracking_active": isEmergency,
+            "emergency_broadcast_triggered": hasHelp || isEmergency
+        ]
+
+        let payload: [String: Any] = [
+            "sync_timestamp": ISO8601DateFormatter().string(from: updatedAt),
+            "patient_status": patientStatus,
+            "medication_adherence_summary": adherence,
+            "care_circle_actions": actions
+        ]
+
+        guard let data = try? JSONSerialization.data(withJSONObject: payload, options: [.prettyPrinted, .withoutEscapingSlashes]) else { return "{}" }
+        return String(decoding: data, as: UTF8.self)
+    }
+
 
     init(patientName: String, isAlzheimerModeEnabled: Bool, items: [ReminderItem], lastConfirmation: Date?, endingCourses: [EndingMedicationCourse] = [], updatedAt: Date) {
         self.patientName = patientName

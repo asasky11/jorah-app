@@ -23,8 +23,11 @@ enum CareFeedKind: String, Codable, CaseIterable {
     case familyPlan
     /// تنبيه لطيف من الوكيل لقريب معيّن («الوالد يسأل عنك كثيراً هذه الساعة»).
     case agentAlert
+    /// بطاقة نصية من القريب تظهر بخط كبير جداً على شاشة المريض ويقرؤها النظام بصوت مسموع.
+    case textCard
 
     var symbolName: String {
+
         switch self {
         case .doseTaken: "checkmark.circle.fill"
         case .photoProof: "camera.fill"
@@ -36,9 +39,11 @@ enum CareFeedKind: String, Codable, CaseIterable {
         case .voiceMessage: "mic.circle.fill"
         case .familyPlan: "calendar.badge.clock"
         case .agentAlert: "sparkles"
+        case .textCard: "text.bubble.fill"
         }
     }
 }
+
 
 
 /// وسم الملاحظة السلوكية، بلمسة واحدة بلا كتابة.
@@ -159,8 +164,10 @@ struct CareFeedEvent: Codable, Identifiable, Equatable {
         case .voiceMessage: return "تحدث \(authorName) الساعة \(time): \(text ?? "رسالة صوتية")"
         case .familyPlan: return "\(authorName): \(text ?? "خطة اليوم")"
         case .agentAlert: return "وكيل جرعة: \(text ?? "")"
+        case .textCard: return "بطاقة من \(authorName): \(text ?? "")"
         }
     }
+
 
     /// هل هذا الحدث موجّه لهذا الشريك (أو للجميع)؟
     func isAddressed(to uid: String?) -> Bool {
@@ -221,12 +228,14 @@ final class CareFeedStore {
         playedVoiceDropIDs.insert(id)
     }
 
-    /// آخر رسالة طمأنة لم يستمع إليها المريض خلال الساعات الماضية.
+    /// آخر رسالة طمأنة (صوتية أو بطاقة نصية) لم يفتحها المريض خلال الساعات الماضية.
     func pendingVoiceDrop(for patientUID: String, within hours: Double = 24, now: Date = .now) -> CareFeedEvent? {
         events(for: patientUID).first {
-            $0.kind == .voiceDrop && !playedVoiceDropIDs.contains($0.id) && now.timeIntervalSince($0.date) < hours * 3600 && $0.media != nil
+            ($0.kind == .voiceDrop && $0.media != nil || $0.kind == .textCard && $0.text != nil)
+                && !playedVoiceDropIDs.contains($0.id) && now.timeIntervalSince($0.date) < hours * 3600
         }
     }
+
 
     /// من أعلن مرافقة المريض في كل موعد (آخر إعلان لكل موعد).
     func appointmentClaims(for patientUID: String) -> [UUID: CareFeedEvent] {

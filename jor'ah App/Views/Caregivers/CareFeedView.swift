@@ -119,7 +119,8 @@ private struct CareFeedRow: View {
         switch event.kind {
         case .doseTaken, .photoProof: JorahColor.success
         case .voiceDrop, .voiceReminder: JorahColor.appointment
-        case .helpRequest, .voiceMessage, .familyPlan, .agentAlert: Color(hex: 0x6B4E9E)
+        case .helpRequest, .voiceMessage, .familyPlan, .agentAlert, .textCard: Color(hex: 0x6B4E9E)
+
         case .appointmentClaim: JorahColor.tint
         case .note: JorahColor.warning
         }
@@ -684,5 +685,143 @@ extension BehaviorTag {
         if ["تحسن", "احسن", "افضل", "ممتاز"].contains(where: { normalized.contains($0) }) { return .improvement }
         if ["ضايع", "تاه", "تشوش", "خرج", "تجول"].contains(where: { normalized.contains($0) }) { return .wandering }
         return nil
+    }
+}
+
+// MARK: - البطاقة النصية
+
+/// بطاقة نصية قصيرة تظهر على شاشة المريض بخط كبير جداً ويقرؤها النظام بصوت مسموع.
+struct TextCardComposerWindow: View {
+    let composer: CareFeedComposer
+    let onDismiss: () -> Void
+
+    @State private var text = ""
+    @State private var isSending = false
+    @State private var errorMessage: String?
+
+    private let suggestions = ["أنا بخير وسأمرّ عليك قريباً", "لا تنسَ شرب الماء يا الغالي", "اتصل بي عندما تستيقظ", "الغداء في الثلاجة، سخّنه وكُل", "أحبك، ونحن معك دائماً"]
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ModalHeader(title: "بطاقة نصية", onCancel: onDismiss)
+
+            FitOrScroll {
+                VStack(spacing: JorahMetrics.cardSpacing) {
+                    FormCard(title: "ماذا تريد أن يقرأ؟", symbolName: "text.bubble.fill", tint: Color(hex: 0x6B4E9E)) {
+                        Text("تظهر على شاشته كبطاقة كبيرة بخط ضخم ويقرؤها الهاتف بصوت مسموع فور وصولها، دون أن يحتاج لفتح أي شيء.")
+                            .font(.footnote)
+                            .foregroundStyle(JorahColor.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        ScrollView(.horizontal) {
+                            HStack(spacing: 8) {
+                                ForEach(suggestions, id: \.self) { suggestion in
+                                    Button { text = suggestion } label: {
+                                        Text(suggestion)
+                                            .font(.caption.weight(.semibold))
+                                            .foregroundStyle(text == suggestion ? .white : JorahColor.textPrimary)
+                                            .padding(.horizontal, 12)
+                                            .frame(height: 36)
+                                            .background(text == suggestion ? AnyShapeStyle(Color(hex: 0x6B4E9E)) : AnyShapeStyle(Color.primary.opacity(0.06)), in: Capsule())
+                                    }
+                                    .buttonStyle(.pressable)
+                                }
+                            }
+                        }
+                        .scrollIndicators(.hidden)
+                        .padding(.vertical, 8)
+                        FormDivider()
+                        IconTextField(symbolName: "text.alignright", placeholder: "أو اكتب رسالتك بكلماتك", text: $text)
+                            .adaptiveTextDirection(for: text)
+                        if let errorMessage {
+                            Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
+                                .font(.footnote)
+                                .foregroundStyle(JorahColor.alert)
+                        }
+                    }
+                }
+                .padding(JorahMetrics.screenMargin)
+            }
+
+            PrimaryButton(title: isSending ? "جارٍ الإرسال…" : "إرسال إلى شاشته", symbolName: "paperplane.fill", tint: Color(hex: 0x6B4E9E)) { send() }
+                .disabled(text.trimmingCharacters(in: .whitespaces).isEmpty || isSending)
+                .padding(.horizontal, JorahMetrics.screenMargin)
+                .padding(.bottom, JorahMetrics.screenMargin)
+        }
+        .tint(JorahColor.tint)
+    }
+
+    private func send() {
+        isSending = true
+        let base = composer.makeEvent(kind: .textCard)
+        let event = CareFeedEvent(id: base.id, kind: .textCard, authorUID: base.authorUID, authorName: base.authorName, text: String(text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(300)), authorPhoto: composer.authorPhotoData)
+        Task {
+            let ok = await composer.send(event)
+            isSending = false
+            if ok { onDismiss() } else { errorMessage = "تعذّر الإرسال. تأكد من الاتصال بالإنترنت." }
+        }
+    }
+}
+
+// MARK: - مركز التواصل السريع
+
+/// بطاقة لوحة مقدم الرعاية: رسالة صوتية تُشغَّل تلقائياً، وبطاقة نصية تُقرأ بصوت مسموع، وخطة اليوم.
+struct QuickCommsCard: View {
+    let composer: CareFeedComposer
+    let patientName: String
+
+    @State private var isRecording = false
+    @State private var isWritingText = false
+    @State private var isWritingPlan = false
+
+    var body: some View {
+        FormCard(title: "مركز التواصل السريع", symbolName: "bubble.left.and.waveform.fill", tint: Color(hex: 0x6B4E9E)) {
+            Text("يصل إلى شاشة \(patientName) بلمسة واحدة دون أن يحتاج لفتح أي شيء أو الكتابة.")
+                .font(.footnote)
+                .foregroundStyle(JorahColor.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 10) {
+                CommsButton(title: "رسالة صوتية", subtitle: "تُشغَّل بصوتك", symbolName: "mic.fill", tint: JorahColor.appointment) { isRecording = true }
+                CommsButton(title: "بطاقة نصية", subtitle: "بخط كبير وتُقرأ", symbolName: "text.bubble.fill", tint: Color(hex: 0x6B4E9E)) { isWritingText = true }
+                CommsButton(title: "خطتي اليوم", subtitle: "يردّ بها الوكيل", symbolName: "calendar.badge.clock", tint: JorahColor.warning) { isWritingPlan = true }
+            }
+            .padding(.top, 8)
+        }
+        .centeredModal(isPresented: $isRecording) { VoiceDropComposerWindow(composer: composer, onDismiss: { isRecording = false }) }
+        .centeredModal(isPresented: $isWritingText) { TextCardComposerWindow(composer: composer, onDismiss: { isWritingText = false }) }
+        .centeredModal(isPresented: $isWritingPlan) { FamilyPlanWindow(composer: composer, onDismiss: { isWritingPlan = false }) }
+    }
+}
+
+private struct CommsButton: View {
+    let title: String
+    let subtitle: String
+    let symbolName: String
+    let tint: Color
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 6) {
+                Image(systemName: symbolName)
+                    .font(.title3.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 44, height: 44)
+                    .background(tint, in: Circle())
+                Text(title)
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(JorahColor.textPrimary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                Text(subtitle)
+                    .font(.caption2)
+                    .foregroundStyle(JorahColor.textSecondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 10)
+            .background(tint.opacity(0.08), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        }
+        .buttonStyle(.pressable)
     }
 }

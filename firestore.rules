@@ -130,7 +130,8 @@ rules_version = '2';
 // Document ID: random event id
 // Fields:
 //   - kind: string (required, "doseTaken" | "photoProof" | "voiceDrop" | "voiceReminder" |
-//           "helpRequest" | "appointmentClaim" | "note" | "voiceMessage" | "familyPlan" | "agentAlert")
+//           "helpRequest" | "appointmentClaim" | "note" | "voiceMessage" | "familyPlan" | "agentAlert" | "textCard")
+
 //   - transcript: string (optional, ≤ 600) - tone: string (optional) - targetUID: string (optional)
 
 //   - authorUID: string (required, must equal the writer's uid)
@@ -438,7 +439,8 @@ service cloud.firestore {
                                    'transcript', 'tone', 'targetUID'])
         && hasRequiredFields(['kind', 'authorUID', 'authorName', 'date'])
         && data.kind in ['doseTaken', 'photoProof', 'voiceDrop', 'voiceReminder', 'helpRequest', 'appointmentClaim', 'note',
-                         'voiceMessage', 'familyPlan', 'agentAlert']
+                         'voiceMessage', 'familyPlan', 'agentAlert', 'textCard']
+
         && optionalString(data, 'transcript', 1, 600)
         && optionalString(data, 'tone', 1, 20)
         && optionalString(data, 'targetUID', 1, 128)
