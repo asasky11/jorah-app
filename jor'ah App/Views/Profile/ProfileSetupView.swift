@@ -444,6 +444,8 @@ private struct ProfilePhotoPicker: View {
 struct ProfileAvatar: View {
     let photoData: Data?
     let size: CGFloat
+    /// صورة حساب الدخول (Google مثلاً) تُستخدم إن لم تُضَف صورة شخصية في الملف الطبي.
+    var photoURL: URL? = nil
 
     var body: some View {
         Group {
@@ -451,17 +453,31 @@ struct ProfileAvatar: View {
                 image
                     .resizable()
                     .scaledToFill()
+            } else if let photoURL {
+                AsyncImage(url: photoURL) { phase in
+                    if let image = phase.image {
+                        image
+                            .resizable()
+                            .scaledToFill()
+                    } else {
+                        fallbackIcon
+                    }
+                }
             } else {
-                Image(systemName: "person.fill")
-                    .font(.system(size: size * 0.42, weight: .semibold))
-                    .foregroundStyle(JorahColor.tint)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(JorahColor.tint.opacity(0.14))
+                fallbackIcon
             }
         }
         .frame(width: size, height: size)
         .clipShape(Circle())
         .overlay(Circle().strokeBorder(JorahColor.tint.opacity(0.3), lineWidth: 1.5))
+    }
+
+    private var fallbackIcon: some View {
+        Image(systemName: "person.fill")
+            .font(.system(size: size * 0.42, weight: .semibold))
+            .foregroundStyle(JorahColor.tint)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(JorahColor.tint.opacity(0.14))
     }
 }
 

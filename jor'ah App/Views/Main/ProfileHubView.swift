@@ -70,7 +70,7 @@ struct ProfileHubView: View {
                     VStack(spacing: JorahMetrics.cardSpacing) {
                         VStack(spacing: 14) {
                             HStack(spacing: 14) {
-                                ProfileAvatar(photoData: profileModel.profile?.photoData, size: 56)
+                                ProfileAvatar(photoData: profileModel.profile?.photoData, size: 56, photoURL: auth.account?.photoURL)
                                 VStack(alignment: .leading, spacing: 4) {
                                     Text(userName)
                                         .font(.title3.weight(.bold))

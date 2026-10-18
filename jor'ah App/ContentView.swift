@@ -32,6 +32,9 @@ struct ContentView: View {
     @State private var careFeedWatchTasks: [String: Task<Void, Never>] = [:]
     /// جهة الشريك: النشرة المسائية لكل مريض متابَع.
     @State private var digestWatchTasks: [String: Task<Void, Never>] = [:]
+    /// جهة الشريك: مراقبة بطارية هاتف كل مريض متابَع.
+    @State private var batteryWatchTasks: [String: Task<Void, Never>] = [:]
+
 
     /// سجل العائلة (حلقة الرعاية) وخدمته السحابية والمنبه العاطفي.
     @State private var careFeedStore = CareFeedStore()
@@ -320,8 +323,44 @@ struct ContentView: View {
             syncSymptomAlertWatchers(for: Set(uids))
             syncCareFeedWatchers(for: Set(uids))
             syncDigestWatchers(for: Set(uids))
+            syncBatteryWatchers(for: Set(uids))
         }
     }
+
+    // MARK: - بطارية المريض
+
+    /// جهة الشريك: تنبيه تنبؤي عندما تنخفض بطارية هاتف المريض عن ٢٠٪ حتى لا ينقطع التتبع، مرة كل ست ساعات.
+    private func syncBatteryWatchers(for uids: Set<String>) {
+        for uid in batteryWatchTasks.keys where !uids.contains(uid) {
+            batteryWatchTasks[uid]?.cancel()
+            batteryWatchTasks[uid] = nil
+        }
+        for uid in uids where batteryWatchTasks[uid] == nil {
+            batteryWatchTasks[uid] = Task { await watchPatientBattery(uid: uid) }
+        }
+    }
+
+    private func watchPatientBattery(uid: String) async {
+        guard locationShare.isAvailable else { return }
+        var lastAlertAt: Date?
+        for await location in locationShare.locationUpdates(patientUID: uid) {
+            if Task.isCancelled { return }
+            guard let location, let battery = location.batteryLevel else { continue }
+            if battery > 0.2 { continue }
+            if let lastAlertAt, Date.now.timeIntervalSince(lastAlertAt) < 6 * 3600 { continue }
+            lastAlertAt = .now
+            let name = patientLink.patient(uid: uid)?.name ?? location.patientName
+            let content = UNMutableNotificationContent()
+            content.title = "🔋 بطارية هاتف \(name) منخفضة (\(Int(battery * 100))٪)"
+            content.body = "قد ينقطع تتبع موقعه وتنبيهاته. ذكّره بشحن الهاتف أو اطلب من مرافقه ذلك."
+            content.sound = NotificationService.sound(for: NotificationService.shared.preferredTone)
+            content.threadIdentifier = "patientBattery"
+            content.attachAppLogo()
+            try? await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "patientBattery.\(uid)", content: content, trigger: nil))
+
+        }
+    }
+
 
 
     // MARK: - سجل العائلة
@@ -1107,7 +1146,12 @@ struct ContentView: View {
             AgentSupervisor.shared.log(.scheduleAdvisor, "إعادة جدولة حسب الأعراض", outcome: .info, detail: suggestion.reason, value: Double(suggestion.minutesShift))
         }
         // دوخة أو خمول: تنبيه المرافق في المنزل للانتباه من السقوط.
+        // انزعاج بالمعدة بلا ألم شديد: ملخص هادئ لمقدم الرعاية مع ما عُدّل.
+        if (checkIn.symptoms.contains(.stomach) || checkIn.bodyZone == .stomach), !checkIn.isSeverePain, !(4...6).contains(level) {
+            publishCareNote("سجّل \(patientDisplayName) انزعاجاً في المعدة اليوم؛ أُجّلت جرعته القادمة لتكون بعد الأكل.", tag: .other)
+        }
         if checkIn.symptoms.contains(.dizziness) || checkIn.symptoms.contains(.drowsiness) {
+
             publishCareNote("يشعر \(patientDisplayName) بدوخة أو خمول اليوم؛ انتبهوا له من السقوط.", tag: .other)
         }
         // ألم متوسط: تنبيه شريك الرعاية.

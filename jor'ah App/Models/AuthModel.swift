@@ -35,16 +35,19 @@ final class AuthModel {
         var provider: Provider
         /// معرّف المستخدم في Firebase؛ وجوده يعني أن المزامنة السحابية متاحة لهذا الحساب.
         var firebaseUID: String?
+        /// صورة حساب الدخول (من Google عادةً)؛ تُعرض في بطاقة الحساب إن لم تُضَف صورة شخصية محلياً.
+        var photoURL: URL?
 
-        init(userID: String, displayName: String, email: String?, provider: Provider, firebaseUID: String? = nil) {
+        init(userID: String, displayName: String, email: String?, provider: Provider, firebaseUID: String? = nil, photoURL: URL? = nil) {
             self.userID = userID
             self.displayName = displayName
             self.email = email
             self.provider = provider
             self.firebaseUID = firebaseUID
+            self.photoURL = photoURL
         }
 
-        private enum CodingKeys: String, CodingKey { case userID, displayName, email, provider, firebaseUID }
+        private enum CodingKeys: String, CodingKey { case userID, displayName, email, provider, firebaseUID, photoURL }
 
         init(from decoder: any Decoder) throws {
             let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -53,6 +56,7 @@ final class AuthModel {
             email = try container.decodeIfPresent(String.self, forKey: .email)
             provider = try container.decode(Provider.self, forKey: .provider)
             firebaseUID = try container.decodeIfPresent(String.self, forKey: .firebaseUID)
+            photoURL = try container.decodeIfPresent(URL.self, forKey: .photoURL)
         }
     }
 
@@ -93,7 +97,7 @@ final class AuthModel {
         let fallbackName = user.email?.split(separator: "@").first.map(String.init) ?? "مستخدم جرعة"
         let name = user.displayName?.isEmpty == false ? user.displayName! : (account?.provider == .guest ? fallbackName : (account?.displayName ?? fallbackName))
         let prefix = provider == .google ? "google" : (provider == .apple ? "apple" : "email")
-        save(Account(userID: "\(prefix):\(provider == .email ? (user.email ?? user.uid) : user.uid)", displayName: name, email: user.email ?? account?.email, provider: provider, firebaseUID: user.uid))
+        save(Account(userID: "\(prefix):\(provider == .email ? (user.email ?? user.uid) : user.uid)", displayName: name, email: user.email ?? account?.email, provider: provider, firebaseUID: user.uid, photoURL: user.photoURL ?? account?.photoURL))
         #endif
     }
 
@@ -212,7 +216,8 @@ final class AuthModel {
                     displayName: name,
                     email: result.user.profile?.email ?? authResult.user.email,
                     provider: .google,
-                    firebaseUID: authResult.user.uid
+                    firebaseUID: authResult.user.uid,
+                    photoURL: result.user.profile?.imageURL(withDimension: 200) ?? authResult.user.photoURL
                 ))
                 if authResult.additionalUserInfo?.isNewUser == true { pendingWelcome = true }
             } catch {

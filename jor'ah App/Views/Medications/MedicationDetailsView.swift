@@ -58,6 +58,7 @@ struct MedicationDetailsView: View {
                     .frame(maxWidth: .infinity)
                 }
                 .scrollIndicators(.hidden)
+                .scrollBounceBehavior(.basedOnSize)
                 .safeAreaInset(edge: .bottom) {
                     MedicationActionBar(
                         onEdit: { isEditing = true },
@@ -535,6 +536,8 @@ private struct MedicationEditorWindow: View {
     @State private var isCritical: Bool
     @State private var shape: PillShape
     @State private var color: PillColor
+    @State private var doseAmount: Double
+    @State private var remaining: Int
 
     init(info: MedicationInfo, onSave: @escaping (MedicationInfo) -> Void, onDismiss: @escaping () -> Void) {
         self.info = info
@@ -545,6 +548,8 @@ private struct MedicationEditorWindow: View {
         _isCritical = State(initialValue: info.isCritical)
         _shape = State(initialValue: info.shape)
         _color = State(initialValue: info.color)
+        _doseAmount = State(initialValue: info.doseAmount)
+        _remaining = State(initialValue: info.remainingCount)
     }
 
     var body: some View {
@@ -577,6 +582,44 @@ private struct MedicationEditorWindow: View {
                     FormCard(title: "شكل الحبة ولونها", symbolName: "circle.hexagongrid.circle", tint: JorahColor.warning) {
                         PillPicker(shape: $shape, color: $color)
                     }
+
+                    if info.dosageForm.tracksQuantity {
+                        FormCard(title: "الكمية المتبقية", symbolName: "shippingbox.fill", tint: JorahColor.success) {
+                            Stepper(value: $remaining, in: 0...info.packageSize) {
+                                FormLabel(symbolName: "number", title: "المتبقي الآن من \(info.packageSize)", value: remaining)
+                            }
+                            .frame(minHeight: JorahMetrics.minTouchTarget)
+                            Text("صحّح العدد المتبقي إن لم يطابق ما في العلبة فعلياً، دون الحاجة لإعادة التعبئة.")
+                                .font(.footnote)
+                                .foregroundStyle(JorahColor.textSecondary)
+                                .padding(.top, 6)
+                        }
+
+                        FormCard(title: "مقدار الجرعة الواحدة", symbolName: "number.circle", tint: JorahColor.warning) {
+                            HStack(spacing: 8) {
+                                ForEach(info.dosageForm.doseAmountOptions, id: \.self) { option in
+                                    let isSelected = option == doseAmount
+                                    Button {
+                                        doseAmount = option
+                                    } label: {
+                                        Text(info.dosageForm.doseText(amount: option))
+                                            .font(.caption.weight(.semibold))
+                                            .lineLimit(1)
+                                            .minimumScaleFactor(0.7)
+                                            .foregroundStyle(isSelected ? .white : JorahColor.textPrimary)
+                                            .frame(maxWidth: .infinity)
+                                            .frame(height: 40)
+                                            .background(isSelected ? AnyShapeStyle(JorahColor.warning) : AnyShapeStyle(Color.primary.opacity(0.06)), in: Capsule())
+                                    }
+                                    .buttonStyle(.pressable)
+                                }
+                            }
+                            Text("يُخصم هذا المقدار من مخزون العلبة مع كل جرعة.")
+                                .font(.footnote)
+                                .foregroundStyle(JorahColor.textSecondary)
+                                .padding(.top, 8)
+                        }
+                    }
                 }
                 .padding(JorahMetrics.screenMargin)
             }
@@ -588,6 +631,11 @@ private struct MedicationEditorWindow: View {
                 updated.isCritical = isCritical
                 updated.shape = shape
                 updated.color = color
+                if doseAmount != info.doseAmount {
+                    updated.doseAmount = doseAmount
+                    updated.consumedHalves = 0
+                }
+                updated.remainingCount = min(remaining, updated.packageSize)
                 onSave(updated)
             }
             .padding(.horizontal, JorahMetrics.screenMargin)

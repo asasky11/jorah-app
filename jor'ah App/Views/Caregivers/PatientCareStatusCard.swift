@@ -480,8 +480,10 @@ struct PatientCareStatusCard: View {
 
     /// موعد جديد ظهر في جدول المريض (من رسالة «صحتي» مثلاً): بطاقة «من منكم متفرغ لمرافقته؟» لكل الأبناء.
     private func notifyNewAppointments(_ status: PatientDailyStatus) {
+        scheduleDayBeforeCoordination(status)
         let ids = Set(status.upcomingAppointments.map(\.id))
         defer { knownAppointmentIDs = ids }
+
         guard notificationPrefs.appointments, let known = knownAppointmentIDs else { return }
         for appointment in status.upcomingAppointments where !known.contains(appointment.id) && !claimedAppointmentIDs.contains(appointment.id) {
             let content = UNMutableNotificationContent()
@@ -525,7 +527,32 @@ struct PatientCareStatusCard: View {
         }
     }
 
+    /// قبل الموعد بيوم: تذكير جماعي للشركاء بتنسيق المرافق إن لم يُعلن أحد مرافقته؛ يُلغى عند الإعلان.
+    private func scheduleDayBeforeCoordination(_ status: PatientDailyStatus) {
+        guard notificationPrefs.appointments else { return }
+        let center = UNUserNotificationCenter.current()
+        let calendar = Calendar.current
+        for appointment in status.upcomingAppointments {
+            let identifier = "patientAppointmentDayBefore.\(appointment.id.uuidString)"
+            guard !claimedAppointmentIDs.contains(appointment.id) else {
+                center.removePendingNotificationRequests(withIdentifiers: [identifier])
+                continue
+            }
+            let fireDate = appointment.time.addingTimeInterval(-24 * 3600)
+            guard fireDate > .now else { continue }
+            let content = UNMutableNotificationContent()
+            content.title = "موعد \(patient.name) غداً: من يرافقه؟"
+            content.body = "\(appointment.title) الساعة \(appointment.time.formatted(Date.FormatStyle(date: .omitted, time: .shortened).locale(Locale(identifier: "ar")))). لم يُعلن أحد مرافقته بعد؛ اضغط «سأرافقه» ليعرف الباقون."
+            content.sound = .default
+            content.threadIdentifier = "patientAppointment"
+            content.attachAppLogo()
+            let components = calendar.dateComponents([.year, .month, .day, .hour, .minute], from: fireDate)
+            center.add(UNNotificationRequest(identifier: identifier, content: content, trigger: UNCalendarNotificationTrigger(dateMatching: components, repeats: false)))
+        }
+    }
+
     /// إشعار بقرب انتهاء دواء محدد المدة أو حاجته لإعادة الصرف؛ مرة واحدة لكل دواء.
+
     private func notifyEndingCourses(_ status: PatientDailyStatus) {
         guard notificationPrefs.courseEnding else { return }
         for course in status.endingCourses where !notifiedCourseNames.contains(course.name) {

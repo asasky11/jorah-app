@@ -222,7 +222,7 @@ private struct AccountCard: View {
 
     var body: some View {
         HStack(spacing: 14) {
-            ProfileAvatar(photoData: profile?.photoData, size: 56)
+            ProfileAvatar(photoData: profile?.photoData, size: 56, photoURL: account?.photoURL)
             VStack(alignment: .leading, spacing: 4) {
                 Text(profile?.name.isEmpty == false ? profile!.name : (account?.displayName ?? "مستخدم جرعة"))
                     .font(.headline)

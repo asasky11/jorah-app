@@ -219,6 +219,21 @@ final class ReminderScheduler {
             result.append((item.time, request(id: "dose", item: item, content: content, date: item.time)))
         }
 
+        // التنبيه التمهيدي (قبل الموعد بربع ساعة): للأدوية المرتبطة بالطعام فقط، هادئ بلا أزرار ولا صوت مرتفع.
+        let preAlert = item.time.addingTimeInterval(-15 * 60)
+        if let instruction = info?.instruction, [.withFood, .beforeFood, .afterFood, .emptyStomach].contains(instruction), preAlert > now {
+            let content = UNMutableNotificationContent()
+            content.title = "جرعتك بعد ربع ساعة"
+            content.body = "\(item.title) \(instruction.title). " + preparationHint(for: instruction)
+            content.sound = nil
+            content.interruptionLevel = .passive
+            content.threadIdentifier = "medication"
+            content.userInfo = ["itemID": item.id.uuidString, "kind": "preAlert"]
+            content.attachAppLogo()
+            result.append((preAlert, request(id: "pre", item: item, content: content, date: preAlert)))
+        }
+
+
 
         // متابعة متكررة في وضع الزهايمر حتى يُضغط «أخذت الدواء»؛ تُلغى تلقائياً عند التأكيد لأن المزامنة تعيد البناء.
         if plan.isAlzheimerMode {
@@ -255,7 +270,18 @@ final class ReminderScheduler {
         }
     }
 
+    /// تمهيد عملي قبل الجرعة المرتبطة بالطعام.
+    private func preparationHint(for instruction: IntakeInstruction) -> String {
+        switch instruction {
+        case .withFood, .afterFood: "جهّز وجبة خفيفة أو كوب حليب لتأخذها مع الأكل."
+        case .beforeFood: "خذها الآن أو قبل الأكل بقليل، ثم تناول وجبتك."
+        case .emptyStomach: "لا تأكل شيئاً حتى تأخذها، ثم انتظر نصف ساعة قبل الطعام."
+        default: ""
+        }
+    }
+
     /// نص إشعار الجرعة: في وضع الزهايمر وصف بصري بسيط، وإلا اسم الدواء وجرعته وتعليماته.
+
 
     private func doseBody(for item: ReminderItem, info: MedicationInfo?, isAlzheimerMode: Bool) -> String {
         if isAlzheimerMode {
@@ -352,10 +378,39 @@ final class ReminderScheduler {
             result.append((reportTime, request(id: "report", item: item, content: content, date: reportTime)))
         }
 
-        if let lead = item.reminderLeadTime {
+        // محرك المواعيد (٣.١): قبل الموعد بيوم للتنسيق، وبـ١٢ ساعة للتحضيرات إن وُجدت، وبساعتين للانطلاق مع زر الطريق.
+        let dayBefore = item.time.addingTimeInterval(-24 * 3600)
+        if dayBefore > now {
+            let content = UNMutableNotificationContent()
+            content.title = "موعدك غداً: \(item.title)"
+            content.body = "غداً الساعة \(timeText) مع \(item.detail)\(placeSuffix). نسّق مع عائلتك من يرافقك."
+            configure(content, item: item, plan: plan, category: Self.appointmentCategory, thread: "appointment", kind: "day")
+            result.append((dayBefore, request(id: "day", item: item, content: content, date: dayBefore)))
+        }
+        if let notes = item.notes?.trimmingCharacters(in: .whitespacesAndNewlines), !notes.isEmpty {
+            let halfDay = item.time.addingTimeInterval(-12 * 3600)
+            if halfDay > now {
+                let content = UNMutableNotificationContent()
+                content.title = "تحضيرات موعد \(item.title)"
+                content.body = "\(notes). الموعد الساعة \(timeText)."
+                configure(content, item: item, plan: plan, category: Self.appointmentCategory, thread: "appointment", kind: "prep")
+                result.append((halfDay, request(id: "prep", item: item, content: content, date: halfDay)))
+            }
+        }
+        let twoHours = item.time.addingTimeInterval(-2 * 3600)
+        if twoHours > now, item.reminderLeadTime != 2 * 3600 {
+            let content = UNMutableNotificationContent()
+            content.title = "استعد للانطلاق: \(item.title) بعد ساعتين"
+            content.body = "الساعة \(timeText)\(placeSuffix). اضغط «طريقي إلى العيادة» لفتح المسار."
+            configure(content, item: item, plan: plan, category: Self.appointmentCategory, thread: "appointment", kind: "depart")
+            result.append((twoHours, request(id: "depart", item: item, content: content, date: twoHours)))
+        }
+
+        if let lead = item.reminderLeadTime, lead != 24 * 3600 {
 
             let date = item.time.addingTimeInterval(-lead)
             if date > now {
+
                 let content = UNMutableNotificationContent()
                 content.title = "موعد قادم \(leadText(lead))"
                 content.body = "\(item.title) مع \(item.detail) الساعة \(timeText)\(placeSuffix)."
