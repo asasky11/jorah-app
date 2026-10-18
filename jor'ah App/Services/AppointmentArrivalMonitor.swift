@@ -139,7 +139,7 @@ final class AppointmentArrivalMonitor: NSObject, CLLocationManagerDelegate {
             "appointment_time": ISO8601DateFormatter().string(from: appointment.time),
             "navigation_state": [
                 "is_en_route": appointment.arrivedAt == nil && distance != nil,
-                "distance_to_target_meters": distance.map { Int($0.rounded()) } ?? NSNull(),
+                "distance_to_target_meters": distance.map { Int($0.rounded()) } ?? NSNull() as Any,
                 "arrival_confirmed": appointment.arrivedAt != nil
             ],
             "patient_view_payload": [

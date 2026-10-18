@@ -22,8 +22,21 @@ struct SafeZoneSettingsView: View {
     @State private var infoMessage: String?
     @State private var isCheckingWiFi = false
     @State private var photoSelection: PhotosPickerItem?
+    /// البحث عن عنوان المنزل الجديد بالنص.
+    @State private var addressQuery = ""
+    @State private var isSearchingAddress = false
+    /// العنوان النصي للمركز الحالي (تحويل عكسي للعرض فقط).
+    @State private var centerAddress: String?
+    @State private var isConfirmingHomeChange = false
 
     private var canSave: Bool { draftCenter != nil }
+
+    /// هل يختلف المركز المختار عن منزل محفوظ سابقاً (بأكثر من ٥٠ متراً)؟
+    private var isHomeChanged: Bool {
+        guard let saved = monitor.zone?.center, let draft = draftCenter else { return false }
+        return saved.location.distance(from: draft.location) > 50
+    }
+
 
     var body: some View {
         ZStack {
@@ -41,7 +54,9 @@ struct SafeZoneSettingsView: View {
                         withAnimation(.spring(duration: 0.3)) { draftCenter = point }
                     }
 
+                    homeLocationCard
                     radiiCard
+
                     homeWiFiCard
                     returnHomeMediaCard
 
@@ -79,9 +94,10 @@ struct SafeZoneSettingsView: View {
             .scrollIndicators(.hidden)
             .safeAreaInset(edge: .bottom) {
                 VStack(spacing: 6) {
-                    PrimaryButton(title: "حفظ النطاق الآمن", symbolName: "checkmark.shield.fill", tint: JorahColor.success, height: 54, cornerRadius: 16) {
-                        save()
+                    PrimaryButton(title: isHomeChanged ? "حفظ موقع المنزل الجديد" : "حفظ النطاق الآمن", symbolName: "checkmark.shield.fill", tint: JorahColor.success, height: 54, cornerRadius: 16) {
+                        if isHomeChanged { isConfirmingHomeChange = true } else { save() }
                     }
+
                     .disabled(!canSave)
                     if !canSave {
                         Label("حدد موقع المنزل أولاً: اضغط على الخريطة أو «استخدام موقعي كمركز».", systemImage: "info.circle")
@@ -115,7 +131,14 @@ struct SafeZoneSettingsView: View {
                 }
             }
         }
+        .alert("تغيير موقع المنزل؟", isPresented: $isConfirmingHomeChange) {
+            Button("نعم، هذا هو المنزل الجديد", role: .destructive) { save() }
+            Button("تراجع", role: .cancel) {}
+        } message: {
+            Text("سيصبح الموقع المختار هو منزل المريض الثابت الذي تُقاس منه كل تنبيهات النطاق الآمن، ويظهر لشركاء الرعاية على الخريطة.")
+        }
         .alert("معلومة", isPresented: Binding(get: { infoMessage != nil }, set: { if !$0 { infoMessage = nil } })) {
+
             Button("حسناً", role: .cancel) {}
         } message: {
             Text(infoMessage ?? "")
@@ -125,7 +148,96 @@ struct SafeZoneSettingsView: View {
 
     // MARK: - البطاقات
 
+    /// موقع المنزل الثابت: مركز النطاق الآمن لا يتغير بتنقّل المريض، ويُبدَّل فقط باختيار موقع جديد هنا ثم الحفظ.
+    private var homeLocationCard: some View {
+        FormCard(title: "موقع المنزل الثابت", symbolName: "house.fill", tint: JorahColor.primary) {
+            Text("مركز النطاق الآمن هو منزل المريض الثابت. لا يتغير بتنقّله، ولا يتغير إلا إذا اخترت موقعاً جديداً هنا وحفظته.")
+                .font(.footnote)
+                .foregroundStyle(JorahColor.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            FormDivider()
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: monitor.zone == nil ? "house.slash" : "mappin.and.ellipse")
+                    .foregroundStyle(monitor.zone == nil ? JorahColor.warning : JorahColor.success)
+                    .frame(width: 24)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(monitor.zone == nil ? "لم يُحدَّد المنزل بعد" : "المنزل المحفوظ")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(JorahColor.textPrimary)
+                    Text(centerAddress ?? (draftCenter.map { String(format: "%.5f، %.5f", $0.latitude, $0.longitude) } ?? "اختر الموقع بإحدى الطرق أدناه"))
+                        .font(.caption)
+                        .foregroundStyle(JorahColor.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+            }
+            .frame(minHeight: JorahMetrics.minTouchTarget)
+
+            if isHomeChanged {
+                HStack(spacing: 8) {
+                    Label("سيُغيَّر موقع المنزل عند الحفظ", systemImage: "exclamationmark.triangle.fill")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(JorahColor.warning)
+                    Spacer()
+                    Button("تراجع") {
+                        guard let saved = monitor.zone?.center else { return }
+                        withAnimation(.spring(duration: 0.3)) {
+                            draftCenter = saved
+                            cameraPosition = .region(MKCoordinateRegion(center: saved.coordinate, latitudinalMeters: greenRadius * 4, longitudinalMeters: greenRadius * 4))
+                        }
+                    }
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(JorahColor.tint)
+                    .buttonStyle(.pressable)
+                }
+                .padding(10)
+                .background(JorahColor.warning.opacity(0.1), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            }
+
+            FormDivider()
+            Text("تغيير الموقع")
+                .font(.caption.weight(.bold))
+                .foregroundStyle(JorahColor.textSecondary)
+
+            Button(action: useCurrentLocation) {
+                Label("أنا في المنزل الآن: استخدام موقعي", systemImage: "location.fill")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(JorahColor.tint)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .frame(minHeight: JorahMetrics.minTouchTarget)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.pressable)
+
+            HStack(spacing: 8) {
+                IconTextField(symbolName: "magnifyingglass", placeholder: "أو ابحث بعنوان المنزل (الحي، الشارع، المدينة)", text: $addressQuery)
+                    .adaptiveTextDirection(for: addressQuery)
+                    .onSubmit { searchAddress() }
+                Button(action: searchAddress) {
+                    Group {
+                        if isSearchingAddress { ProgressView().tint(.white) } else { Image(systemName: "arrow.left") }
+                    }
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 40, height: 40)
+                    .background(JorahColor.primary, in: Circle())
+                }
+                .buttonStyle(.pressable)
+                .disabled(addressQuery.trimmingCharacters(in: .whitespaces).isEmpty || isSearchingAddress)
+                .accessibilityLabel("بحث عن العنوان")
+            }
+
+            Label("أو انقر على الخريطة أعلاه لتحديد موقع المنزل بدقة.", systemImage: "hand.tap")
+                .font(.caption)
+                .foregroundStyle(JorahColor.textSecondary)
+                .padding(.top, 4)
+        }
+        .task(id: draftCenter) { await reverseGeocodeCenter() }
+    }
+
     private var radiiCard: some View {
+
         FormCard(title: "حدود النطاق", symbolName: "location.circle.fill", tint: JorahColor.success) {
             radiusRow(title: "الطوق الأخضر (المنزل)", value: greenRadius, tint: JorahColor.success)
             Slider(value: Binding(get: { greenRadius }, set: { newValue in
@@ -171,19 +283,8 @@ struct SafeZoneSettingsView: View {
 
             FormDivider()
 
-            Button(action: useCurrentLocation) {
-                Label("أنا في المنزل الآن: استخدام موقعي كمركز", systemImage: "location.fill")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(JorahColor.tint)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .frame(minHeight: JorahMetrics.minTouchTarget)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.pressable)
-
-            FormDivider()
-
             Toggle(isOn: $isEnabled) {
+
                 HStack(spacing: 10) {
                     Image(systemName: "sensor.tag.radiowaves.forward.fill")
                         .font(.body)
@@ -366,7 +467,39 @@ struct SafeZoneSettingsView: View {
         }
     }
 
+    /// يحوّل العنوان المكتوب إلى موقع ويجعله مركز المنزل الجديد (بانتظار الحفظ).
+    private func searchAddress() {
+        let query = addressQuery.trimmingCharacters(in: .whitespaces)
+        guard !query.isEmpty else { return }
+        isSearchingAddress = true
+        Task {
+            defer { isSearchingAddress = false }
+            let placemarks = (try? await CLGeocoder().geocodeAddressString(query, in: nil, preferredLocale: Locale(identifier: "ar"))) ?? []
+            guard let coordinate = placemarks.first?.location?.coordinate else {
+                infoMessage = "لم يُعثر على هذا العنوان. جرّب صيغة أوضح (الحي والمدينة) أو انقر على الخريطة."
+                return
+            }
+            let point = GeoPoint(latitude: coordinate.latitude, longitude: coordinate.longitude)
+            withAnimation(.spring(duration: 0.3)) {
+                draftCenter = point
+                cameraPosition = .region(MKCoordinateRegion(center: coordinate, latitudinalMeters: greenRadius * 4, longitudinalMeters: greenRadius * 4))
+            }
+        }
+    }
+
+    /// عنوان نصي مختصر للمركز الحالي، للعرض فقط.
+    private func reverseGeocodeCenter() async {
+        guard let draftCenter else {
+            centerAddress = nil
+            return
+        }
+        let placemark = try? await CLGeocoder().reverseGeocodeLocation(draftCenter.location, preferredLocale: Locale(identifier: "ar")).first
+        let parts = [placemark?.thoroughfare, placemark?.subLocality, placemark?.locality].compactMap { $0 }.filter { !$0.isEmpty }
+        centerAddress = parts.isEmpty ? nil : parts.joined(separator: "، ")
+    }
+
     private func saveCurrentWiFi() {
+
         isCheckingWiFi = true
         Task {
             let ssid = await HomeWiFiService.currentSSID()

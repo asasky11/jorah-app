@@ -111,7 +111,7 @@ final class AuthModel {
             refreshSessionState()
             return
         }
-        Auth.auth().addStateDidChangeListener { [weak self] _, _ in
+        _ = Auth.auth().addStateDidChangeListener { [weak self] _, _ in
             Task { @MainActor in
                 guard let self else { return }
                 self.reconcileWithCloudSession()
