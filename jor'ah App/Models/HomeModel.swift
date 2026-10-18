@@ -363,7 +363,34 @@ final class HomeModel {
         items.removeAll { $0.id == id }
     }
 
+    /// يحفظ إحداثيات وجهة الموعد بعد تحويل عنوانه.
+    func setDestination(latitude: Double, longitude: Double, for id: ReminderItem.ID) {
+        update(id) {
+            $0.destinationLatitude = latitude
+            $0.destinationLongitude = longitude
+        }
+    }
+
+    /// يؤكد وصول المريض إلى موقع الموعد.
+    func markArrived(_ id: ReminderItem.ID, at date: Date = .now) {
+        update(id) { $0.arrivedAt = date }
+    }
+
+    /// المواعيد التي يُراقَب الوصول إليها: معلّقة، بوجهة معروفة، وضمن نافذة من ٣ ساعات قبلها إلى ٣ ساعات بعدها.
+    func appointmentsToMonitorArrival(now: Date = .now) -> [ReminderItem] {
+        items.filter {
+            $0.type == .appointment && $0.status == .pending && $0.hasDestination && $0.arrivedAt == nil
+                && $0.time > now.addingTimeInterval(-3 * 3600) && $0.time < now.addingTimeInterval(3 * 3600)
+        }
+    }
+
+    /// المواعيد القادمة بعنوان نصي بلا إحداثيات بعد، لتحويلها.
+    func appointmentsNeedingGeocoding(now: Date = .now) -> [ReminderItem] {
+        items.filter { $0.type == .appointment && $0.status == .pending && $0.time > now && !$0.hasDestination && ($0.location?.isEmpty == false) }
+    }
+
     func setReminderLeadTime(_ leadTime: TimeInterval?, for id: ReminderItem.ID) {
+
         update(id) { $0.reminderLeadTime = leadTime }
     }
 

@@ -538,8 +538,22 @@ struct PatientCareStatusCard: View {
                 center.removePendingNotificationRequests(withIdentifiers: [identifier])
                 continue
             }
+            // تذكير الانطلاق قبل الموعد بساعتين للمرافق (مع رابط التوجيه داخل التطبيق).
+            let departIdentifier = "patientAppointmentDepart.\(appointment.id.uuidString)"
+            let departDate = appointment.time.addingTimeInterval(-2 * 3600)
+            if departDate > .now, claimedAppointmentIDs.contains(appointment.id) || status.upcomingAppointments.count == 1 {
+                let depart = UNMutableNotificationContent()
+                depart.title = "انطلاق موعد \(patient.name) بعد ساعتين"
+                depart.body = "\(appointment.title)" + (appointment.location.map { " · \($0)" } ?? "") + ". افتح جرعة لبدء التوجيه إلى المستشفى."
+                depart.sound = .default
+                depart.threadIdentifier = "patientAppointment"
+                depart.attachAppLogo()
+                let departComponents = calendar.dateComponents([.year, .month, .day, .hour, .minute], from: departDate)
+                center.add(UNNotificationRequest(identifier: departIdentifier, content: depart, trigger: UNCalendarNotificationTrigger(dateMatching: departComponents, repeats: false)))
+            }
             let fireDate = appointment.time.addingTimeInterval(-24 * 3600)
             guard fireDate > .now else { continue }
+
             let content = UNMutableNotificationContent()
             content.title = "موعد \(patient.name) غداً: من يرافقه؟"
             content.body = "\(appointment.title) الساعة \(appointment.time.formatted(Date.FormatStyle(date: .omitted, time: .shortened).locale(Locale(identifier: "ar")))). لم يُعلن أحد مرافقته بعد؛ اضغط «سأرافقه» ليعرف الباقون."

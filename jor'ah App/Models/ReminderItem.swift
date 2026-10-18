@@ -103,8 +103,14 @@ struct ReminderItem: Identifiable, Equatable {
     var hospitalRecordID: UUID?
     /// اسم من أكّد الجرعة عن بُعد (مرافق وثّقها بالصورة من هاتفه)؛ لا شيء عند التأكيد من هاتف المريض.
     var confirmedBy: String?
+    /// إحداثيات وجهة الموعد (المستشفى) بعد تحويل العنوان، لكشف الوصول التلقائي.
+    var destinationLatitude: Double?
+    var destinationLongitude: Double?
+    /// وقت تأكيد الوصول إلى موقع الموعد.
+    var arrivedAt: Date?
 
     init(
+
 
         id: UUID = UUID(),
         title: String,
@@ -120,8 +126,12 @@ struct ReminderItem: Identifiable, Equatable {
         completedAt: Date? = nil,
         snoozeCount: Int = 0,
         hospitalRecordID: UUID? = nil,
-        confirmedBy: String? = nil
+        confirmedBy: String? = nil,
+        destinationLatitude: Double? = nil,
+        destinationLongitude: Double? = nil,
+        arrivedAt: Date? = nil
     ) {
+
 
         self.id = id
         self.title = title
@@ -138,7 +148,14 @@ struct ReminderItem: Identifiable, Equatable {
         self.snoozeCount = snoozeCount
         self.hospitalRecordID = hospitalRecordID
         self.confirmedBy = confirmedBy
+        self.destinationLatitude = destinationLatitude
+        self.destinationLongitude = destinationLongitude
+        self.arrivedAt = arrivedAt
     }
+
+    /// هل للموعد وجهة جغرافية معروفة؟
+    var hasDestination: Bool { destinationLatitude != nil && destinationLongitude != nil }
+
 
 
     /// التأخر بالدقائق بين موعد الجرعة وتأكيد تناولها (للجرعات المتناولة فقط).
@@ -156,7 +173,9 @@ struct ReminderItem: Identifiable, Equatable {
 extension ReminderItem: Codable {
     private enum CodingKeys: String, CodingKey {
         case id, title, detail, time, type, status, location, isCritical, notes, reminderLeadTime, completedAt, snoozeCount, hospitalRecordID, confirmedBy
+        case destinationLatitude, destinationLongitude, arrivedAt
     }
+
 
 
     init(from decoder: any Decoder) throws {
@@ -175,8 +194,12 @@ extension ReminderItem: Codable {
             completedAt: try container.decodeIfPresent(Date.self, forKey: .completedAt),
             snoozeCount: try container.decodeIfPresent(Int.self, forKey: .snoozeCount) ?? 0,
             hospitalRecordID: try container.decodeIfPresent(UUID.self, forKey: .hospitalRecordID),
-            confirmedBy: try container.decodeIfPresent(String.self, forKey: .confirmedBy)
+            confirmedBy: try container.decodeIfPresent(String.self, forKey: .confirmedBy),
+            destinationLatitude: try container.decodeIfPresent(Double.self, forKey: .destinationLatitude),
+            destinationLongitude: try container.decodeIfPresent(Double.self, forKey: .destinationLongitude),
+            arrivedAt: try container.decodeIfPresent(Date.self, forKey: .arrivedAt)
         )
+
 
     }
 
@@ -196,7 +219,11 @@ extension ReminderItem: Codable {
         try container.encode(snoozeCount, forKey: .snoozeCount)
         try container.encodeIfPresent(hospitalRecordID, forKey: .hospitalRecordID)
         try container.encodeIfPresent(confirmedBy, forKey: .confirmedBy)
+        try container.encodeIfPresent(destinationLatitude, forKey: .destinationLatitude)
+        try container.encodeIfPresent(destinationLongitude, forKey: .destinationLongitude)
+        try container.encodeIfPresent(arrivedAt, forKey: .arrivedAt)
     }
+
 
 }
 

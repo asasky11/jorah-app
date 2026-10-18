@@ -296,7 +296,7 @@
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.healthcare-fitness";
 				INFOPLIST_KEY_NSCameraUsageDescription = "يستخدم تطبيق جرعة الكاميرا لمسح الوصفات والتقارير الطبية وإرفاقها بالمواعيد، ولمسح رمز QR الخاص بدعوة شريك الرعاية، ولتصوير حبة الدواء وتوثيق إعطائه للعائلة.";
-				INFOPLIST_KEY_NSLocationAlwaysAndWhenInUseUsageDescription = "يحتاج جرعة إلى الوصول للموقع دائماً ليرصد خروج المريض من النطاق الآمن حتى عندما يكون التطبيق مغلقاً، ويرسل موقعه إلى مقدم الرعاية.";
+				INFOPLIST_KEY_NSLocationAlwaysAndWhenInUseUsageDescription = "يحتاج جرعة إلى الوصول للموقع دائماً ليرصد خروج المريض من النطاق الآمن حتى عندما يكون التطبيق مغلقاً، ويرسل موقعه إلى مقدم الرعاية، ويكشف وصوله إلى موقع موعده الطبي.";
 				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "يستخدم تطبيق جرعة موقعك لتحديد النطاق الآمن للمريض وتنبيه مقدم الرعاية عند الخروج منه.";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "يستخدم جرعة الميكروفون لتسجيل رسائل طمأنة وتذكيرات الدواء بصوتك تُشغَّل للمريض عند وقت الجرعة أو عند خروجه من النطاق الآمن.";
 				INFOPLIST_KEY_NSMotionUsageDescription = "يستخدم جرعة بيانات الحركة لمعرفة هل المريض يمشي أم راكب مركبة عند خروجه من النطاق الآمن، لتقييم درجة الطوارئ.";
@@ -362,7 +362,7 @@
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.healthcare-fitness";
 				INFOPLIST_KEY_NSCameraUsageDescription = "يستخدم تطبيق جرعة الكاميرا لمسح الوصفات والتقارير الطبية وإرفاقها بالمواعيد، ولمسح رمز QR الخاص بدعوة شريك الرعاية، ولتصوير حبة الدواء وتوثيق إعطائه للعائلة.";
-				INFOPLIST_KEY_NSLocationAlwaysAndWhenInUseUsageDescription = "يحتاج جرعة إلى الوصول للموقع دائماً ليرصد خروج المريض من النطاق الآمن حتى عندما يكون التطبيق مغلقاً، ويرسل موقعه إلى مقدم الرعاية.";
+				INFOPLIST_KEY_NSLocationAlwaysAndWhenInUseUsageDescription = "يحتاج جرعة إلى الوصول للموقع دائماً ليرصد خروج المريض من النطاق الآمن حتى عندما يكون التطبيق مغلقاً، ويرسل موقعه إلى مقدم الرعاية، ويكشف وصوله إلى موقع موعده الطبي.";
 				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "يستخدم تطبيق جرعة موقعك لتحديد النطاق الآمن للمريض وتنبيه مقدم الرعاية عند الخروج منه.";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "يستخدم جرعة الميكروفون لتسجيل رسائل طمأنة وتذكيرات الدواء بصوتك تُشغَّل للمريض عند وقت الجرعة أو عند خروجه من النطاق الآمن.";
 				INFOPLIST_KEY_NSMotionUsageDescription = "يستخدم جرعة بيانات الحركة لمعرفة هل المريض يمشي أم راكب مركبة عند خروجه من النطاق الآمن، لتقييم درجة الطوارئ.";

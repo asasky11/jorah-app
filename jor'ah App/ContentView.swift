@@ -16,6 +16,9 @@ struct ContentView: View {
     @State private var safeZoneMonitor = SafeZoneMonitor()
     /// صورة المنزل ورسالة العودة الصوتية لشاشة الطوارئ؛ مملوكة للجذر لتبقى متزامنة بين الإعدادات ووضع الزهايمر.
     @State private var returnHomeMedia = ReturnHomeMediaStore()
+    /// كشف الوصول التلقائي إلى موقع الموعد (المواعيد ٣.٢).
+    @State private var arrivalMonitor = AppointmentArrivalMonitor()
+
     @State private var insightsAgent = InsightsAgent()
     @State private var cloudSync = CloudSyncService()
     /// مشاركة موقع المريض تلقائياً مع شركاء الرعاية عبر السحاب.
@@ -719,6 +722,35 @@ struct ContentView: View {
         }
         // المزاج والألم وتنبيهات إعادة الصرف تصل للشركاء ضمن ملخص الرعاية.
         .onChange(of: dailyCheckInStore.entries) { scheduleCareShare() }
+        // المواعيد: تحويل العناوين إلى إحداثيات ثم مراقبة نطاق ٥٠ متراً حول المستشفى في نافذة الموعد.
+        .onChange(of: homeModel.items.filter { $0.type == .appointment }.map { "\($0.id)|\($0.location ?? "")|\($0.time.timeIntervalSince1970)|\($0.hasDestination)|\($0.status.rawValue)" }, initial: true) {
+            Task { await syncAppointmentArrival() }
+        }
+        // بطاقة الوصول عند دخول نطاق المستشفى.
+        .centeredModal(item: Binding(
+            get: { arrivalMonitor.arrivedAppointmentID.flatMap { homeModel.item(withID: $0) } },
+            set: { if $0 == nil { arrivalMonitor.acknowledgeArrival() } }
+        )) { appointment in
+            ArrivalCardWindow(
+                appointment: appointment,
+                hospitalRecord: profileModel.profile?.hospitalRecord(id: appointment.hospitalRecordID),
+                medicalID: MedicalIDData(
+                    profile: profileModel.profile ?? MedicalProfile(name: patientDisplayName),
+                    medications: homeModel.medications,
+                    caregiverName: caregiverDisplayName,
+                    caregiverPhone: caregiverPhone,
+                    homeAddress: settingsModel.settings.homeAddress,
+                    emergencyContacts: profileModel.profile?.emergencyContacts ?? []
+                ),
+                onConfirm: {
+                    homeModel.markArrived(appointment.id)
+                    publishCareNote("وصل \(patientDisplayName) إلى موعد \(appointment.title) وأكّد حضوره.", tag: .other)
+                    arrivalMonitor.acknowledgeArrival()
+                },
+                onDismiss: { arrivalMonitor.acknowledgeArrival() }
+            )
+        }
+
         .onChange(of: homeModel.medications.map { "\($0.name)|\($0.remainingCount)" }) { scheduleCareShare() }
 
         .onChange(of: scenePhase, initial: true) { _, phase in
@@ -1181,7 +1213,17 @@ struct ContentView: View {
         }
     }
 
+    /// يحوّل عناوين المواعيد الجديدة إلى إحداثيات ويحدّث نطاقات مراقبة الوصول.
+    private func syncAppointmentArrival() async {
+        let geocoded = await arrivalMonitor.geocode(homeModel.appointmentsNeedingGeocoding())
+        for result in geocoded {
+            homeModel.setDestination(latitude: result.latitude, longitude: result.longitude, for: result.id)
+        }
+        arrivalMonitor.sync(homeModel.appointmentsToMonitorArrival())
+    }
+
     /// يكتب ملاحظة تلقائية في سجل العائلة ليراها الشركاء (بلا حساب سحابي لا شيء يُرسل).
+
     private func publishCareNote(_ text: String, tag: BehaviorTag) {
         guard let uid = cloudUID, careFeedService.isAvailable else { return }
         let event = CareFeedEvent(kind: .note, authorUID: uid, authorName: "وكيل جرعة", text: text, tag: tag)
