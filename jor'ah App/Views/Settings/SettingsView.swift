@@ -231,11 +231,26 @@ private struct AccountCard: View {
                     .font(.footnote)
                     .foregroundStyle(JorahColor.textSecondary)
                     .lineLimit(1)
+                // البريد يظهر تحت طريقة الدخول لحسابات Google وApple حتى يعرف المستخدم أي حساب مسجّل.
+                if let email = account?.email, !email.isEmpty, account?.provider != .email {
+                    Text(email)
+                        .font(.caption)
+                        .foregroundStyle(JorahColor.textSecondary)
+                        .lineLimit(1)
+                        .environment(\.layoutDirection, .leftToRight)
+                }
+                if account?.firebaseUID != nil {
+                    Label("متصل بالسحاب · المزامنة ومشاركة الرعاية مفعّلة", systemImage: "checkmark.icloud")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(JorahColor.success)
+                        .lineLimit(1)
+                }
             }
             Spacer(minLength: 0)
         }
         .padding(JorahMetrics.cardPadding)
         .glassCard()
+
     }
 }
 

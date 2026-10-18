@@ -90,8 +90,17 @@ final class AuthModel {
     func reconcileWithCloudSession() {
         #if canImport(FirebaseAuth)
         guard isCloudAvailable, let user = Auth.auth().currentUser else { return }
+        // الحساب المحفوظ قبل دعم الصورة والبريد يُكمَل من Firebase دون تغيير هويته.
+        if let saved = account, saved.firebaseUID == user.uid, saved.provider != .guest {
+            var refreshed = saved
+            if refreshed.photoURL == nil, let photoURL = user.photoURL { refreshed.photoURL = photoURL }
+            if refreshed.email?.isEmpty != false, let email = user.email { refreshed.email = email }
+            if refreshed != saved { save(refreshed) }
+            return
+        }
         let needsUpdate = account == nil || account?.provider == .guest || account?.firebaseUID != user.uid
         guard needsUpdate else { return }
+
         let providerID = user.providerData.first?.providerID ?? ""
         let provider: Provider = providerID.contains("google") ? .google : (providerID.contains("apple") ? .apple : .email)
         let fallbackName = user.email?.split(separator: "@").first.map(String.init) ?? "مستخدم جرعة"
