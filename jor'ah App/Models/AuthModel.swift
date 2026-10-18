@@ -61,8 +61,25 @@ final class AuthModel {
     }
 
     private(set) var account: Account?
+    /// حالة الجلسة السحابية الفعلية، مصدرها Firebase لا الحساب المحفوظ محلياً.
+    enum SessionState: Equatable {
+        /// لا حساب.
+        case signedOut
+        /// ضيف بلا سحاب.
+        case guest
+        /// حساب محلي فقط (Firebase غير مهيأ أو لم يُفعَّل عند الدخول).
+        case localOnly
+        /// الحساب مسجّل سحابياً لكن جلسة Firebase انتهت أو فُقدت؛ يلزم إعادة الدخول.
+        case expired
+        /// جلسة سحابية حية.
+        case cloud
+    }
+    private(set) var sessionState: SessionState = .signedOut
+    /// هل يحتاج المستخدم لإعادة تسجيل الدخول لاستعادة المزامنة والمشاركة؟
+    var needsReauthentication: Bool { sessionState == .expired }
     /// رسالة خطأ تُعرض في نافذة مركزية، وتُمسح بعد الإغلاق.
     var errorMessage: String?
+
     private(set) var isBusy = false
     /// يرتفع مرة واحدة بعد إنشاء حساب جديد (بريد أو Google أو Apple) لعرض نافذة الترحيب والشكر.
     var pendingWelcome = false
@@ -83,7 +100,91 @@ final class AuthModel {
             account = saved
         }
         reconcileWithCloudSession()
+        observeCloudSession()
     }
+
+    /// مراقبة جلسة Firebase لحظياً: أي تغيير (دخول، خروج، انتهاء الرمز) ينعكس فوراً على الحساب وحالة الجلسة،
+    /// فلا تبقى الشاشة «كأنها خارج الجلسة» بينما المستخدم مسجّل، ولا العكس.
+    private func observeCloudSession() {
+        #if canImport(FirebaseAuth)
+        guard isCloudAvailable else {
+            refreshSessionState()
+            return
+        }
+        Auth.auth().addStateDidChangeListener { [weak self] _, _ in
+            Task { @MainActor in
+                guard let self else { return }
+                self.reconcileWithCloudSession()
+                await self.restoreCloudSessionIfNeeded()
+            }
+        }
+        #else
+        refreshSessionState()
+        #endif
+    }
+
+    /// يحدّث حالة الجلسة من الحساب المحفوظ وجلسة Firebase الحالية.
+    func refreshSessionState() {
+        guard let account else {
+            sessionState = .signedOut
+            return
+        }
+        if account.provider == .guest {
+            sessionState = .guest
+            return
+        }
+        #if canImport(FirebaseAuth)
+        guard isCloudAvailable else {
+            sessionState = .localOnly
+            return
+        }
+        if let user = Auth.auth().currentUser, user.uid == account.firebaseUID {
+            sessionState = .cloud
+        } else if account.firebaseUID != nil {
+            sessionState = .expired
+        } else {
+            sessionState = .localOnly
+        }
+        #else
+        sessionState = .localOnly
+        #endif
+    }
+
+    /// إن كان الحساب سحابياً لكن جلسة Firebase مفقودة: يحاول استعادة جلسة Google صامتاً، وإلا يعلّم الحاجة لإعادة الدخول.
+    func restoreCloudSessionIfNeeded() async {
+        refreshSessionState()
+        guard sessionState == .expired || (sessionState == .localOnly && account?.provider == .google) else { return }
+        #if canImport(GoogleSignIn) && canImport(FirebaseAuth)
+        guard isCloudAvailable, account?.provider == .google else { return }
+        do {
+            let user = try await GIDSignIn.sharedInstance.restorePreviousSignIn()
+            guard let idToken = user.idToken?.tokenString else { return }
+            let credential = GoogleAuthProvider.credential(withIDToken: idToken, accessToken: user.accessToken.tokenString)
+            _ = try await Auth.auth().signIn(with: credential)
+            reconcileWithCloudSession()
+            refreshSessionState()
+        } catch {
+            refreshSessionState()
+        }
+        #endif
+    }
+
+    /// إعادة تسجيل الدخول بنفس المزود: Google صامتاً أو بنافذته، وغيره بالعودة إلى شاشة الدخول مع بقاء البيانات محلياً.
+    func reauthenticate() {
+        guard let account else { return }
+        switch account.provider {
+        case .google:
+            Task {
+                await restoreCloudSessionIfNeeded()
+                if sessionState != .cloud { signInWithGoogle() }
+            }
+        case .apple, .email:
+            signOut(keepLocalData: true)
+        case .guest:
+            break
+        }
+    }
+
 
     /// يطابق الحساب المحفوظ محلياً مع جلسة Firebase الفعلية: إن كان المستخدم مسجّلاً سحابياً بينما الحساب المحلي
     /// «ضيف» أو فارغ أو بلا معرّف سحابي، يُعتمد الحساب الحقيقي حتى لا تعرض الإعدادات «غير مسجّل» أو «ضيف» خطأً.
@@ -331,9 +432,12 @@ final class AuthModel {
         return true
     }
 
-    func signOut() {
+    /// - Parameter keepLocalData: عند إعادة المصادقة فقط؛ الخروج العادي لا يمسّ البيانات المحلية أصلاً.
+    func signOut(keepLocalData: Bool = false) {
         account = nil
+        sessionState = .signedOut
         defaults.removeObject(forKey: storageKey)
+
         #if canImport(FirebaseAuth)
         try? Auth.auth().signOut()
         #endif
@@ -365,6 +469,8 @@ final class AuthModel {
         if let data = try? JSONEncoder().encode(newAccount) {
             defaults.set(data, forKey: storageKey)
         }
+        refreshSessionState()
+
     }
 
     private static func randomNonce(length: Int = 32) -> String {

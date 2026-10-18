@@ -757,6 +757,8 @@ struct ContentView: View {
             guard phase == .active else { return }
             // بطاقة الحساب تعكس الجلسة السحابية الفعلية لا علامة «ضيف» قديمة.
             auth.reconcileWithCloudSession()
+            Task { await auth.restoreCloudSessionIfNeeded() }
+
             // تمديد جداول الأدوية المتكررة حتى تغطي الأسبوعين القادمين دائماً.
             homeModel.extendSchedulesIfNeeded()
 

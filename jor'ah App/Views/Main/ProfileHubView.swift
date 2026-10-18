@@ -123,7 +123,11 @@ struct ProfileHubView: View {
                         .padding(JorahMetrics.cardPadding)
                         .glassCard()
 
+                        if auth.needsReauthentication {
+                            ExpiredSessionBanner { auth.reauthenticate() }
+                        }
                         if auth.account?.provider == .guest {
+
                             GuestDemoBanner { auth.signOut() }
                         }
 
@@ -461,4 +465,24 @@ private struct GuestDemoBanner: View {
     .environment(HealthKitService(defaults: defaults))
     .environment(\.layoutDirection, .rightToLeft)
     .environment(\.locale, Locale(identifier: "ar"))
+}
+
+/// تنبيه انتهاء الجلسة السحابية: الحساب محفوظ على الجهاز لكن Firebase لم يعد يعرفه، فتتوقف المزامنة والمشاركة حتى إعادة الدخول.
+private struct ExpiredSessionBanner: View {
+    let onReauthenticate: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label("انتهت جلسة حسابك السحابي", systemImage: "exclamationmark.icloud.fill")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(JorahColor.alert)
+            Text("بياناتك محفوظة على الجهاز، لكن المزامنة ومشاركة الرعاية وموقعك متوقفة حتى تعيد تسجيل الدخول بالحساب نفسه.")
+                .font(.footnote)
+                .foregroundStyle(JorahColor.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+            PrimaryButton(title: "إعادة تسجيل الدخول", symbolName: "arrow.clockwise", tint: JorahColor.alert, height: 44) { onReauthenticate() }
+        }
+        .padding(JorahMetrics.cardPadding)
+        .glassCard()
+    }
 }

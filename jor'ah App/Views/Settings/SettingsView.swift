@@ -34,7 +34,10 @@ struct SettingsView: View {
             ScrollView {
                 VStack(spacing: JorahMetrics.cardSpacing) {
                     // المزامنة السحابية تعمل في الخلفية تلقائياً؛ لا تحتاج بطاقة أو زراً.
-                    AccountCard(account: auth.account, profile: profileModel.profile)
+                    AccountCard(account: auth.account, profile: profileModel.profile, sessionState: auth.sessionState) {
+                        auth.reauthenticate()
+                    }
+
 
                     FormCard(title: "التنبيهات والأدوية", symbolName: "bell.badge.fill", tint: JorahColor.warning) {
                         SettingToggle(symbolName: "pills", title: "إشعارات الأدوية", isOn: $settingsModel.settings.medicationNotifications)
@@ -209,6 +212,18 @@ struct SettingsView: View {
 private struct AccountCard: View {
     let account: AuthModel.Account?
     let profile: MedicalProfile?
+    var sessionState: AuthModel.SessionState = .signedOut
+    var onReauthenticate: () -> Void = {}
+
+    private var sessionLine: (text: String, symbol: String, tint: Color)? {
+        switch sessionState {
+        case .cloud: ("متصل بالسحاب · المزامنة ومشاركة الرعاية مفعّلة", "checkmark.icloud", JorahColor.success)
+        case .expired: ("انتهت جلسة الحساب السحابي؛ أعد تسجيل الدخول لاستعادة المزامنة", "exclamationmark.icloud", JorahColor.alert)
+        case .localOnly: ("حساب على هذا الجهاز فقط؛ المزامنة غير مفعّلة", "icloud.slash", JorahColor.warning)
+        case .guest, .signedOut: nil
+        }
+    }
+
 
     private var providerText: String {
         switch account?.provider {
@@ -239,17 +254,33 @@ private struct AccountCard: View {
                         .lineLimit(1)
                         .environment(\.layoutDirection, .leftToRight)
                 }
-                if account?.firebaseUID != nil {
-                    Label("متصل بالسحاب · المزامنة ومشاركة الرعاية مفعّلة", systemImage: "checkmark.icloud")
+                if let sessionLine {
+                    Label(sessionLine.text, systemImage: sessionLine.symbol)
                         .font(.caption2.weight(.semibold))
-                        .foregroundStyle(JorahColor.success)
-                        .lineLimit(1)
+                        .foregroundStyle(sessionLine.tint)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
             Spacer(minLength: 0)
         }
         .padding(JorahMetrics.cardPadding)
         .glassCard()
+        .overlay(alignment: .bottom) {
+            if sessionState == .expired {
+                Button(action: onReauthenticate) {
+                    Label("إعادة تسجيل الدخول", systemImage: "arrow.clockwise.circle.fill")
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 14)
+                        .frame(height: 36)
+                        .background(JorahColor.alert, in: Capsule())
+                }
+                .buttonStyle(.pressable)
+                .offset(y: 18)
+            }
+        }
+        .padding(.bottom, sessionState == .expired ? 18 : 0)
+
 
     }
 }
