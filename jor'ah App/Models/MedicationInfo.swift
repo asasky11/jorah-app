@@ -131,6 +131,36 @@ struct MedicationInfo: Identifiable, Equatable, Codable {
     /// عدّاد أنصاف الحبات المستهلكة قبل خصم حبة كاملة.
     var consumedHalves: Int = 0
 
+    private enum CodingKeys: String, CodingKey {
+        case name, dosage, shape, color, instruction, packageSize, remainingCount, lowStockThreshold, isCritical, courseEndDate, schedule
+        case dosageForm, doseAmount, dropSite, openedAt, courseStartDate, consumedHalves
+    }
+
+    /// فك ترميز متسامح: كل حقل أُضيف بعد الإصدار الأول اختياري بقيمة افتراضية، حتى لا تفشل قراءة البيانات
+    /// المحفوظة بإصدار أقدم (فشل القراءة كان يعني اختفاء كل الأدوية والجرعات بعد التحديث).
+    init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        name = try container.decode(String.self, forKey: .name)
+        dosage = try container.decodeIfPresent(String.self, forKey: .dosage) ?? ""
+        shape = (try? container.decodeIfPresent(PillShape.self, forKey: .shape)) ?? .round
+        color = (try? container.decodeIfPresent(PillColor.self, forKey: .color)) ?? .white
+        instruction = (try? container.decodeIfPresent(IntakeInstruction.self, forKey: .instruction)) ?? .none
+        let size = try container.decodeIfPresent(Int.self, forKey: .packageSize) ?? 30
+        packageSize = max(size, 1)
+        remainingCount = min(try container.decodeIfPresent(Int.self, forKey: .remainingCount) ?? packageSize, packageSize)
+        lowStockThreshold = try container.decodeIfPresent(Int.self, forKey: .lowStockThreshold) ?? 5
+        isCritical = try container.decodeIfPresent(Bool.self, forKey: .isCritical) ?? false
+        courseEndDate = try container.decodeIfPresent(Date.self, forKey: .courseEndDate)
+        schedule = try? container.decodeIfPresent(MedicationSchedule.self, forKey: .schedule)
+        dosageForm = (try? container.decodeIfPresent(DosageForm.self, forKey: .dosageForm)) ?? .tablet
+        doseAmount = max(0.25, try container.decodeIfPresent(Double.self, forKey: .doseAmount) ?? 1)
+        dropSite = try? container.decodeIfPresent(DropSite.self, forKey: .dropSite)
+        openedAt = try container.decodeIfPresent(Date.self, forKey: .openedAt)
+        courseStartDate = try container.decodeIfPresent(Date.self, forKey: .courseStartDate)
+        consumedHalves = try container.decodeIfPresent(Int.self, forKey: .consumedHalves) ?? 0
+    }
+
+
 
     /// صلاحية العبوة بعد الفتح، للقطرات.
     var discardDate: Date? {

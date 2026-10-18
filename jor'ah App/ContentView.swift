@@ -1258,7 +1258,10 @@ struct ContentView: View {
             return
         }
         let localIsNewer = localOwnerMatches && localHasData && lastLocalChangeAt > snapshot.updatedAt.timeIntervalSince1970
-        if localIsNewer {
+        // لقطة سحابية فارغة (رُفعت بالخطأ بعد فشل قراءة محلي) لا تُطبَّق أبداً فوق بيانات محلية موجودة.
+        let cloudIsEmpty = snapshot.items.isEmpty && snapshot.medications.isEmpty
+        if localIsNewer || (cloudIsEmpty && localHasData && localOwnerMatches) {
+
             await cloudSync.upload(currentSnapshot, uid: uid)
             return
         }

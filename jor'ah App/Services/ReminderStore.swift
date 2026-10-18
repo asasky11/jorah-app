@@ -37,14 +37,32 @@ final class ReminderStore {
 
     /// يقرأ البيانات المحفوظة ومرفقاتها؛ يعيد لا شيء عند أول تشغيل أو إن تعذرت القراءة.
     func load() -> Contents? {
-        guard let data = try? Data(contentsOf: snapshotURL) else { return nil }
+        let corruptURL = directory.appendingPathComponent("reminders.corrupt.json")
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .secondsSince1970
-        guard let file = try? decoder.decode(SnapshotFile.self, from: data) else {
-            // لا نكتب فوق ملف تالف بصمت؛ نحتفظ به جانباً ليمكن استرجاعه يدوياً.
-            try? FileManager.default.moveItem(at: snapshotURL, to: directory.appendingPathComponent("reminders.corrupt.json"))
-            return nil
+
+        var file: SnapshotFile?
+        if let data = try? Data(contentsOf: snapshotURL) {
+            file = try? decoder.decode(SnapshotFile.self, from: data)
+            if file == nil {
+                // لا نكتب فوق ملف تالف بصمت؛ نحتفظ به جانباً ليُسترجع تلقائياً عندما يفهمه إصدار لاحق.
+                try? FileManager.default.removeItem(at: corruptURL)
+                try? FileManager.default.moveItem(at: snapshotURL, to: corruptURL)
+            }
         }
+
+        // استرجاع تلقائي: ملف سابق تعذّرت قراءته بإصدار أقدم (مثل حقول جديدة غير اختيارية) يُقرأ الآن
+        // بفك الترميز المتسامح، ويُعتمد إن كان الملف الحالي مفقوداً أو فارغاً أو أقدم منه.
+        if let corruptData = try? Data(contentsOf: corruptURL), let recovered = try? decoder.decode(SnapshotFile.self, from: corruptData) {
+            let currentIsEmpty = file.map { $0.items.isEmpty && $0.medications.isEmpty } ?? true
+            if currentIsEmpty || recovered.updatedAt > (file?.updatedAt ?? .distantPast) {
+                file = recovered
+            }
+            try? FileManager.default.removeItem(at: corruptURL)
+        }
+
+        guard let file else { return nil }
+
         let items = file.items.map { stored -> ReminderItem in
             var item = stored.item
             // المرفق الذي فُقد ملفه يُستبعد بدل أن يظهر فارغاً.
