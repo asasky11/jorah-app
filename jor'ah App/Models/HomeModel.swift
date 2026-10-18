@@ -512,17 +512,23 @@ extension HomeModel {
     /// يستبدل بطاقة الدواء كاملة ويطبّق الجرعة والأهمية على كل جرعاته المجدولة.
     func updateMedication(_ info: MedicationInfo) {
         guard let index = medications.firstIndex(where: { $0.name == info.name }) else { return }
+        let hadLessStock = medications[index].remainingCount < info.remainingCount
         medications[index] = info
         for itemIndex in items.indices where items[itemIndex].title == info.name {
             items[itemIndex].detail = info.dosage
             items[itemIndex].isCritical = info.isCritical
         }
+        // زيادة المخزون (إعادة تعبئة) تمدّد الجدول فوراً لتغطية الجرعات الجديدة.
+        if hadLessStock { extendSchedulesIfNeeded() }
+
     }
 
     func refillMedication(named name: String) {
         guard let index = medications.firstIndex(where: { $0.name == name }) else { return }
         medications[index].refill()
+        extendSchedulesIfNeeded()
     }
+
 
     /// يحذف الدواء وكل جرعاته.
     func removeMedication(named name: String) {
@@ -696,8 +702,29 @@ struct DoseAction: Equatable, Identifiable {
 // MARK: - الجدول المحفوظ وتمديده
 
 extension HomeModel {
+    /// عدد الجرعات التي يغطيها المخزون الحالي (`nil` لما لا يُخصم بالكمية كالمراهم).
+    func stockCoverage(of info: MedicationInfo) -> Int? {
+        guard info.dosageForm.tracksQuantity else { return nil }
+        return Int((Double(info.remainingCount) / max(0.25, info.doseAmount)).rounded(.down))
+    }
+
+    /// كم جرعة إضافية يمكن جدولتها لدواء دون أن تتجاوز الجرعات المعلّقة القادمة مخزونه.
+    /// لا تُجدول جرعات بلا دواء يغطيها؛ عند إعادة التعبئة يُمدَّد الجدول تلقائياً.
+    func schedulingBudget(for info: MedicationInfo, now: Date = .now) -> Int? {
+        guard let coverage = stockCoverage(of: info) else { return nil }
+        let pendingUpcoming = items.filter { $0.type == .medication && $0.title == info.name && $0.status == .pending && $0.time > now }.count
+        return max(0, coverage - pendingUpcoming)
+    }
+
+    /// يقصّ قائمة جرعات مولَّدة على ما يغطيه المخزون (الأقرب زمناً أولاً).
+    func capToStock(_ occurrences: [ReminderItem], for info: MedicationInfo, now: Date = .now) -> [ReminderItem] {
+        guard let budget = schedulingBudget(for: info, now: now) else { return occurrences }
+        return Array(occurrences.sorted { $0.time < $1.time }.prefix(budget))
+    }
+
     /// الجدول الفعّال لدواء: المحفوظ مع بطاقته، أو المستنتج من جرعاته للأدوية القديمة.
     func schedule(of name: String) -> MedicationSchedule? {
+
         if let saved = medicationInfo(named: name)?.schedule { return saved }
         return MedicationSchedule.inferred(from: doses(of: name), calendar: calendar)
     }
@@ -730,20 +757,20 @@ extension HomeModel {
                 guard courseEndDay >= today else { continue }
                 end = min(end, courseEndDay)
             }
-            let lastGeneratedDay = existing.map { calendar.startOfDay(for: $0.time) }.max()
-            let start: Date
-            if let lastGeneratedDay, let next = calendar.date(byAdding: .day, value: 1, to: lastGeneratedDay) {
-                start = max(today, next)
-            } else {
-                start = today
-            }
+            // يُستأنف من آخر جرعة مولَّدة (قد يكون اليوم نفسه إن قُصّت الجرعات على المخزون سابقاً).
+            let lastGeneratedTime = existing.map(\.time).max()
+            let start = lastGeneratedTime.map { max(today, calendar.startOfDay(for: $0)) } ?? today
             guard start <= end else { continue }
             let template = existing.last ?? ReminderItem(title: info.name, detail: info.dosage, time: now, type: .medication, isCritical: info.isCritical)
-            added.append(contentsOf: schedule.occurrences(
+            // الجرعات تُمدَّد فقط بقدر ما يغطيه المخزون؛ ما بعده يُجدول بعد إعادة التعبئة.
+            let generated = schedule.occurrences(
                 title: info.name, detail: template.detail, isCritical: template.isCritical,
                 from: start, through: end, now: now, calendar: calendar
-            ))
+            ).filter { candidate in lastGeneratedTime.map { candidate.time > $0 } ?? true }
+            added.append(contentsOf: capToStock(generated, for: info, now: now))
+
         }
+
 
         if medicationsChanged { medications = updatedMedications }
         if !added.isEmpty { items.append(contentsOf: added) }
@@ -770,10 +797,11 @@ extension HomeModel {
         let start: Date
         if case .once(let day) = schedule.repeatRule { start = max(today, calendar.startOfDay(for: day)) } else { start = today }
         guard start <= end else { return }
-        var generated = schedule.occurrences(
+        var generated = capToStock(schedule.occurrences(
             title: name, detail: template?.detail ?? info.dosage, isCritical: info.isCritical,
             from: start, through: end, now: now, calendar: calendar
-        )
+        ), for: info, now: now)
+
         // «مرة واحدة» اليوم بأوقات مضت كلها: تُجدول للغد بدل أن تضيع.
         if generated.isEmpty, case .once = schedule.repeatRule, let tomorrow = calendar.date(byAdding: .day, value: 1, to: today) {
             medications[index].schedule?.repeatRule = .once(tomorrow)

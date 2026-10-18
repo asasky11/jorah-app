@@ -188,8 +188,9 @@ private struct StockCard: View {
             StockBar(info: info)
                 .padding(.top, 6)
             Text(info.dosageForm.tracksQuantity
-                 ? (info.isLowStock ? "اقترب نفاد العلبة. ستصلك رسالة تذكير لإعادة التعبئة." : "يُخصم \(info.dosageForm.doseText(amount: info.doseAmount)) مع كل جرعة، وسنذكّرك بإعادة الصرف قبل النفاد بيومين.")
+                 ? (info.isLowStock ? "اقترب نفاد العلبة. أعد الصرف الآن؛ الجرعات التالية تُجدول تلقائياً بعد التعبئة." : "العبوة تغطي \(Int((Double(info.remainingCount) / max(0.25, info.doseAmount)).rounded(.down))) جرعة قادمة. يُخصم \(info.dosageForm.doseText(amount: info.doseAmount)) مع كل جرعة، وسنذكّرك بإعادة الصرف قبل النفاد بيومين.")
                  : "المرهم يُتابَع بعدد أيام الاستخدام التي حددها الطبيب لا بالكمية.")
+
                 .font(.footnote)
                 .foregroundStyle(JorahColor.textSecondary)
                 .padding(.top, 8)

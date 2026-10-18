@@ -77,6 +77,17 @@ struct AddMedicationView: View {
     private var inventory: InventoryStatus {
         InventoryStatus.compute(form: form, initialStock: packageSize, doseAmount: doseAmount, dosesPerDay: dosesPerDay, durationDays: isOngoing ? nil : durationDays)
     }
+    /// عدد الجرعات التي تغطيها العبوة فعلاً.
+    private var dosesCoveredByStock: Int? {
+        form.tracksQuantity ? Int((Double(packageSize) / max(0.25, doseAmount)).rounded(.down)) : nil
+    }
+    /// عدد الجرعات التي ستُجدول الآن: المدة (أو أسبوعان) بحدّ ما يغطيه المخزون.
+    private var scheduledDoseCount: Int {
+        let days = isOngoing ? MedicationSchedule.horizonDays : durationDays
+        let planned = days * dosesPerDay
+        return dosesCoveredByStock.map { min($0, planned) } ?? planned
+    }
+
     private var rule: RepeatRule { repeatOption.rule(weekdays: selectedWeekdays) }
     private var courseEndDate: Date? {
         isOngoing ? nil : Calendar.current.date(byAdding: .day, value: durationDays - 1, to: Calendar.current.startOfDay(for: .now))
@@ -546,6 +557,17 @@ struct AddMedicationView: View {
                     .font(.subheadline)
                     .foregroundStyle(JorahColor.textPrimary)
                     .fixedSize(horizontal: false, vertical: true)
+                if let covered = dosesCoveredByStock {
+                    FormDivider()
+                    SummaryRow(symbolName: "number.square", title: "الجرعات التي تغطيها العبوة", value: "\(covered) جرعة")
+                    SummaryRow(symbolName: "calendar.badge.checkmark", title: "ستُجدول الآن", value: "\(scheduledDoseCount) جرعة")
+                    Text("لن تُجدول جرعات بلا دواء يغطيها. سنذكّرك قبل النفاد بيومين (أو عند بقاء ٣ جرعات) لإعادة الصرف، وبعد التعبئة يستكمل الجدول تلقائياً.")
+                        .font(.footnote)
+                        .foregroundStyle(JorahColor.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.top, 4)
+                }
+
                 if let discard = inventory.discardDate {
                     Label("تُتلف العبوة \(discard.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted).locale(Locale(identifier: "ar")))) (٢٨ يوماً من الفتح).", systemImage: "calendar.badge.exclamationmark")
                         .font(.footnote)
@@ -689,8 +711,13 @@ struct AddMedicationView: View {
             openedAt: form.expiryAfterOpeningDays != nil ? .now : nil,
             courseStartDate: isOngoing ? nil : Calendar.current.startOfDay(for: .now)
         ))
+        // لا تُجدول جرعات أكثر مما تغطيه العبوة؛ الباقي يُجدول تلقائياً بعد إعادة الصرف.
+        if let saved = model.medicationInfo(named: fullName) {
+            occurrences = model.capToStock(occurrences, for: saved)
+        }
         model.add(occurrences)
         if !notificationsEnabled {
+
             NotificationService.shared.post(id: "noNotify.\(DrugCatalog.normalizedKey(fullName))", title: "جُدول \(fullName) بلا تنبيهات", body: "يمكنك تفعيل تنبيهاته لاحقاً من تفاصيل الدواء.", thread: "assistant")
         }
         onDismiss()
