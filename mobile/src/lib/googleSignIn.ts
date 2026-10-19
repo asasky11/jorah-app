@@ -1,10 +1,10 @@
-import { GoogleAuthProvider, signInWithCredential, type Auth, type UserCredential } from 'firebase/auth';
+import { GoogleAuthProvider, signInWithCredential, signInWithPopup, type Auth, type UserCredential } from 'firebase/auth';
 import { Platform } from 'react-native';
 
 /**
  * تسجيل الدخول عبر Google (نظير AuthModel.signInWithGoogle في iOS): الحساب نفسه يعمل على المنصتين.
  *
- * على أندرويد تُستخدم مكتبة @react-native-google-signin الأصلية (تحتاج بناءً تطويرياً، لا Expo Go)
+ * على الويب نستخدم نافذة Firebase القياسية، وعلى أندرويد تُستخدم مكتبة @react-native-google-signin الأصلية (تحتاج بناءً تطويرياً، لا Expo Go)
  * مع معرّف عميل الويب من Firebase للحصول على idToken يُقبل في Firebase Auth.
  * المكتبة تُحمَّل كسولاً حتى لا ينهار الويب أو Expo Go عند غيابها.
  */
@@ -31,6 +31,7 @@ function loadModule(): GoogleSigninModule | null {
 
 /** هل تسجيل Google متاح في هذا البناء؟ (الوحدة الأصلية موجودة) */
 export function isGoogleSignInAvailable(): boolean {
+  if (Platform.OS === 'web') return true;
   const mod = loadModule();
   if (!mod) return false;
   try {
@@ -45,6 +46,19 @@ export type GoogleSignInResult = { status: 'success'; credential: UserCredential
 
 /** يفتح حوار اختيار حساب Google ثم يسجّل الدخول في Firebase بالـ idToken. */
 export async function signInWithGoogle(auth: Auth): Promise<GoogleSignInResult> {
+  if (Platform.OS === 'web') {
+    try {
+      const credential = await signInWithPopup(auth, new GoogleAuthProvider());
+      return { status: 'success', credential };
+    } catch (error) {
+      const code = (error as { code?: string })?.code ?? '';
+      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') return { status: 'cancelled' };
+      if (code === 'auth/popup-blocked') return { status: 'error', message: 'حظر المتصفح نافذة تسجيل Google. اسمح بالنوافذ المنبثقة ثم حاول مجدداً.' };
+      if (code === 'auth/unauthorized-domain') return { status: 'error', message: 'هذا النطاق غير مسموح به في إعدادات Firebase. أضفه ضمن Authorized domains ثم حاول مجدداً.' };
+      const message = (error as { message?: string })?.message;
+      return { status: 'error', message: message ? `تعذر تسجيل الدخول عبر Google: ${message}` : 'تعذر تسجيل الدخول عبر Google.' };
+    }
+  }
   const mod = loadModule();
   if (!mod) return { status: 'error', message: 'تسجيل الدخول عبر Google غير متاح في هذا الإصدار.' };
   const { GoogleSignin, statusCodes } = mod;

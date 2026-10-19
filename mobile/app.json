@@ -119,6 +119,12 @@
     "scheme": "jorah",
     "experiments": {
       "typedRoutes": true
+    },
+    "extra": {
+      "router": {},
+      "eas": {
+        "projectId": "07069a8a-a7f4-4d3a-8f5c-fa450e702fa8"
+      }
     }
   }
 }

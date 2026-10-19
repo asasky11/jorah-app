@@ -20,24 +20,33 @@ npx expo start
 ```
 
 - **على هاتف أندرويد:** ثبّت تطبيق **Expo Go** من Google Play، ثم امسح رمز QR الظاهر في الطرفية.
-- **في المتصفح للمعاينة السريعة:** `npx expo start --web`.
+- **في المتصفح للمعاينة السريعة:** `npm run web`.
+- **إخراج نسخة إنتاجية:** `npm run export:web`، وينشئ الملفات الثابتة في `dist/`.
+- **نشر Firebase Hosting:** بعد تسجيل الدخول إلى Firebase CLI واختيار المشروع الصحيح من جذر المستودع، شغّل `npm run deploy:web`. يدعم النشر روابط Expo Router المباشرة عبر إعادة كتابتها إلى `index.html`.
+
+## ملاحظات الويب
+
+- تسجيل البريد وكلمة المرور وFirestore يعملون في المتصفح عند توفير متغيرات `EXPO_PUBLIC_FIREBASE_*` في `.env.local`. تسجيل Google يستخدم Firebase Authentication ولا يحتاج OAuth client ID منفصلاً في الويب.
+- فعّل **Google** من **Firebase Authentication → Sign-in method**، وأضف عنوان موقع الإنتاج (مثل `jorah-app.web.app`) إلى **Settings → Authorized domains** لكي يعمل تسجيل Google.
+- `EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID` مخصص لمكتبة تسجيل Google الأصلية على أندرويد، ولا يُستخدم في تسجيل الويب. لا تضع مفاتيح OAuth السرية أو مفاتيح حساب خدمة في متغيرات `EXPO_PUBLIC_*`؛ هذه القيم تُضمّن في التطبيق.
+- الإشعارات المجدولة في الخلفية، القفل بالبصمة، Health Connect، والموقع في الخلفية ميزات جهاز أصلي؛ تظهر الواجهة على الويب من دون محاولة تشغيلها.
 
 ## ربط Firebase (نفس مشروع iOS)
 
 1. Firebase Console ← Project settings ← **Your apps** ← **Add app** ← **Web** (</>).
 2. انسخ `.env.example` إلى `.env.local` واملأ القيم الأربع من إعدادات التطبيق.
-3. في **Authentication ← Sign-in method** تأكد أن **Email/Password** مفعّل.
+3. في **Authentication ← Sign-in method** فعّل **Email/Password** و**Google**.
 4. أعد تشغيل `npx expo start`.
 
 بدون هذه الخطوة يعمل التطبيق محلياً فقط (زر «تخطي»).
 
 ## تسجيل الدخول عبر Google
 
-- يعمل عبر `@react-native-google-signin/google-signin` (بناء تطويري، لا Expo Go) ثم `signInWithCredential` في Firebase.
+- يعمل على الويب عبر نافذة Firebase Auth (`GoogleAuthProvider`)؛ لا يحتاج معرّف OAuth في `.env.local`. على أندرويد يعمل عبر `@react-native-google-signin/google-signin` (بناء تطويري، لا Expo Go) ثم `signInWithCredential` في Firebase.
 - التطبيق مسجّل في Firebase كتطبيق أندرويد بالحزمة `com.abdullahalmuwallad.jorah`، وملف `google-services.json` في جذر `mobile/` يُنسخ عند `prebuild`.
 - بصمة SHA-1 لمفتاح التصحيح (`android/app/debug.keystore`) مضافة إلى تطبيق أندرويد في Firebase. **عند البناء للنشر** (EAS أو مفتاح توقيع آخر) أضف بصمة SHA-1 لذلك المفتاح من
   Firebase Console ← Project settings ← Your apps ← Android ← Add fingerprint، ثم أعد تنزيل `google-services.json`. بدونها يظهر خطأ «إعداد Google غير مكتمل» (DEVELOPER_ERROR).
-- معرّف عميل الويب يُقرأ من `EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID` إن وُجد، وإلا فمن القيمة المضمّنة في `src/lib/googleSignIn.ts`.
+- معرّف عميل الويب لتسجيل أندرويد يُقرأ من `EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID` إن وُجد، وإلا فمن القيمة الافتراضية في `src/lib/googleSignIn.ts`.
 
 ## توافق البيانات مع iOS
 
