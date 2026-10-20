@@ -22,6 +22,8 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         // حتى تصل استجابة الإشعار الذي فتح التطبيق من شاشة القفل.
         _ = NotificationService.shared
         ReminderScheduler.registerCategories()
+        // جلسة Apple Watch: تستقبل أزرار الساعة حتى لو وصلت قبل ظهور الواجهة.
+        WatchSyncService.shared.activate()
         return true
     }
 
