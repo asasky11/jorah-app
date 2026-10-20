@@ -32,6 +32,13 @@ struct CaregiverSyncView: View {
     /// الرمز لا يعمل على هاتف القريب دون حساب سحابي للمريض؛ يُنبَّه قبل عرضه.
     @State private var isShowingSignInRequired = false
     @State private var inviteError: String?
+    @State private var composeWindow: CareComposeWindow?
+
+    /// أدوات الإرسال لسجل العائلة من هاتف المريض، متاحة فقط بحساب سحابي.
+    private var feedComposer: CareFeedComposer? {
+        guard let cloudUID, let careFeedStore, let careFeedService, careFeedService.isAvailable else { return nil }
+        return CareFeedComposer(patientUID: cloudUID, authorUID: cloudUID, authorName: patientName, service: careFeedService, store: careFeedStore)
+    }
 
     var body: some View {
         ZStack {
@@ -68,11 +75,8 @@ struct CaregiverSyncView: View {
                     }
 
                     // سجل العائلة على هاتف المريض: ما وصل من الشركاء (توثيق، ملاحظات، مرافقة) وتأكيداته.
-                    if let cloudUID, let careFeedStore, let careFeedService, careFeedService.isAvailable {
-                        CareFeedCard(
-                            events: careFeedStore.events(for: cloudUID),
-                            composer: CareFeedComposer(patientUID: cloudUID, authorUID: cloudUID, authorName: patientName, service: careFeedService, store: careFeedStore)
-                        )
+                    if let cloudUID, let careFeedStore, feedComposer != nil {
+                        CareFeedCard(events: careFeedStore.events(for: cloudUID)) { composeWindow = $0 }
                     }
                 }
 
@@ -98,6 +102,7 @@ struct CaregiverSyncView: View {
         } message: {
             Text(inviteError ?? "")
         }
+        .careComposeWindows($composeWindow, composer: feedComposer)
         .centeredModal(isPresented: $isShowingInvite) {
             if let invite = model.currentInvite {
                 ShareAndLinkWindow(

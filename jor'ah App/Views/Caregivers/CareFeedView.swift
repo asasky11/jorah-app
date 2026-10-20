@@ -6,12 +6,10 @@ import UIKit
 /// رسائل الطمأنة، الملاحظات السلوكية، ومن سيرافق المريض في المواعيد.
 struct CareFeedCard: View {
     let events: [CareFeedEvent]
-    /// أدوات الإرسال (رسالة طمأنة، ملاحظة) تظهر لجهة الشريك فقط.
-    var composer: CareFeedComposer? = nil
+    /// أدوات الإرسال (رسالة طمأنة، خطتي اليوم، ملاحظة) تظهر عند توفر حساب سحابي فقط.
+    /// النافذة نفسها تعرضها الشاشة عبر `careComposeWindows` لا البطاقة.
+    var onCompose: ((CareComposeWindow) -> Void)? = nil
 
-    @State private var isRecordingDrop = false
-    @State private var isWritingNote = false
-    @State private var isWritingPlan = false
     @State private var expandedPhotoID: String?
     @State private var audioPlayer = VoiceClipPlayer()
 
@@ -20,23 +18,13 @@ struct CareFeedCard: View {
 
     var body: some View {
         FormCard(title: "سجل العائلة", symbolName: "person.3.fill", tint: JorahColor.tint) {
-            if let composer {
+            if let onCompose {
                 HStack(spacing: 8) {
-                    ComposerButton(title: "رسالة طمأنة", symbolName: "mic.fill", tint: JorahColor.appointment) { isRecordingDrop = true }
-                    ComposerButton(title: "خطتي اليوم", symbolName: "calendar.badge.clock", tint: Color(hex: 0x6B4E9E)) { isWritingPlan = true }
-                    ComposerButton(title: "ملاحظة", symbolName: "note.text.badge.plus", tint: JorahColor.warning) { isWritingNote = true }
+                    ComposerButton(title: "رسالة طمأنة", symbolName: "mic.fill", tint: JorahColor.appointment) { onCompose(.voiceDrop) }
+                    ComposerButton(title: "خطتي اليوم", symbolName: "calendar.badge.clock", tint: Color(hex: 0x6B4E9E)) { onCompose(.plan) }
+                    ComposerButton(title: "ملاحظة", symbolName: "note.text.badge.plus", tint: JorahColor.warning) { onCompose(.note) }
                 }
                 .padding(.bottom, 8)
-                .centeredModal(isPresented: $isRecordingDrop) {
-                    VoiceDropComposerWindow(composer: composer, onDismiss: { isRecordingDrop = false })
-                }
-                .centeredModal(isPresented: $isWritingNote) {
-                    BehaviorNoteWindow(composer: composer, onDismiss: { isWritingNote = false })
-                }
-                .centeredModal(isPresented: $isWritingPlan) {
-                    FamilyPlanWindow(composer: composer, onDismiss: { isWritingPlan = false })
-                }
-
             }
 
             if events.isEmpty {
@@ -57,6 +45,31 @@ struct CareFeedCard: View {
                     )
 
                     if index < min(events.count, 30) - 1 { FormDivider() }
+                }
+            }
+        }
+    }
+}
+
+/// نوافذ الإرسال إلى سجل العائلة.
+enum CareComposeWindow: String, Identifiable {
+    case voiceDrop, textCard, plan, note
+
+    var id: String { rawValue }
+}
+
+extension View {
+    /// يعرض نوافذ الإرسال في وسط الشاشة. يجب تطبيقه على جذر الشاشة (لا على البطاقة داخل قائمة التمرير)،
+    /// وإلا انحصرت النافذة في إطار البطاقة فظهر محتواها فوق الشاشة دون خلفيتها.
+    func careComposeWindows(_ window: Binding<CareComposeWindow?>, composer: CareFeedComposer?) -> some View {
+        centeredModal(item: window) { kind in
+            if let composer {
+                let dismiss = { window.wrappedValue = nil }
+                switch kind {
+                case .voiceDrop: VoiceDropComposerWindow(composer: composer, onDismiss: dismiss)
+                case .textCard: TextCardComposerWindow(composer: composer, onDismiss: dismiss)
+                case .plan: FamilyPlanWindow(composer: composer, onDismiss: dismiss)
+                case .note: BehaviorNoteWindow(composer: composer, onDismiss: dismiss)
                 }
             }
         }
@@ -766,12 +779,9 @@ struct TextCardComposerWindow: View {
 
 /// بطاقة لوحة مقدم الرعاية: رسالة صوتية تُشغَّل تلقائياً، وبطاقة نصية تُقرأ بصوت مسموع، وخطة اليوم.
 struct QuickCommsCard: View {
-    let composer: CareFeedComposer
     let patientName: String
-
-    @State private var isRecording = false
-    @State private var isWritingText = false
-    @State private var isWritingPlan = false
+    /// تطلب نافذة الإرسال؛ تعرضها الشاشة عبر `careComposeWindows`.
+    let onCompose: (CareComposeWindow) -> Void
 
     var body: some View {
         FormCard(title: "مركز التواصل السريع", symbolName: "bubble.left.and.waveform.fill", tint: Color(hex: 0x6B4E9E)) {
@@ -780,15 +790,12 @@ struct QuickCommsCard: View {
                 .foregroundStyle(JorahColor.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 10) {
-                CommsButton(title: "رسالة صوتية", subtitle: "تُشغَّل بصوتك", symbolName: "mic.fill", tint: JorahColor.appointment) { isRecording = true }
-                CommsButton(title: "بطاقة نصية", subtitle: "بخط كبير وتُقرأ", symbolName: "text.bubble.fill", tint: Color(hex: 0x6B4E9E)) { isWritingText = true }
-                CommsButton(title: "خطتي اليوم", subtitle: "يردّ بها الوكيل", symbolName: "calendar.badge.clock", tint: JorahColor.warning) { isWritingPlan = true }
+                CommsButton(title: "رسالة صوتية", subtitle: "تُشغَّل بصوتك", symbolName: "mic.fill", tint: JorahColor.appointment) { onCompose(.voiceDrop) }
+                CommsButton(title: "بطاقة نصية", subtitle: "بخط كبير وتُقرأ", symbolName: "text.bubble.fill", tint: Color(hex: 0x6B4E9E)) { onCompose(.textCard) }
+                CommsButton(title: "خطتي اليوم", subtitle: "يردّ بها الوكيل", symbolName: "calendar.badge.clock", tint: JorahColor.warning) { onCompose(.plan) }
             }
             .padding(.top, 8)
         }
-        .centeredModal(isPresented: $isRecording) { VoiceDropComposerWindow(composer: composer, onDismiss: { isRecording = false }) }
-        .centeredModal(isPresented: $isWritingText) { TextCardComposerWindow(composer: composer, onDismiss: { isWritingText = false }) }
-        .centeredModal(isPresented: $isWritingPlan) { FamilyPlanWindow(composer: composer, onDismiss: { isWritingPlan = false }) }
     }
 }
 
