@@ -9,3 +9,6 @@ mobile/ios/
 mobile/.env
 mobile/google-services.json
 client_*.apps.googleusercontent.com*.plist
+
+# Firebase CLI deploy cache
+.firebase/
