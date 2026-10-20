@@ -28,6 +28,8 @@ npx expo start
 
 - تسجيل البريد وكلمة المرور وFirestore يعملون في المتصفح عند توفير متغيرات `EXPO_PUBLIC_FIREBASE_*` في `.env.local`. تسجيل Google يستخدم Firebase Authentication ولا يحتاج OAuth client ID منفصلاً في الويب.
 - فعّل **Google** من **Firebase Authentication → Sign-in method**، وأضف عنوان موقع الإنتاج (مثل `jorah-app.web.app`) إلى **Settings → Authorized domains** لكي يعمل تسجيل Google.
+- لا تضف `**/node_modules/**` إلى `hosting.ignore` في `firebase.json`: Expo يضع الخطوط في `dist/assets/node_modules/`، وتجاهلها يجعل Hosting يعيد `index.html` بدلها فتبقى الصفحة بيضاء.
+- للتجربة محلياً على `localhost` أضف `localhost` إلى **Authorized domains**، وأضف `http://localhost:8081/*` إلى قيود HTTP referrers لمفتاح API في Google Cloud Console.
 - `EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID` مخصص لمكتبة تسجيل Google الأصلية على أندرويد، ولا يُستخدم في تسجيل الويب. لا تضع مفاتيح OAuth السرية أو مفاتيح حساب خدمة في متغيرات `EXPO_PUBLIC_*`؛ هذه القيم تُضمّن في التطبيق.
 - الإشعارات المجدولة في الخلفية، القفل بالبصمة، Health Connect، والموقع في الخلفية ميزات جهاز أصلي؛ تظهر الواجهة على الويب من دون محاولة تشغيلها.
 
