@@ -197,7 +197,7 @@ struct ContentView: View {
 
     // السلسلة مقسّمة إلى دوال لأن المترجم يعجز عن التحقق من أنواع سلسلة واحدة بهذا الطول.
     var body: some View {
-        engagementWiring(lifecycleWiring(safeZoneWiring(rootScreen)))
+        watchWiring(engagementWiring(lifecycleWiring(safeZoneWiring(rootScreen))))
             .environment(health)
             .environment(dailyCheckInStore)
             .environment(doseCheckInStore)
@@ -887,6 +887,16 @@ struct ContentView: View {
     }
 
     /// دورة الحياة: المزامنة عند العودة، الاستعادة والرفع السحابي، إشعارات التذكير، ومشاركة المؤشرات.
+    /// جرعات اليوم والغد تُرسل إلى Apple Watch مع كل تغيير، وعند كل عودة إلى التطبيق (قد يتبدل اليوم).
+    private func watchWiring(_ view: some View) -> some View {
+        view
+            .onChange(of: homeModel.items, initial: true) { WatchSyncService.shared.push(items: homeModel.items) }
+            .onChange(of: scenePhase) { _, phase in
+                guard phase == .active else { return }
+                WatchSyncService.shared.push(items: homeModel.items)
+            }
+    }
+
     private func lifecycleWiring(_ view: some View) -> some View {
         view
         // المساعد الذكي يفحص البيانات كلما عاد التطبيق إلى المقدمة ويرسل إشعاراً عن أي خلل جديد.
@@ -957,6 +967,7 @@ struct ContentView: View {
         // أزرار الإشعار (أخذت الدواء، تأجيل، تخطّي، طريقي إلى العيادة) تُنفَّذ هنا على البيانات.
         .onAppear {
             NotificationService.shared.onResponse = handleNotificationResponse
+            WatchSyncService.shared.onAction = handleWatchAction
             NotificationService.shared.onForegroundNotification = announceIfNeeded
             health.onSnapshotUpdated = publishHealthIfEnabled
             // كل جرعة تُؤخذ تبدأ متابعة ما بعد الجرعة: سؤال «كيف تشعر الآن؟» بعد ساعتين بأزرار بلا كتابة،
@@ -1279,6 +1290,21 @@ struct ContentView: View {
         }
         if let (doseID, feeling) = ReminderScheduler.checkInAction(for: info) {
             handleDoseCheckIn(doseID: doseID, feeling: feeling)
+        }
+    }
+
+    /// زر ضغطه المستخدم على Apple Watch (من التطبيق أو من إشعار ظهر على الساعة).
+    private func handleWatchAction(_ action: WatchDoseAction) {
+        guard let item = homeModel.item(withID: action.doseID) else { return }
+        switch action.kind {
+        case .taken:
+            homeModel.markTaken(item.id, now: action.date)
+        case .skip:
+            homeModel.skip(item.id, now: action.date)
+        case .snooze:
+            // إن أُجِّلت الجرعة من الإشعار على الآيفون نفسه فقد تغيّر وقتها، فلا تُؤجَّل مرتين.
+            guard abs(item.time.timeIntervalSince(action.expectedTime)) < 1 else { return }
+            homeModel.snooze(item.id, minutes: action.minutes, now: action.date)
         }
     }
 
