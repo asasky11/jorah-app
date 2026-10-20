@@ -18,6 +18,7 @@ struct PatientLocationView: View {
     @Environment(CareFeedService.self) private var careFeedService: CareFeedService?
     @State private var photoProofDose: ReminderItem?
     @State private var voiceReminderMedication: VoiceReminderTarget?
+    @State private var composeWindow: CareComposeWindow?
 
     /// اسم دواء مغلّف ليُعرض في نافذة مركزية.
     private struct VoiceReminderTarget: Identifiable {
@@ -83,8 +84,8 @@ struct PatientLocationView: View {
 
 
                     // ٣) مركز التواصل السريع الناطق.
-                    if let composer {
-                        QuickCommsCard(composer: composer, patientName: patient.name)
+                    if composer != nil {
+                        QuickCommsCard(patientName: patient.name) { composeWindow = $0 }
                     }
 
                     // ٤) سجل الأحداث: من أعطى الدواء ومتى، التوثيق، الملاحظات، الرسائل، والخروج والدخول.
@@ -190,6 +191,7 @@ struct PatientLocationView: View {
                 alerts = update
             }
         }
+        .careComposeWindows($composeWindow, composer: composer)
         .centeredModal(item: $photoProofDose) { dose in
             if let composer {
                 PhotoProofWindow(composer: composer, dose: dose, onDismiss: { photoProofDose = nil })
