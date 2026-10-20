@@ -77,10 +77,11 @@ extension View {
     /// يناسب حقول الاسم والعنوان والملاحظات التي قد تُكتب بالعربية أو الإنجليزية؛ لا يناسب حقول
     /// الأرقام أو البريد أو الهاتف التي تبقى يسارية دائماً بصرف النظر عن أول حرف.
     func adaptiveTextDirection(for text: some StringProtocol) -> some View {
-        let direction = text.naturalWritingDirection
+        // `.leading` يتبع الاتجاه المضبوط هنا: يمين للعربية ويسار للإنجليزية.
+        // (`.trailing` في اتجاه من اليمين لليسار يعني الجهة اليسرى، فكان يلصق النص العربي يساراً.)
         return self
-            .environment(\.layoutDirection, direction)
-            .multilineTextAlignment(direction == .rightToLeft ? .trailing : .leading)
+            .environment(\.layoutDirection, text.naturalWritingDirection)
+            .multilineTextAlignment(.leading)
     }
 }
 
