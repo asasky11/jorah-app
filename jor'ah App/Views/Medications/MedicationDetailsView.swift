@@ -160,9 +160,9 @@ private struct MedicationHeroCard: View {
                             .background(JorahColor.alert.opacity(0.14), in: Capsule())
                     }
                     if info.isCourseFinished {
-                        Label("انتهى العلاج", systemImage: "checkmark.seal.fill")
+                        Label(info.courseEndTitle, systemImage: info.courseEndSymbolName)
                             .font(.caption2.weight(.bold))
-                            .foregroundStyle(JorahColor.textSecondary)
+                            .foregroundStyle(info.isStoppedByDoctor ? JorahColor.alert : JorahColor.textSecondary)
                             .padding(.horizontal, 8)
                             .padding(.vertical, 4)
                             .background(Color.primary.opacity(0.08), in: Capsule())
@@ -198,6 +198,20 @@ private struct StockCard: View {
 
     private static let arabicDate = Date.FormatStyle(date: .abbreviated, time: .omitted).locale(Locale(identifier: "ar"))
 
+    /// وصف نهاية العلاج بحسب سببه: إكمال، إيقاف بأمر الطبيب (مع ملاحظته)، أو نفاد المخزون.
+    private func courseEndSummary(endedAt: Date) -> String {
+        let date = endedAt.formatted(Self.arabicDate)
+        switch info.courseEndReason ?? .finished {
+        case .stoppedByDoctor:
+            let note = info.courseEndNote.map { " (\($0))" } ?? ""
+            return "أُوقف بأمر الطبيب \(date)\(note). لا جرعات قادمة ولا تذكير بإعادة الصرف؛ يبقى الدواء وسجله هنا، ولا تستأنفه إلا بتوجيه الطبيب."
+        case .outOfStock:
+            return "توقف بسبب نفاد المخزون \(date). أعد الصرف ليعود إلى الجدول."
+        case .finished:
+            return "انتهى العلاج \(date). لا جرعات قادمة ولا تذكير بإعادة الصرف؛ يبقى الدواء وسجله هنا."
+        }
+    }
+
     var body: some View {
         FormCard(title: "مخزون العلبة", symbolName: "shippingbox.fill", tint: info.isCourseFinished ? JorahColor.textSecondary : (info.isLowStock ? JorahColor.alert : JorahColor.success)) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
@@ -213,7 +227,7 @@ private struct StockCard: View {
             StockBar(info: info)
                 .padding(.top, 6)
             if let endedAt = info.courseEndedAt {
-                Label("انتهى العلاج \(endedAt.formatted(Self.arabicDate)). لا جرعات قادمة ولا تذكير بإعادة الصرف؛ يبقى الدواء وسجله هنا.", systemImage: "checkmark.seal.fill")
+                Label(courseEndSummary(endedAt: endedAt), systemImage: info.courseEndSymbolName)
                     .font(.footnote.weight(.semibold))
                     .foregroundStyle(JorahColor.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -451,7 +465,7 @@ private struct DoseLogCard: View {
             let recent = Array(doses.sorted { $0.time > $1.time }.prefix(14))
             ForEach(Array(recent.enumerated()), id: \.element.id) { index, dose in
                 HStack(spacing: 12) {
-                    StatusBadge(status: dose.status, isCritical: dose.isCritical)
+                    StatusBadge(status: dose.status, isCritical: dose.isCritical, skipReason: dose.skipReason)
                         .scaleEffect(0.8)
                         .frame(width: 32, height: 32)
                     VStack(alignment: .leading, spacing: 2) {
@@ -494,7 +508,7 @@ private struct DoseLogCard: View {
                         }
                         .accessibilityHint("يعرض خيارات الجرعة القادمة")
                     } else {
-                        DoseStatusText(status: dose.status, isUpcoming: dose.time > .now)
+                        DoseStatusText(status: dose.status, isUpcoming: dose.time > .now, skipReason: dose.skipReason)
                             .contextMenu {
                                 Button("إعادة إلى الانتظار", systemImage: "arrow.uturn.backward") { model.markPending(dose.id) }
                             }
@@ -511,11 +525,15 @@ private struct DoseLogCard: View {
 private struct DoseStatusText: View {
     let status: DoseStatus
     let isUpcoming: Bool
+    var skipReason: SkipReason? = nil
 
     var body: some View {
         let (title, tint): (LocalizedStringKey, Color) = switch status {
         case .taken: ("تم التناول", JorahColor.success)
-        case .skipped: ("تم التخطي", JorahColor.textSecondary)
+        case .skipped:
+            skipReason?.replacesStatusTitle == true
+                ? (LocalizedStringKey(skipReason?.title ?? "تم التخطي"), skipReason == .stoppedByDoctor ? JorahColor.alert : JorahColor.textSecondary)
+                : ("تم التخطي", JorahColor.textSecondary)
         case .pending: (isUpcoming ? "قادمة" : "فائتة", isUpcoming ? JorahColor.warning : JorahColor.alert)
         }
         Text(title)
@@ -763,7 +781,7 @@ private struct RefillWindow: View {
         updated.packageSize = packageSize
         updated.remainingCount = min(remaining, packageSize)
         // إعادة الصرف تستأنف علاجاً كان المستخدم قد أعلن انتهاءه.
-        updated.courseEndedAt = nil
+        updated.resumeCourse()
         // عبوة جديدة ممتلئة تعني فتحاً جديداً للقطرة؛ يبدأ عدّاد الـ٢٨ يوماً من جديد.
         if updated.dosageForm.expiryAfterOpeningDays != nil, remaining >= packageSize { updated.openedAt = .now }
         onSave(updated)

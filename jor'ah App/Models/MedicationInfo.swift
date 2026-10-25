@@ -96,6 +96,29 @@ enum IntakeInstruction: String, Codable, CaseIterable, Identifiable, Equatable {
 
 }
 
+/// سبب إنهاء العلاج: أكمله المريض، أوقفه الطبيب، أو نفد المخزون. يُحفظ في Firestore باسم `courseEndReason`.
+enum CourseEndReason: String, Codable, Equatable {
+    case finished
+    case stoppedByDoctor
+    case outOfStock
+
+    var title: String {
+        switch self {
+        case .finished: "انتهى العلاج"
+        case .stoppedByDoctor: "أوقفه الطبيب"
+        case .outOfStock: "نفد المخزون"
+        }
+    }
+
+    var symbolName: String {
+        switch self {
+        case .finished: "checkmark.seal.fill"
+        case .stoppedByDoctor: "hand.raised.fill"
+        case .outOfStock: "shippingbox.fill"
+        }
+    }
+}
+
 /// بطاقة تعريفية لصنف دوائي واحد: شكله ولونه، تعليماته، ومخزونه في العلبة.
 /// تُربط بجرعات `ReminderItem` عبر اسم الدواء.
 struct MedicationInfo: Identifiable, Equatable, Codable {
@@ -133,10 +156,14 @@ struct MedicationInfo: Identifiable, Equatable, Codable {
     /// لحظة إعلان المستخدم «انتهى العلاج»: لا جرعات قادمة ولا تذكير بإعادة الصرف، ويبقى الدواء وسجله ظاهرَين.
     /// `nil` يعني دواءً جارياً. تُمسح عند إعادة الصرف (استئناف العلاج). تُحفظ في Firestore باسم `courseEndedAt`.
     var courseEndedAt: Date?
+    /// لماذا انتهى العلاج؛ غيابه مع `courseEndedAt` يعني «انتهى العلاج» (لقطات أقدم).
+    var courseEndReason: CourseEndReason?
+    /// ملاحظة المريض عند الإيقاف (اسم الطبيب أو سبب القرار)؛ تبقى في سجل الدواء.
+    var courseEndNote: String?
 
     private enum CodingKeys: String, CodingKey {
         case name, dosage, shape, color, instruction, packageSize, remainingCount, lowStockThreshold, isCritical, courseEndDate, schedule
-        case dosageForm, doseAmount, dropSite, openedAt, courseStartDate, consumedHalves, courseEndedAt
+        case dosageForm, doseAmount, dropSite, openedAt, courseStartDate, consumedHalves, courseEndedAt, courseEndReason, courseEndNote
     }
 
     /// فك ترميز متسامح: كل حقل أُضيف بعد الإصدار الأول اختياري بقيمة افتراضية، حتى لا تفشل قراءة البيانات
@@ -162,6 +189,8 @@ struct MedicationInfo: Identifiable, Equatable, Codable {
         courseStartDate = try container.decodeIfPresent(Date.self, forKey: .courseStartDate)
         consumedHalves = try container.decodeIfPresent(Int.self, forKey: .consumedHalves) ?? 0
         courseEndedAt = try? container.decodeIfPresent(Date.self, forKey: .courseEndedAt)
+        courseEndReason = try? container.decodeIfPresent(CourseEndReason.self, forKey: .courseEndReason)
+        courseEndNote = try? container.decodeIfPresent(String.self, forKey: .courseEndNote)
     }
 
 
@@ -225,6 +254,11 @@ struct MedicationInfo: Identifiable, Equatable, Codable {
     var isOutOfStock: Bool { remainingCount == 0 }
     /// أعلن المستخدم انتهاء فترة العلاج المخططة؛ لا جرعات جديدة ولا تذكير بإعادة الصرف.
     var isCourseFinished: Bool { courseEndedAt != nil }
+    /// أوقف الطبيب هذا الدواء: يُعرض بشارة مميزة ولا يُقترح استئنافه إلا بتوجيهه.
+    var isStoppedByDoctor: Bool { isCourseFinished && courseEndReason == .stoppedByDoctor }
+    /// عنوان نهاية العلاج بحسب سببه («انتهى العلاج» افتراضياً للقطات الأقدم).
+    var courseEndTitle: String { (courseEndReason ?? .finished).title }
+    var courseEndSymbolName: String { (courseEndReason ?? .finished).symbolName }
 
     /// نسبة المتبقي من العلبة بين 0 و1.
     var stockFraction: Double {
@@ -235,12 +269,22 @@ struct MedicationInfo: Identifiable, Equatable, Codable {
     /// إعادة الصرف تعني استئناف العلاج إن كان المستخدم قد أعلن انتهاءه.
     mutating func refill() {
         remainingCount = packageSize
-        courseEndedAt = nil
+        resumeCourse()
     }
 
     /// يُعلن انتهاء فترة العلاج: يتوقف التذكير بإعادة الصرف وتوليد الجرعات، ويبقى الدواء وسجله.
-    mutating func finishCourse(at date: Date = .now) {
+    mutating func finishCourse(at date: Date = .now, reason: CourseEndReason = .finished, note: String? = nil) {
         courseEndedAt = date
+        courseEndReason = reason
+        let trimmed = note?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        courseEndNote = trimmed.isEmpty ? nil : trimmed
+    }
+
+    /// استئناف العلاج: يمسح نهاية العلاج وسببها وملاحظتها.
+    mutating func resumeCourse() {
+        courseEndedAt = nil
+        courseEndReason = nil
+        courseEndNote = nil
     }
 
     /// يخصم جرعة واحدة من المخزون بوحدة الشكل الصيدلاني (نصف حبة تُقرَّب إلى حبة عند تناوب الخصم).

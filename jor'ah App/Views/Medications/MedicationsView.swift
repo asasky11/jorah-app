@@ -271,9 +271,9 @@ private struct MedicationOverviewCard: View {
                                 .monospacedDigit()
                                 .foregroundStyle(nextDose <= .now ? JorahColor.alert : JorahColor.textPrimary)
                         } else if info.isCourseFinished {
-                            Label("انتهى العلاج", systemImage: "checkmark.seal.fill")
+                            Label(info.courseEndTitle, systemImage: info.courseEndSymbolName)
                                 .font(.caption.weight(.bold))
-                                .foregroundStyle(JorahColor.textSecondary)
+                                .foregroundStyle(info.isStoppedByDoctor ? JorahColor.alert : JorahColor.textSecondary)
                         } else {
 
                             Text("مكتمل")
@@ -300,7 +300,7 @@ struct StockBar: View {
     }
 
     private var title: LocalizedStringKey {
-        if info.isCourseFinished { return "انتهى العلاج" }
+        if info.isCourseFinished { return LocalizedStringKey(info.courseEndTitle) }
         if info.isOutOfStock { return "نفدت العلبة" }
         return info.isLowStock ? "المخزون منخفض" : "المخزون"
     }
@@ -310,7 +310,7 @@ struct StockBar: View {
             HStack {
                 Label(
                     title,
-                    systemImage: info.isCourseFinished ? "checkmark.seal" : (info.isLowStock ? "exclamationmark.triangle.fill" : "shippingbox")
+                    systemImage: info.isCourseFinished ? info.courseEndSymbolName : (info.isLowStock ? "exclamationmark.triangle.fill" : "shippingbox")
                 )
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(tint)
@@ -332,7 +332,7 @@ struct StockBar: View {
             .frame(height: 6)
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(info.isCourseFinished ? "انتهى العلاج، المتبقي \(info.remainingCount) من \(info.packageSize)" : "المخزون \(info.remainingCount) من \(info.packageSize)")
+        .accessibilityLabel(info.isCourseFinished ? "\(info.courseEndTitle)، المتبقي \(info.remainingCount) من \(info.packageSize)" : "المخزون \(info.remainingCount) من \(info.packageSize)")
     }
 }
 

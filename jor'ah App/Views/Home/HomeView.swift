@@ -65,9 +65,15 @@ struct HomeView: View {
                             )
                             .transition(.opacity.combined(with: .move(edge: .top)))
                         }
-                        if let next = model.nextDue {
-                            NextDoseCard(item: next, model: model)
-                                .transition(.scale(scale: 0.95).combined(with: .opacity))
+                        // تُبرز بطاقة الجرعة التالية فقط ما حان وقته؛ قبل ذلك تبقى الجرعات مطوية ويُكتفى بتنويه موجز.
+                        TimelineView(.everyMinute) { context in
+                            if let next = model.nextDue, next.isActionable(at: context.date) {
+                                NextDoseCard(item: next, model: model)
+                                    .transition(.scale(scale: 0.95).combined(with: .opacity))
+                            } else if model.totalDoses > 0 {
+                                NoDoseNowCard(next: model.nextDue)
+                                    .transition(.opacity)
+                            }
                         }
                         if let hydrationLog {
                             HydrationCard(hydration: hydrationLog)
@@ -107,8 +113,9 @@ struct HomeView: View {
                 guard new != nil, let kind = model.lastDoseAction?.kind else { return nil }
                 switch kind {
                 case .taken: return .success
-                case .skipped: return .warning
+                case .skipped, .outOfStock: return .warning
                 case .snoozed: return .impact(weight: .light)
+                case .stopped: return .warning
                 }
             }
 
