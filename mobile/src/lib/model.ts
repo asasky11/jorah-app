@@ -477,6 +477,19 @@ export const periodTitles: Record<DayPeriod, string> = {
 
 export const OVERDUE_GRACE_MS = 15 * 60 * 1000;
 
+/** المدة التي تُتاح فيها أزرار الجرعة (تناول، تأجيل، تخطٍّ) قبل موعدها؛ صفر: لا إجراء قبل حلول الموعد (ReminderItem.doseActionLeadTime). */
+export const DOSE_ACTION_LEAD_MS = 0;
+
+/** هل يمكن التصرف في هذه الجرعة الآن؟ المعلّقة التي حان وقتها أو فات (المتأخرة والفائتة تبقى قابلة للتأكيد). */
+export function isDoseActionable(item: Pick<ReminderItem, 'status' | 'time'>, now: number = Date.now()): boolean {
+  return item.status === 'pending' && new Date(item.time).getTime() - DOSE_ACTION_LEAD_MS <= now;
+}
+
+/** جرعة معلّقة لم يحن وقتها بعد: تُعرض للعلم فقط بلا أزرار. */
+export function isDoseUpcoming(item: Pick<ReminderItem, 'status' | 'time'>, now: number = Date.now()): boolean {
+  return item.status === 'pending' && !isDoseActionable(item, now);
+}
+
 export function isLowStock(m: MedicationInfo): boolean {
   return m.remainingCount <= m.lowStockThreshold;
 }

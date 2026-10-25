@@ -165,6 +165,19 @@ struct ReminderItem: Identifiable, Equatable {
     }
 
     var period: DayPeriod { DayPeriod(date: time) }
+
+    /// المدة التي تُتاح فيها أزرار الجرعة (تناول، تأجيل، تخطٍّ) قبل موعدها؛ صفر: لا إجراء قبل حلول الموعد.
+    static let doseActionLeadTime: TimeInterval = 0
+
+    /// هل يمكن التصرف في هذه الجرعة الآن؟ المعلّقة التي حان وقتها أو فات (المتأخرة والفائتة تبقى قابلة للتأكيد).
+    func isActionable(at now: Date) -> Bool {
+        status == .pending && time.addingTimeInterval(-Self.doseActionLeadTime) <= now
+    }
+
+    /// جرعة معلّقة لم يحن وقتها بعد: تُعرض للعلم فقط بلا أزرار.
+    func isUpcoming(at now: Date) -> Bool {
+        status == .pending && !isActionable(at: now)
+    }
 }
 
 // MARK: - الترميز للمزامنة السحابية

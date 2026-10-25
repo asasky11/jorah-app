@@ -4,8 +4,16 @@ import { useEffect, useState } from 'react';
 export function useNow(intervalMs = 60_000): number {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), intervalMs);
-    return () => clearInterval(timer);
+    // التحديث على حدود الدقيقة (مثل TimelineView(.everyMinute) في iOS) لتظهر أزرار الجرعة لحظة حلول موعدها.
+    let timer: ReturnType<typeof setInterval> | undefined;
+    const align = setTimeout(() => {
+      setNow(Date.now());
+      timer = setInterval(() => setNow(Date.now()), intervalMs);
+    }, intervalMs - (Date.now() % intervalMs));
+    return () => {
+      clearTimeout(align);
+      clearInterval(timer);
+    };
   }, [intervalMs]);
   return now;
 }

@@ -59,17 +59,18 @@ struct DoseListView: View {
     }
 }
 
-/// الجرعة التالية: الاسم والوقت، وأزرار أخذتها / تأجيل / تخطٍّ.
+/// الجرعة التالية: الاسم والوقت، وأزرار أخذتها / تأجيل / تخطٍّ عند حلول موعدها؛ قبله تُعرض للعلم فقط.
 struct NextDoseCard: View {
     let dose: WatchDose
     let now: Date
     let store: WatchStore
 
-    private var isOverdue: Bool { dose.time < now }
+    /// لا إجراء قبل حلول الموعد (مثل `ReminderItem.isActionable` في الآيفون)؛ المتأخرة تبقى قابلة للتأكيد.
+    private var isOverdue: Bool { dose.time <= now }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Label(isOverdue ? "حان وقت الجرعة" : "الجرعة التالية", systemImage: "pills.fill")
+            Label(isOverdue ? "حان وقت الجرعة" : "الجرعة القادمة", systemImage: "pills.fill")
                 .font(.caption2)
                 .foregroundStyle(isOverdue ? WatchColor.warning : .secondary)
             Text(dose.title)
@@ -85,34 +86,46 @@ struct NextDoseCard: View {
             .font(.caption)
             .foregroundStyle(isOverdue ? WatchColor.warning : .primary)
 
-            Button {
-                store.markTaken(dose)
-            } label: {
-                Label("أخذتها", systemImage: "checkmark.circle.fill")
-                    .frame(maxWidth: .infinity)
+            if isOverdue {
+                actions
+            } else {
+                Label("القادمة • تُؤكَّد عند حلول موعدها", systemImage: "clock.badge")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .padding(.top, 4)
             }
-            .tint(WatchColor.success)
-            .padding(.top, 4)
-
-            HStack {
-                Button {
-                    store.snooze(dose)
-                } label: {
-                    Label("١٥ د", systemImage: "clock.arrow.circlepath")
-                }
-                .tint(WatchColor.warning)
-                .accessibilityLabel("تأجيل ١٥ دقيقة")
-
-                Button(role: .destructive) {
-                    store.skip(dose)
-                } label: {
-                    Label("تخطٍّ", systemImage: "xmark")
-                }
-            }
-            .font(.caption)
         }
         .buttonStyle(.bordered)
         .padding(.vertical, 4)
+    }
+
+    @ViewBuilder
+    private var actions: some View {
+        Button {
+            store.markTaken(dose)
+        } label: {
+            Label("أخذتها", systemImage: "checkmark.circle.fill")
+                .frame(maxWidth: .infinity)
+        }
+        .tint(WatchColor.success)
+        .padding(.top, 4)
+
+        HStack {
+            Button {
+                store.snooze(dose)
+            } label: {
+                Label("١٥ د", systemImage: "clock.arrow.circlepath")
+            }
+            .tint(WatchColor.warning)
+            .accessibilityLabel("تأجيل ١٥ دقيقة")
+
+            Button(role: .destructive) {
+                store.skip(dose)
+            } label: {
+                Label("تخطٍّ", systemImage: "xmark")
+            }
+        }
+        .font(.caption)
     }
 }
 

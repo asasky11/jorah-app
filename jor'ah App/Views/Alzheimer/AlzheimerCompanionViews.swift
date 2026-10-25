@@ -141,7 +141,7 @@ struct ReassuranceCard: View {
     }
 }
 
-/// جرعة قادمة لم يقترب وقتها بعد: معلومة هادئة بلا زر تناول (الزر يظهر قبل الموعد بساعة).
+/// جرعة قادمة لم يحن وقتها بعد: معلومة هادئة بلا زر تناول (الزر يظهر عند حلول الموعد).
 struct UpcomingDoseInfoCard: View {
     let dose: ReminderItem
     let info: MedicationInfo?

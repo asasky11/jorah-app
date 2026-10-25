@@ -385,8 +385,8 @@ private struct LegendDot: View {
     }
 }
 
-/// سجل الجرعات: الأحدث أولاً، مع إجراءات سريعة للجرعات المعلّقة التي حان وقتها،
-/// وتغيير وقت أي جرعة قادمة وحدها من قائمتها.
+/// سجل الجرعات: الأحدث أولاً، مع إجراءات سريعة للجرعات المعلّقة التي حان وقتها أو فاتت،
+/// أما القادمة فللعلم فقط، ولا يُتاح فيها إلا تغيير وقتها وحدها من قائمتها.
 private struct DoseLogCard: View {
     let doses: [ReminderItem]
     let model: HomeModel
@@ -413,7 +413,7 @@ private struct DoseLogCard: View {
                             .foregroundStyle(JorahColor.textSecondary)
                     }
                     Spacer()
-                    if dose.status == .pending && dose.time <= .now {
+                    if dose.isActionable(at: .now) {
                         IconButton(symbolName: "checkmark.circle.fill", label: "تم التناول", tint: JorahColor.success) {
                             model.markTaken(dose.id)
                         }
@@ -438,7 +438,6 @@ private struct DoseLogCard: View {
                     } else if dose.status == .pending {
                         Menu {
                             Button("تغيير وقت هذه الجرعة", systemImage: "clock.badge") { onMove(dose) }
-                            Button("تم التناول الآن", systemImage: "checkmark.circle") { model.markTaken(dose.id) }
                         } label: {
                             DoseStatusText(status: dose.status, isUpcoming: true)
                         }
