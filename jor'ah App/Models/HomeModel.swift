@@ -540,19 +540,37 @@ extension HomeModel {
     func updateMedication(_ info: MedicationInfo) {
         guard let index = medications.firstIndex(where: { $0.name == info.name }) else { return }
         let hadLessStock = medications[index].remainingCount < info.remainingCount
+        let resumed = medications[index].isCourseFinished && !info.isCourseFinished
         medications[index] = info
         for itemIndex in items.indices where items[itemIndex].title == info.name {
             items[itemIndex].detail = info.dosage
             items[itemIndex].isCritical = info.isCritical
         }
-        // زيادة المخزون (إعادة تعبئة) تمدّد الجدول فوراً لتغطية الجرعات الجديدة.
-        if hadLessStock { extendSchedulesIfNeeded() }
+        // زيادة المخزون (إعادة تعبئة) أو استئناف علاج منتهٍ يمدّد الجدول فوراً لتغطية الجرعات الجديدة.
+        if hadLessStock || resumed { extendSchedulesIfNeeded() }
 
     }
 
+    /// إعادة الصرف (تعبئة كاملة): تستأنف العلاج إن كان منتهياً وتمدّد الجدول ليغطي الجرعات الجديدة.
     func refillMedication(named name: String) {
         guard let index = medications.firstIndex(where: { $0.name == name }) else { return }
         medications[index].refill()
+        extendSchedulesIfNeeded()
+    }
+
+    /// «انتهى العلاج»: الخيار الثاني أمام إعادة الصرف عند نفاد العلبة أو قربه.
+    /// يُعلّم الدواء منتهياً، يحذف جرعاته المعلّقة (القادمة والفائتة بلا تأكيد) فلا تُطلب ولا تُجدول من جديد،
+    /// ويبقي الدواء وبطاقته وسجل الجرعات المأخوذة والمتخطاة كما هي.
+    func finishCourse(named name: String, now: Date = .now) {
+        guard let index = medications.firstIndex(where: { $0.name == name }) else { return }
+        medications[index].finishCourse(at: now)
+        items.removeAll { $0.type == .medication && $0.title == name && $0.status == .pending }
+    }
+
+    /// استئناف دواء أُعلن انتهاؤه (دون تغيير مخزونه): يعود للجدولة والتنبيهات.
+    func resumeCourse(named name: String) {
+        guard let index = medications.firstIndex(where: { $0.name == name }) else { return }
+        medications[index].courseEndedAt = nil
         extendSchedulesIfNeeded()
     }
 
@@ -587,7 +605,10 @@ extension HomeModel {
                 takenDoses: due.filter { $0.status == .taken }.count
             )
         }
-        .sorted { ($0.nextDose ?? .distantFuture) < ($1.nextDose ?? .distantFuture) }
+        .sorted {
+            if $0.info.isCourseFinished != $1.info.isCourseFinished { return !$0.info.isCourseFinished }
+            return ($0.nextDose ?? .distantFuture) < ($1.nextDose ?? .distantFuture)
+        }
     }
 
     /// يصف نمط التكرار من توزيع الجرعات: يومياً، كل عدة ساعات، أيام محددة، أو مرة واحدة.
@@ -769,6 +790,8 @@ extension HomeModel {
 
         for index in updatedMedications.indices {
             let info = updatedMedications[index]
+            // الدواء المنتهي علاجه لا تُولَّد له جرعات حتى يعيد المستخدم صرفه أو يستأنفه.
+            guard !info.isCourseFinished else { continue }
             let existing = doses(of: info.name)
             var schedule = info.schedule
             if schedule == nil, let inferred = MedicationSchedule.inferred(from: existing, calendar: calendar) {
@@ -808,6 +831,8 @@ extension HomeModel {
     func reschedule(medicationNamed name: String, to schedule: MedicationSchedule, now: Date = .now) {
         guard let index = medications.firstIndex(where: { $0.name == name }) else { return }
         medications[index].schedule = schedule
+        // جدولة جديدة بيد المستخدم تعني استئناف علاج كان قد أُعلن انتهاؤه.
+        medications[index].courseEndedAt = nil
         let info = medications[index]
         let template = doses(of: name).last
         items.removeAll { $0.type == .medication && $0.title == name && $0.status == .pending && $0.time > now }

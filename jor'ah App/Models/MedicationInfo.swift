@@ -130,10 +130,13 @@ struct MedicationInfo: Identifiable, Equatable, Codable {
     var courseStartDate: Date?
     /// عدّاد أنصاف الحبات المستهلكة قبل خصم حبة كاملة.
     var consumedHalves: Int = 0
+    /// لحظة إعلان المستخدم «انتهى العلاج»: لا جرعات قادمة ولا تذكير بإعادة الصرف، ويبقى الدواء وسجله ظاهرَين.
+    /// `nil` يعني دواءً جارياً. تُمسح عند إعادة الصرف (استئناف العلاج). تُحفظ في Firestore باسم `courseEndedAt`.
+    var courseEndedAt: Date?
 
     private enum CodingKeys: String, CodingKey {
         case name, dosage, shape, color, instruction, packageSize, remainingCount, lowStockThreshold, isCritical, courseEndDate, schedule
-        case dosageForm, doseAmount, dropSite, openedAt, courseStartDate, consumedHalves
+        case dosageForm, doseAmount, dropSite, openedAt, courseStartDate, consumedHalves, courseEndedAt
     }
 
     /// فك ترميز متسامح: كل حقل أُضيف بعد الإصدار الأول اختياري بقيمة افتراضية، حتى لا تفشل قراءة البيانات
@@ -158,6 +161,7 @@ struct MedicationInfo: Identifiable, Equatable, Codable {
         openedAt = try container.decodeIfPresent(Date.self, forKey: .openedAt)
         courseStartDate = try container.decodeIfPresent(Date.self, forKey: .courseStartDate)
         consumedHalves = try container.decodeIfPresent(Int.self, forKey: .consumedHalves) ?? 0
+        courseEndedAt = try? container.decodeIfPresent(Date.self, forKey: .courseEndedAt)
     }
 
 
@@ -216,8 +220,11 @@ struct MedicationInfo: Identifiable, Equatable, Codable {
 
 
 
-    var isLowStock: Bool { remainingCount <= lowStockThreshold }
+    /// الدواء المنتهي علاجه لا يُعدّ منخفض المخزون: لا تنبيه ولا بطاقة إعادة صرف ولا إشعار.
+    var isLowStock: Bool { !isCourseFinished && remainingCount <= lowStockThreshold }
     var isOutOfStock: Bool { remainingCount == 0 }
+    /// أعلن المستخدم انتهاء فترة العلاج المخططة؛ لا جرعات جديدة ولا تذكير بإعادة الصرف.
+    var isCourseFinished: Bool { courseEndedAt != nil }
 
     /// نسبة المتبقي من العلبة بين 0 و1.
     var stockFraction: Double {
@@ -225,8 +232,15 @@ struct MedicationInfo: Identifiable, Equatable, Codable {
         return min(1, max(0, Double(remainingCount) / Double(packageSize)))
     }
 
+    /// إعادة الصرف تعني استئناف العلاج إن كان المستخدم قد أعلن انتهاءه.
     mutating func refill() {
         remainingCount = packageSize
+        courseEndedAt = nil
+    }
+
+    /// يُعلن انتهاء فترة العلاج: يتوقف التذكير بإعادة الصرف وتوليد الجرعات، ويبقى الدواء وسجله.
+    mutating func finishCourse(at date: Date = .now) {
+        courseEndedAt = date
     }
 
     /// يخصم جرعة واحدة من المخزون بوحدة الشكل الصيدلاني (نصف حبة تُقرَّب إلى حبة عند تناوب الخصم).

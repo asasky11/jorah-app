@@ -40,6 +40,8 @@ struct MedicationsView: View {
 
 
     @State private var openedMedicationName: String?
+    /// دواء ينتظر تأكيد «انتهى العلاج» من بطاقته في القائمة.
+    @State private var medicationToFinish: String?
     @AppStorage("jorah.medications.sort") private var sortOrder: MedicationSortOrder = .nextDose
 
     private func sorted(_ overviews: [MedicationOverview]) -> [MedicationOverview] {
@@ -62,6 +64,7 @@ struct MedicationsView: View {
     var body: some View {
         let overviews = sorted(model.medicationOverviews())
         let lowStock = overviews.filter { $0.info.isLowStock }
+        let active = overviews.filter { !$0.info.isCourseFinished }
 
 
         NavigationStack {
@@ -70,7 +73,7 @@ struct MedicationsView: View {
 
                 ScrollView {
                     VStack(spacing: JorahMetrics.cardSpacing) {
-                        MedicationsSummaryCard(activeCount: overviews.count, lowStockCount: lowStock.count)
+                        MedicationsSummaryCard(activeCount: active.count, finishedCount: overviews.count - active.count, lowStockCount: lowStock.count)
 
                         ForEach(model.duplicateMedicationPairs()) { pair in
                             DuplicateWarningCard(pair: pair)
@@ -88,9 +91,12 @@ struct MedicationsView: View {
                                 SortBar(sortOrder: $sortOrder)
                                 ForEach(overviews) { overview in
 
-                                    MedicationOverviewCard(overview: overview) {
-                                        openedMedicationName = overview.info.name
-                                    }
+                                    MedicationOverviewCard(
+                                        overview: overview,
+                                        action: { openedMedicationName = overview.info.name },
+                                        onRefill: { model.refillMedication(named: overview.info.name) },
+                                        onFinish: { medicationToFinish = overview.info.name }
+                                    )
                                 }
                             }
                         }
@@ -114,6 +120,7 @@ struct MedicationsView: View {
         .onChange(of: openedMedicationName) {
             isDetailPresented = openedMedicationName != nil
         }
+        .finishCourseConfirmation(for: $medicationToFinish, model: model)
         .tint(JorahColor.tint)
     }
 }
@@ -121,6 +128,8 @@ struct MedicationsView: View {
 /// ملخص علوي: عدد الأدوية النشطة وكم منها يحتاج إعادة تعبئة.
 private struct MedicationsSummaryCard: View {
     let activeCount: Int
+    /// أدوية أعلن المستخدم انتهاء علاجها؛ تبقى في القائمة بسجلها دون جرعات.
+    var finishedCount: Int = 0
     let lowStockCount: Int
 
     var body: some View {
@@ -140,6 +149,11 @@ private struct MedicationsSummaryCard: View {
                      : "\(lowStockCount) بحاجة إلى إعادة تعبئة قريباً.")
                     .font(.footnote)
                     .foregroundStyle(lowStockCount == 0 ? JorahColor.textSecondary : JorahColor.alert)
+                if finishedCount > 0 {
+                    Text("\(finishedCount) انتهى علاجها.")
+                        .font(.footnote)
+                        .foregroundStyle(JorahColor.textSecondary)
+                }
             }
             Spacer(minLength: 0)
         }
@@ -169,16 +183,38 @@ private struct EmptyMedicationsCard: View {
 }
 
 /// بطاقة دواء في القائمة: الحبة، الاسم والجرعة، الأوقات والتكرار، وشريط المخزون.
+/// عند انخفاض المخزون تعرض خيارَي «إعادة الصرف» و«انتهى العلاج» تحت الشريط.
 private struct MedicationOverviewCard: View {
     let overview: MedicationOverview
     let action: () -> Void
+    let onRefill: () -> Void
+    let onFinish: () -> Void
 
     private var info: MedicationInfo { overview.info }
 
     var body: some View {
-        Button {
-            action()
-        } label: {
+        VStack(spacing: 0) {
+            Button {
+                action()
+            } label: {
+                cardContent
+                    .padding(14)
+                    .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            }
+            .buttonStyle(.pressable)
+            .accessibilityHint("يفتح تفاصيل الدواء")
+
+            if info.isLowStock {
+                StockChoiceRow(onRefill: onRefill, onFinish: onFinish)
+                    .padding(.horizontal, 14)
+                    .padding(.bottom, 14)
+            }
+        }
+        .glassCard(cornerRadius: 16)
+        .opacity(info.isCourseFinished ? 0.7 : 1)
+    }
+
+    private var cardContent: some View {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 12) {
                     PillVisual(shape: info.shape, color: info.color, size: 44)
@@ -234,6 +270,10 @@ private struct MedicationOverviewCard: View {
                                 .font(.callout.weight(.bold))
                                 .monospacedDigit()
                                 .foregroundStyle(nextDose <= .now ? JorahColor.alert : JorahColor.textPrimary)
+                        } else if info.isCourseFinished {
+                            Label("انتهى العلاج", systemImage: "checkmark.seal.fill")
+                                .font(.caption.weight(.bold))
+                                .foregroundStyle(JorahColor.textSecondary)
                         } else {
 
                             Text("مكتمل")
@@ -245,12 +285,6 @@ private struct MedicationOverviewCard: View {
 
                 StockBar(info: info)
             }
-            .padding(14)
-            .glassCard(cornerRadius: 16)
-            .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-        }
-        .buttonStyle(.pressable)
-        .accessibilityHint("يفتح تفاصيل الدواء")
     }
 }
 
@@ -259,17 +293,24 @@ struct StockBar: View {
     let info: MedicationInfo
 
     private var tint: Color {
+        if info.isCourseFinished { return JorahColor.textSecondary }
         if info.isOutOfStock { return JorahColor.alert }
         if info.isLowStock { return JorahColor.warning }
         return JorahColor.success
+    }
+
+    private var title: LocalizedStringKey {
+        if info.isCourseFinished { return "انتهى العلاج" }
+        if info.isOutOfStock { return "نفدت العلبة" }
+        return info.isLowStock ? "المخزون منخفض" : "المخزون"
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
                 Label(
-                    info.isOutOfStock ? "نفدت العلبة" : (info.isLowStock ? "المخزون منخفض" : "المخزون"),
-                    systemImage: info.isLowStock ? "exclamationmark.triangle.fill" : "shippingbox"
+                    title,
+                    systemImage: info.isCourseFinished ? "checkmark.seal" : (info.isLowStock ? "exclamationmark.triangle.fill" : "shippingbox")
                 )
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(tint)
@@ -291,7 +332,54 @@ struct StockBar: View {
             .frame(height: 6)
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("المخزون \(info.remainingCount) من \(info.packageSize)")
+        .accessibilityLabel(info.isCourseFinished ? "انتهى العلاج، المتبقي \(info.remainingCount) من \(info.packageSize)" : "المخزون \(info.remainingCount) من \(info.packageSize)")
+    }
+}
+
+/// خياران جنباً إلى جنب عند نفاد العلبة أو قربه: «إعادة الصرف» (تعبئة كاملة) أو «انتهى العلاج».
+/// يُستخدم في قائمة الأدوية وشاشة التنبيهات وتفاصيل الدواء.
+struct StockChoiceRow: View {
+    let onRefill: () -> Void
+    let onFinish: () -> Void
+
+    var body: some View {
+        HStack(spacing: 8) {
+            choice(title: "إعادة الصرف", symbolName: "arrow.clockwise", tint: JorahColor.success, filled: true, action: onRefill)
+            choice(title: "انتهى العلاج", symbolName: "checkmark.seal", tint: JorahColor.textPrimary, filled: false, action: onFinish)
+        }
+    }
+
+    private func choice(title: LocalizedStringKey, symbolName: String, tint: Color, filled: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: symbolName)
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(filled ? Color.white : tint)
+                .lineLimit(1)
+                .frame(maxWidth: .infinity)
+                .frame(height: 40)
+                .background(filled ? AnyShapeStyle(tint) : AnyShapeStyle(Color.primary.opacity(0.06)), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.pressable)
+    }
+}
+
+extension View {
+    /// تأكيد «انتهى العلاج» لدواء بالاسم؛ عند التأكيد تُحذف جرعاته المعلّقة ويتوقف تذكير إعادة الصرف ويبقى سجله.
+    func finishCourseConfirmation(for medicationName: Binding<String?>, model: HomeModel, onFinished: @escaping (String) -> Void = { _ in }) -> some View {
+        alert(
+            "انتهى العلاج؟",
+            isPresented: Binding(get: { medicationName.wrappedValue != nil }, set: { if !$0 { medicationName.wrappedValue = nil } }),
+            presenting: medicationName.wrappedValue
+        ) { name in
+            Button("انتهى العلاج") {
+                model.finishCourse(named: name)
+                onFinished(name)
+            }
+            Button("تراجع", role: .cancel) {}
+        } message: { name in
+            Text("لن تُجدول جرعات جديدة لـ\(name) ولن نذكّرك بإعادة صرفه، وتُحذف جرعاته المعلّقة. يبقى الدواء وسجله في القائمة، ويمكنك استئنافه أو إعادة صرفه لاحقاً.")
+        }
     }
 }
 

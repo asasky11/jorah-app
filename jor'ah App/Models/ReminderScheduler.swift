@@ -12,6 +12,12 @@ enum ReminderNotificationAction: Equatable {
     case open(ReminderItem.ID)
 }
 
+/// خيار المستخدم من إشعار «أعد صرف الدواء»: إعادة الصرف (تعبئة كاملة) أو إعلان انتهاء العلاج.
+enum RefillNotificationAction: Equatable {
+    case refill(medicationName: String)
+    case courseFinished(medicationName: String)
+}
+
 /// يجدول الإشعارات المحلية لجرعات الدواء والمواعيد الطبية من بيانات `HomeModel`.
 ///
 /// في كل مزامنة تُحذف إشعارات التذكير السابقة ويُعاد بناؤها من العناصر المعلّقة خلال الأيام القادمة،
@@ -33,6 +39,9 @@ final class ReminderScheduler {
     static let checkInDizzyAction = "CHECKIN_DIZZY_ACTION"
     static let checkInStomachAction = "CHECKIN_STOMACH_ACTION"
     static let checkInTiredAction = "CHECKIN_TIRED_ACTION"
+    static let refillCategory = "REFILL_CATEGORY"
+    static let refillNowAction = "REFILL_NOW_ACTION"
+    static let courseFinishedAction = "COURSE_FINISHED_ACTION"
 
     /// بادئة كل معرّفات إشعارات التذكير، لتمييزها عن إشعارات المساعد والنطاق الآمن.
     private static let identifierPrefix = "reminder."
@@ -136,8 +145,28 @@ final class ReminderScheduler {
             hiddenPreviewsBodyPlaceholder: "كيف تشعر بعد الجرعة؟",
             options: []
         )
+        // إشعار إعادة الصرف: خياران بلمسة واحدة، إعادة الصرف أو «انتهى العلاج» (لا جرعات قادمة ولا تذكير).
+        let refillNow = UNNotificationAction(
+            identifier: refillNowAction,
+            title: "إعادة الصرف",
+            options: [],
+            icon: .init(systemImageName: "arrow.clockwise")
+        )
+        let courseFinished = UNNotificationAction(
+            identifier: courseFinishedAction,
+            title: "انتهى العلاج",
+            options: [],
+            icon: .init(systemImageName: "checkmark.seal")
+        )
+        let refill = UNNotificationCategory(
+            identifier: refillCategory,
+            actions: [refillNow, courseFinished],
+            intentIdentifiers: [],
+            hiddenPreviewsBodyPlaceholder: "تذكير بإعادة صرف الدواء",
+            options: []
+        )
         // استدعاء واحد يضم كل الفئات معاً؛ كل استدعاء لاحق يستبدل القائمة كلها لا يضيف إليها.
-        UNUserNotificationCenter.current().setNotificationCategories([medication, appointment, checkIn])
+        UNUserNotificationCenter.current().setNotificationCategories([medication, appointment, checkIn, refill])
     }
 
     // MARK: - المزامنة
@@ -188,11 +217,12 @@ final class ReminderScheduler {
 
         // تذكير بقرب انتهاء الأدوية محددة المدة (كورس قصير)، بمعزل عن جرعات اليوم.
         if plan.medicationsEnabled {
-            for medication in plan.medications where medication.courseEndDate != nil {
+            // الدواء الذي أعلن المستخدم انتهاء علاجه لا يُذكَّر بقرب نهايته ولا بإعادة صرفه.
+            for medication in plan.medications where medication.courseEndDate != nil && !medication.isCourseFinished {
                 scheduled.append(contentsOf: courseEndingRequests(for: medication, now: now))
             }
             // خوارزمية المخزون: تنبيه إعادة الصرف قبل النفاد بـ ٤٨ ساعة، إتلاف القطرة بعد ٢٨ يوماً، وتهنئة إتمام الكورس.
-            for medication in plan.medications {
+            for medication in plan.medications where !medication.isCourseFinished {
                 scheduled.append(contentsOf: inventoryRequests(for: medication, items: plan.items, now: now))
             }
         }
@@ -475,9 +505,10 @@ final class ReminderScheduler {
             if let fire, let at = calendar.date(bySettingHour: 10, minute: 0, second: 0, of: fire).map({ $0 > now ? $0 : fire }) {
                 let content = UNMutableNotificationContent()
                 content.title = "أعد صرف \(medication.name) قبل أن ينفد"
-                content.body = "العبوة تنفد \(runOut.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted).locale(arabic))) بالمعدل الحالي. اطلب إعادة الصرف من الصيدلية أو عبر وصفتي."
+                content.body = "العبوة تنفد \(runOut.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted).locale(arabic))) بالمعدل الحالي. أعد الصرف من الصيدلية أو عبر وصفتي، أو اختر «انتهى العلاج» إن لم تحتج جرعات أخرى."
                 content.sound = NotificationService.sound(for: preferredTone)
                 content.threadIdentifier = "refill"
+                content.categoryIdentifier = Self.refillCategory
                 content.attachAppLogo()
                 result.append((at, courseEndingRequest(id: "refill", medication: medication, content: content, date: at)))
             }
@@ -510,6 +541,9 @@ final class ReminderScheduler {
     }
 
     private var preferredTone: NotificationTone { NotificationService.shared.preferredTone }
+
+    /// معرّف إشعار إعادة الصرف لدواء: «reminder.refill.<اسم الدواء>».
+    private static let refillIdentifierPrefix = "\(identifierPrefix)refill."
 
     private func courseEndingRequest(id suffix: String, medication: MedicationInfo, content: UNNotificationContent, date: Date) -> UNNotificationRequest {
 
@@ -561,6 +595,18 @@ final class ReminderScheduler {
         case skipAction: return .skip(id)
         case directionsAction: return .directions(id)
         case UNNotificationDefaultActionIdentifier: return .open(id)
+        default: return nil
+        }
+    }
+
+    /// يحوّل زر إشعار إعادة الصرف إلى خيار المستخدم، أو لا شيء إن لم يكن إشعار إعادة صرف.
+    static func refillAction(for response: NotificationResponseInfo) -> RefillNotificationAction? {
+        guard response.requestIdentifier.hasPrefix(refillIdentifierPrefix) else { return nil }
+        let name = String(response.requestIdentifier.dropFirst(refillIdentifierPrefix.count))
+        guard !name.isEmpty else { return nil }
+        switch response.actionIdentifier {
+        case refillNowAction: return .refill(medicationName: name)
+        case courseFinishedAction: return .courseFinished(medicationName: name)
         default: return nil
         }
     }
