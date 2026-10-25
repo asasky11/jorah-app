@@ -1,8 +1,9 @@
 import { router } from 'expo-router';
-import { useEffect, useMemo, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Pressable, ScrollView, View } from 'react-native';
 
 import { ScreenHeader } from '@/components/ScreenHeader';
+import { DoseActionSheet } from '@/components/home/DoseActionSheet';
 import { UpcomingDoseNotice } from '@/components/home/NextDoseCard';
 import { confirmFinishCourse, StockChoiceRow } from '@/components/medications/StockChoiceRow';
 import { Card, Ionicons, PillIcon, T, type IconName } from '@/components/ui';
@@ -191,8 +192,9 @@ function Badge({ text, tint }: { text: string; tint: string }) {
 /** جرعة فائتة أو مستحقة الآن مع أزرار: تم، تأجيل، تخطي؛ وإن لم يحن وقتها بعد فتنويه «القادمة» بلا أزرار. */
 function DoseAlertRow({ item, tint, badge, now, onOpen }: { item: ReminderItem; tint: string; badge: string; now: number; onOpen: () => void }) {
   const colors = useColors();
-  const { snapshot, markTaken, snooze, skip } = useStore();
+  const { snapshot, markTaken, snooze } = useStore();
   const medication = snapshot.medications.find((m) => m.name === item.title);
+  const [showsOptions, setShowsOptions] = useState(false);
 
   return (
     <View style={{ padding: 12, borderRadius: 16, backgroundColor: colors.field, borderWidth: 1, borderColor: tint + '59', gap: 10 }}>
@@ -221,11 +223,12 @@ function DoseAlertRow({ item, tint, badge, now, onOpen }: { item: ReminderItem; 
         <UpcomingDoseNotice time={new Date(item.time)} />
       ) : (
         <View style={{ flexDirection: 'row', gap: 8 }}>
-          <QuickAction title="تم التناول" icon="checkmark" tint={colors.success} prominent onPress={() => markTaken(item.id)} />
+          <QuickAction title="أخذت الدواء" icon="checkmark" tint={colors.success} prominent onPress={() => markTaken(item.id)} />
           <QuickAction title="تأجيل ١٥ د" icon="alarm-outline" tint={colors.warning} onPress={() => snooze(item.id)} />
-          <QuickAction title="تخطي" icon="close" tint={colors.textSecondary} onPress={() => skip(item.id)} />
+          <QuickAction title="خيارات" icon="ellipsis-horizontal-circle" tint={colors.textSecondary} onPress={() => setShowsOptions(true)} />
         </View>
       )}
+      <DoseActionSheet item={showsOptions ? item : null} visible={showsOptions} onClose={() => setShowsOptions(false)} />
     </View>
   );
 }

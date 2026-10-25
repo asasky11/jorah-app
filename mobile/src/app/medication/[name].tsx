@@ -17,11 +17,15 @@ import {
   instructionTitles,
   isDoseActionable,
   isCourseFinished,
+  courseEndTitle,
+  doseStatusTitle,
+  isStoppedByDoctor,
   isLowStock,
   minutesLabel,
   toArabicDigits,
   type DayAdherence,
   type DoseStatus,
+  type SkipReason,
   type MedicationInfo,
   type ReminderItem,
 } from '@/lib/model';
@@ -115,7 +119,7 @@ export default function MedicationDetails() {
             {info.dosage ? <T size={14} color={colors.textSecondary}>{info.dosage}</T> : null}
             <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap' }}>
               {info.isCritical ? <Badge tint={colors.alert} title="دواء حرج" /> : null}
-              {finished ? <Badge tint={colors.textSecondary} title="انتهى العلاج" icon="ribbon-outline" /> : null}
+              {finished ? <Badge tint={isStoppedByDoctor(info) ? colors.alert : colors.textSecondary} title={courseEndTitle(info)} icon={isStoppedByDoctor(info) ? 'hand-left-outline' : 'ribbon-outline'} /> : null}
               {nextDose ? <Badge tint={colors.warning} title={`التالية ${formatTime(new Date(nextDose.time))}`} icon="time-outline" /> : null}
             </View>
           </View>
@@ -133,7 +137,11 @@ export default function MedicationDetails() {
           {finished ? (
             <>
               <T size={13} weight="semibold" color={colors.textSecondary} style={{ marginTop: 8 }}>
-                انتهى العلاج {formatDate(new Date(info.courseEndedAt!))}. لا جرعات قادمة ولا تذكير بإعادة الصرف؛ يبقى الدواء وسجله هنا.
+                {isStoppedByDoctor(info)
+                  ? `أُوقف بأمر الطبيب ${formatDate(new Date(info.courseEndedAt!))}${info.courseEndNote ? ` (${info.courseEndNote})` : ''}. لا جرعات قادمة ولا تذكير بإعادة الصرف؛ يبقى الدواء وسجله هنا، ولا تستأنفه إلا بتوجيه الطبيب.`
+                  : info.courseEndReason === 'outOfStock'
+                    ? `توقف بسبب نفاد المخزون ${formatDate(new Date(info.courseEndedAt!))}. أعد الصرف ليعود إلى الجدول.`
+                    : `انتهى العلاج ${formatDate(new Date(info.courseEndedAt!))}. لا جرعات قادمة ولا تذكير بإعادة الصرف؛ يبقى الدواء وسجله هنا.`}
               </T>
               <View style={{ marginTop: 12 }}>
                 <PrimaryButton title="استئناف العلاج" icon="play" tint={colors.success} height={48} onPress={() => resumeCourse(info.name)} />
@@ -214,7 +222,7 @@ export default function MedicationDetails() {
         }}
         onSave={(updated) => {
           // إعادة الصرف تستأنف علاجاً كان المستخدم قد أعلن انتهاءه.
-          updateMedication({ ...updated, courseEndedAt: null });
+          updateMedication({ ...updated, courseEndedAt: null, courseEndReason: null, courseEndNote: null });
           setRefilling(false);
         }}
       />
@@ -303,7 +311,7 @@ function DoseLogCard({ doses, now, onTaken, onSnooze, onSkip }: { doses: Reminde
         return (
           <View key={dose.id}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: metrics.minTouch }}>
-              <StatusDot status={dose.status} isUpcoming={time.getTime() > now} />
+              <StatusDot status={dose.status} isUpcoming={time.getTime() > now} skipReason={dose.skipReason ?? null} />
               <View style={{ flex: 1, gap: 1 }}>
                 <T size={14} weight="semibold">{time.toLocaleDateString('ar', { weekday: 'short', day: 'numeric', month: 'short' })}</T>
                 <T size={12} color={colors.textSecondary}>{formatTime(time)}</T>
@@ -315,7 +323,7 @@ function DoseLogCard({ doses, now, onTaken, onSnooze, onSkip }: { doses: Reminde
                   <IconButton icon="close-circle-outline" label="تخطي" tint={colors.textSecondary} onPress={() => onSkip(dose.id)} />
                 </View>
               ) : (
-                <DoseStatusText status={dose.status} isUpcoming={time.getTime() > now} />
+                <DoseStatusText dose={dose} now={now} />
               )}
             </View>
             {index < recent.length - 1 ? <Divider /> : null}
@@ -326,10 +334,21 @@ function DoseLogCard({ doses, now, onTaken, onSnooze, onSkip }: { doses: Reminde
   );
 }
 
-function StatusDot({ status, isUpcoming }: { status: DoseStatus; isUpcoming: boolean }) {
+function StatusDot({ status, isUpcoming, skipReason }: { status: DoseStatus; isUpcoming: boolean; skipReason: SkipReason | null }) {
   const colors = useColors();
-  const tint = status === 'taken' ? colors.success : status === 'skipped' ? colors.textSecondary : isUpcoming ? colors.warning : colors.alert;
-  const icon: IconName = status === 'taken' ? 'checkmark-circle' : status === 'skipped' ? 'remove-circle' : isUpcoming ? 'ellipse-outline' : 'alert-circle';
+  const tint = status === 'taken' ? colors.success : status === 'skipped' ? (skipReason === 'stoppedByDoctor' ? colors.alert : colors.textSecondary) : isUpcoming ? colors.warning : colors.alert;
+  const icon: IconName =
+    status === 'taken'
+      ? 'checkmark-circle'
+      : status === 'skipped'
+        ? skipReason === 'stoppedByDoctor'
+          ? 'hand-left'
+          : skipReason === 'outOfStock'
+            ? 'cube'
+            : 'remove-circle'
+        : isUpcoming
+          ? 'ellipse-outline'
+          : 'alert-circle';
   return (
     <View style={{ width: 32, height: 32, borderRadius: 16, backgroundColor: tint + '1F', alignItems: 'center', justifyContent: 'center' }}>
       <Ionicons name={icon} size={18} color={tint} />
@@ -337,10 +356,20 @@ function StatusDot({ status, isUpcoming }: { status: DoseStatus; isUpcoming: boo
   );
 }
 
-function DoseStatusText({ status, isUpcoming }: { status: DoseStatus; isUpcoming: boolean }) {
+function DoseStatusText({ dose, now }: { dose: ReminderItem; now: number }) {
   const colors = useColors();
-  const [title, tint] =
-    status === 'taken' ? ['تم التناول', colors.success] : status === 'skipped' ? ['تم التخطي', colors.textSecondary] : isUpcoming ? ['قادمة', colors.warning] : ['فائتة', colors.alert];
+  const isUpcoming = new Date(dose.time).getTime() > now;
+  const tint =
+    dose.status === 'taken'
+      ? colors.success
+      : dose.status === 'skipped'
+        ? dose.skipReason === 'stoppedByDoctor'
+          ? colors.alert
+          : colors.textSecondary
+        : isUpcoming
+          ? colors.warning
+          : colors.alert;
+  const title = dose.status === 'pending' ? (isUpcoming ? 'قادمة' : 'فائتة') : doseStatusTitle(dose, now);
   return <Badge tint={tint} title={title} />;
 }
 

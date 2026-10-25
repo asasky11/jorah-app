@@ -29,6 +29,7 @@ import {
   type ReminderItem,
   type RepeatRule,
   type SafeZone,
+  type SkipReason,
   type Snapshot,
 } from './model';
 import { prepareNotifications, SNOOZE_ACTION, syncDoseNotifications, TAKEN_ACTION } from './notifications';
@@ -67,6 +68,42 @@ export interface NewAppointment {
   hospitalRecordID?: string;
 }
 
+/** نوع آخر إجراء على جرعة، لشريط التأكيد والتراجع (DoseAction.Kind في iOS). */
+export type DoseActionKind = 'taken' | 'snoozed' | 'skipped' | 'outOfStock' | 'stopped';
+
+/** آخر إجراء على جرعة مع نسخة ما قبله، ليُعرض شريط «تراجع» لثوانٍ ويُعاد كل شيء بلمسة. */
+export interface DoseActionRecord {
+  id: string;
+  kind: DoseActionKind;
+  /** اسم الدواء. */
+  title: string;
+  /** الوقت الجديد بعد التأجيل. */
+  snoozedUntil?: Date;
+  date: Date;
+  /** العناصر كما كانت قبل الإجراء (تُستبدل عند التراجع). */
+  previousItems: ReminderItem[];
+  /** العناصر التي حُذفت بالإجراء (تُعاد عند التراجع): الجرعات المعلّقة لدواء أوقفه الطبيب. */
+  removedItems: ReminderItem[];
+  /** بطاقات الأدوية كما كانت قبل الإجراء. */
+  previousMedications: MedicationInfo[];
+}
+
+/** رسالة شريط التأكيد بعد الإجراء. */
+export function doseActionTitle(action: DoseActionRecord): string {
+  switch (action.kind) {
+    case 'taken':
+      return `تم تسجيل تناول ${action.title}`;
+    case 'snoozed':
+      return action.snoozedUntil ? `سنذكّرك بـ${action.title} الساعة ${action.snoozedUntil.toLocaleTimeString('ar', { hour: 'numeric', minute: '2-digit' })}` : `تم تأجيل ${action.title}`;
+    case 'skipped':
+      return `تم تخطي ${action.title}`;
+    case 'outOfStock':
+      return `سُجّل نفاد ${action.title}؛ أعد صرفه عندما يتوفر`;
+    case 'stopped':
+      return `أُوقف ${action.title} بأمر الطبيب؛ لن نذكّرك به بعد الآن`;
+  }
+}
+
 interface StoreValue {
   isReady: boolean;
   hasCompletedOnboarding: boolean;
@@ -94,8 +131,21 @@ interface StoreValue {
   // البيانات
   saveProfile: (profile: Partial<MedicalProfile>) => void;
   markTaken: (id: string) => void;
-  snooze: (id: string) => void;
-  skip: (id: string) => void;
+  /** يؤجل الجرعة بعدد دقائق (ربع ساعة افتراضياً) من الآن أو من موعدها الأصلي إن لم يحن بعد (HomeModel.snooze في iOS). */
+  snooze: (id: string, minutes?: number) => void;
+  /** يتخطّى الجرعة مع سبب اختياري يُحفظ في `skipReason`. */
+  skip: (id: string, reason?: SkipReason) => void;
+  /** «نفد المخزون»: تُسجَّل الجرعة متخطاة بهذا السبب ويُصفَّر مخزون الدواء ليظهر تنبيه إعادة الصرف (HomeModel.reportOutOfStock في iOS). */
+  reportOutOfStock: (id: string) => void;
+  /**
+   * «أوقفت الدواء بأمر الطبيب»: يُنهي العلاج بسبب `stoppedByDoctor` مع ملاحظة اختيارية، يسجّل الجرعة الحالية
+   * متخطاة بهذا السبب، ويحذف بقية الجرعات المعلّقة؛ يبقى الدواء وسجله (HomeModel.stopMedication في iOS).
+   */
+  stopMedication: (name: string, options?: { doseId?: string; note?: string }) => void;
+  /** آخر إجراء على جرعة (لشريط التأكيد والتراجع)؛ يُمسح بعد ثوانٍ أو عند التراجع. */
+  lastDoseAction: DoseActionRecord | null;
+  undoLastDoseAction: () => void;
+  clearLastDoseAction: () => void;
   addMedication: (medication: NewMedication) => void;
   /** يحذف بطاقة الدواء وجرعاته القادمة فقط (السجل السابق يبقى). */
   deleteMedication: (name: string) => void;
@@ -411,41 +461,158 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     [mutate]
   );
 
+  const [lastDoseAction, setLastDoseAction] = useState<DoseActionRecord | null>(null);
+  const clearLastDoseAction = useCallback(() => setLastDoseAction(null), []);
+
+  /**
+   * ينفّذ إجراءً على جرعة ويحتفظ بنسخة ما قبله للتراجع. `change` يعيد اللقطة الجديدة اعتماداً على الجرعة الحالية،
+   * ولا يُسجَّل شيء إن أعاد `null` (الجرعة ليست في الحالة المناسبة).
+   */
+  const performDoseAction = useCallback(
+    (
+      id: string,
+      kind: DoseActionKind,
+      change: (snapshot: Snapshot, item: ReminderItem) => { snapshot: Snapshot; removedItems?: ReminderItem[]; snoozedUntil?: Date } | null
+    ) => {
+      if (!owner) return;
+      setStored((current) => {
+        if (current.owner !== owner) return current;
+        const item = current.data.items.find((candidate) => candidate.id === id);
+        if (!item) return current;
+        const result = change(current.data, item);
+        if (!result) return current;
+        const previousMedications = current.data.medications.filter((m) => m.name === item.title);
+        setLastDoseAction({
+          id: newID(),
+          kind,
+          title: item.title,
+          snoozedUntil: result.snoozedUntil,
+          date: new Date(),
+          previousItems: [item],
+          removedItems: result.removedItems ?? [],
+          previousMedications,
+        });
+        return { owner, data: { ...result.snapshot, updatedAt: isoDate(new Date()) }, dirty: true };
+      });
+    },
+    [owner]
+  );
+
+  const replaceItemIn = (snapshot: Snapshot, next: ReminderItem): Snapshot => ({
+    ...snapshot,
+    items: snapshot.items.map((candidate) => (candidate.id === next.id ? next : candidate)),
+  });
+
   const markTaken = useCallback(
     (id: string) =>
-      updateItem(
-        id,
-        (item) => (item.status === 'taken' ? item : { ...item, status: 'taken', completedAt: isoDate(new Date()) }),
-        (snapshot, item) =>
-          item.status === 'taken'
-            ? snapshot
-            : {
-                ...snapshot,
-                // خصم حبة من مخزون الدواء كما في iOS.
-                medications: snapshot.medications.map((medication) =>
-                  medication.name === item.title
-                    ? { ...medication, remainingCount: Math.max(0, medication.remainingCount - 1) }
-                    : medication
-                ),
-              }
-      ),
-    [updateItem]
+      performDoseAction(id, 'taken', (snapshot, item) => {
+        if (item.status === 'taken') return null;
+        return {
+          snapshot: {
+            ...replaceItemIn(snapshot, { ...item, status: 'taken', completedAt: isoDate(new Date()), skipReason: null }),
+            // خصم حبة من مخزون الدواء كما في iOS.
+            medications: snapshot.medications.map((medication) =>
+              medication.name === item.title ? { ...medication, remainingCount: Math.max(0, medication.remainingCount - 1) } : medication
+            ),
+          },
+        };
+      }),
+    [performDoseAction]
   );
 
   const snooze = useCallback(
-    (id: string) =>
-      updateItem(id, (item) => {
-        if (item.status !== 'pending') return item;
+    (id: string, minutes = SNOOZE_MS / 60000) =>
+      performDoseAction(id, 'snoozed', (snapshot, item) => {
+        if (item.status !== 'pending') return null;
+        // الجرعة المستحقة أو الفائتة تُؤجَّل من الآن، أما التي لم يحن وقتها فتُؤجَّل عن موعدها الأصلي.
         const base = Math.max(new Date(item.time).getTime(), Date.now());
-        return { ...item, time: isoDate(new Date(base + SNOOZE_MS)), snoozeCount: (item.snoozeCount ?? 0) + 1 };
+        const until = new Date(base + Math.max(1, minutes) * 60000);
+        return {
+          snapshot: replaceItemIn(snapshot, { ...item, time: isoDate(until), snoozeCount: (item.snoozeCount ?? 0) + 1 }),
+          snoozedUntil: until,
+        };
       }),
-    [updateItem]
+    [performDoseAction]
   );
 
   const skip = useCallback(
-    (id: string) => updateItem(id, (item) => ({ ...item, status: 'skipped', completedAt: isoDate(new Date()) })),
-    [updateItem]
+    (id: string, reason?: SkipReason) =>
+      performDoseAction(id, 'skipped', (snapshot, item) =>
+        item.status !== 'pending'
+          ? null
+          : { snapshot: replaceItemIn(snapshot, { ...item, status: 'skipped', completedAt: isoDate(new Date()), skipReason: reason ?? null }) }
+      ),
+    [performDoseAction]
   );
+
+  const reportOutOfStock = useCallback(
+    (id: string) =>
+      performDoseAction(id, 'outOfStock', (snapshot, item) => {
+        if (item.status !== 'pending') return null;
+        return {
+          snapshot: {
+            ...replaceItemIn(snapshot, { ...item, status: 'skipped', completedAt: isoDate(new Date()), skipReason: 'outOfStock' }),
+            medications: snapshot.medications.map((medication) => (medication.name === item.title ? { ...medication, remainingCount: 0 } : medication)),
+          },
+        };
+      }),
+    [performDoseAction]
+  );
+
+  const stopMedication = useCallback(
+    (name: string, options: { doseId?: string; note?: string } = {}) => {
+      const now = isoDate(new Date());
+      const note = options.note?.trim() || null;
+      const endMedication = (snapshot: Snapshot): MedicationInfo[] =>
+        snapshot.medications.map((medication) =>
+          medication.name === name ? { ...medication, courseEndedAt: now, courseEndReason: 'stoppedByDoctor', courseEndNote: note } : medication
+        );
+      const isOtherPending = (item: ReminderItem, keepId?: string) =>
+        item.type === 'medication' && item.title === name && item.status === 'pending' && item.id !== keepId;
+      if (options.doseId) {
+        performDoseAction(options.doseId, 'stopped', (snapshot, item) => {
+          if (item.title !== name) return null;
+          const removedItems = snapshot.items.filter((candidate) => isOtherPending(candidate, item.id));
+          const stopped: ReminderItem =
+            item.status === 'pending' ? { ...item, status: 'skipped', completedAt: now, skipReason: 'stoppedByDoctor' } : item;
+          return {
+            snapshot: {
+              ...snapshot,
+              medications: endMedication(snapshot),
+              items: snapshot.items.filter((candidate) => !isOtherPending(candidate, item.id)).map((candidate) => (candidate.id === item.id ? stopped : candidate)),
+            },
+            removedItems,
+          };
+        });
+        return;
+      }
+      mutate((current) => ({
+        ...current,
+        medications: endMedication(current),
+        items: current.items.filter((item) => !isOtherPending(item)),
+      }));
+    },
+    [performDoseAction, mutate]
+  );
+
+  const undoLastDoseAction = useCallback(() => {
+    const action = lastDoseAction;
+    if (!action) return;
+    setLastDoseAction(null);
+    mutate((current) => {
+      const previousById = new Map(action.previousItems.map((item) => [item.id, item]));
+      const existing = new Set(current.items.map((item) => item.id));
+      const previousMeds = new Map(action.previousMedications.map((m) => [m.name, m]));
+      return {
+        ...current,
+        items: [
+          ...current.items.map((item) => previousById.get(item.id) ?? item),
+          ...action.removedItems.filter((item) => !existing.has(item.id)),
+        ],
+        medications: current.medications.map((m) => previousMeds.get(m.name) ?? m),
+      };
+    });
+  }, [lastDoseAction, mutate]);
 
   const addMedication = useCallback(
     (medication: NewMedication) =>
@@ -524,7 +691,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       mutate((current) => ({
         ...current,
         medications: current.medications.map((medication) =>
-          medication.name === name ? { ...medication, remainingCount: medication.packageSize, courseEndedAt: null } : medication
+          medication.name === name ? { ...medication, remainingCount: medication.packageSize, courseEndedAt: null, courseEndReason: null, courseEndNote: null } : medication
         ),
       })),
     [mutate]
@@ -535,7 +702,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       mutate((current) => ({
         ...current,
         medications: current.medications.map((medication) =>
-          medication.name === name ? { ...medication, courseEndedAt: isoDate(new Date()) } : medication
+          medication.name === name ? { ...medication, courseEndedAt: isoDate(new Date()), courseEndReason: 'finished', courseEndNote: null } : medication
         ),
         // تُحذف الجرعات المعلّقة (القادمة والفائتة بلا تأكيد) فلا تُطلب من جديد؛ المأخوذة والمتخطاة تبقى للسجل.
         items: current.items.filter((item) => !(item.type === 'medication' && item.title === name && item.status === 'pending')),
@@ -547,7 +714,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     (name: string) =>
       mutate((current) => ({
         ...current,
-        medications: current.medications.map((medication) => (medication.name === name ? { ...medication, courseEndedAt: null } : medication)),
+        medications: current.medications.map((medication) =>
+          medication.name === name ? { ...medication, courseEndedAt: null, courseEndReason: null, courseEndNote: null } : medication
+        ),
       })),
     [mutate]
   );
@@ -712,6 +881,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       markTaken,
       snooze,
       skip,
+      reportOutOfStock,
+      stopMedication,
+      lastDoseAction,
+      undoLastDoseAction,
+      clearLastDoseAction,
       addMedication,
       deleteMedication,
       removeMedicationCompletely,
@@ -737,7 +911,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     }),
     [
       isReady, hasCompletedOnboarding, completeOnboarding, account, snapshot, settings, attachments, syncStatus, owner,
-      signIn, signInWithGoogle, register, resetPassword, continueAsGuest, signOut, saveProfile, markTaken, snooze, skip, addMedication, deleteMedication,
+      signIn, signInWithGoogle, register, resetPassword, continueAsGuest, signOut, saveProfile, markTaken, snooze, skip, reportOutOfStock, stopMedication, lastDoseAction, undoLastDoseAction, clearLastDoseAction, addMedication, deleteMedication,
       removeMedicationCompletely, updateMedication, refillMedication, finishCourse, resumeCourse, shiftUpcomingDoses, addAppointment, addItems, replaceItem, removeItem,
       setReminderLeadTime, addAttachment, removeAttachment, addCaregiver, updateCaregiver, removeCaregiver, replaceCaregivers, setSafeZone,
       updateSettings, replaceSnapshot,

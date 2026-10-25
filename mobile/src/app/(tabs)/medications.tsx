@@ -10,7 +10,7 @@ import { PillVisual } from '@/components/medications/PillVisual';
 import { StockBar } from '@/components/medications/StockBar';
 import { confirmFinishCourse, StockChoiceRow } from '@/components/medications/StockChoiceRow';
 import { Card, CardHeader, EmptyState, Ionicons, PrimaryButton, SecondaryButton, T } from '@/components/ui';
-import { formatTime, instructionTitles, isCourseFinished, isLowStock, medicationOverviews, minutesLabel, toArabicDigits, type MedicationOverview } from '@/lib/model';
+import { courseEndTitle, formatTime, instructionTitles, isCourseFinished, isLowStock, isStoppedByDoctor, medicationOverviews, minutesLabel, toArabicDigits, type MedicationOverview } from '@/lib/model';
 import { useStore } from '@/lib/store';
 import { useNow } from '@/lib/useNow';
 import { parseRefillNotice, WASFATY_URL, type RefillNotice } from '@/lib/wasfatySMS';
@@ -111,8 +111,8 @@ function MedicationOverviewCard({ overview }: { overview: MedicationOverview }) 
               </>
             ) : finished ? (
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-                <Ionicons name="ribbon-outline" size={12} color={colors.textSecondary} />
-                <T size={12} weight="bold" color={colors.textSecondary}>انتهى العلاج</T>
+                <Ionicons name={isStoppedByDoctor(info) ? 'hand-left-outline' : 'ribbon-outline'} size={12} color={isStoppedByDoctor(info) ? colors.alert : colors.textSecondary} />
+                <T size={12} weight="bold" color={isStoppedByDoctor(info) ? colors.alert : colors.textSecondary}>{courseEndTitle(info)}</T>
               </View>
             ) : (
               <T size={12} weight="bold" color={colors.success}>مكتمل</T>
