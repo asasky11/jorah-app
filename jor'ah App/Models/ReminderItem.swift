@@ -330,3 +330,32 @@ extension ReminderItem {
         ]
     }
 }
+
+// MARK: - منع تكرار المواعيد
+
+extension ReminderItem {
+    /// موعد سبقت إضافته بالوقت نفسه (حتى الدقيقة) وبالعنوان نفسه أو الموقع نفسه، إن وُجد؛ يمنع جدولة الموعد مرتين
+    /// (مثلاً عند استيراد الرسالة نفسها مرة ثانية). `excluding` هو الموعد قيد التعديل كي لا يُعدّ مكرراً لنفسه.
+    /// يقابلها `findDuplicateAppointment` في mobile/src/lib/model.ts.
+    static func duplicateAppointment(in items: [ReminderItem], title: String, location: String?, time: Date, excluding id: UUID? = nil) -> ReminderItem? {
+        let minute = floor(time.timeIntervalSince1970 / 60)
+        let titleKey = matchKey(title)
+        let locationKey = matchKey(location)
+        return items.first { item in
+            guard item.type == .appointment, item.id != id, item.status != .skipped,
+                  floor(item.time.timeIntervalSince1970 / 60) == minute else { return false }
+            return (!titleKey.isEmpty && matchKey(item.title) == titleKey)
+                || (!locationKey.isEmpty && matchKey(item.location) == locationKey)
+        }
+    }
+
+    /// يوحّد النص للمقارنة: يتجاهل التشكيل والتطويل وصور الهمزة والتاء المربوطة والألف المقصورة وحالة الأحرف والمسافات.
+    private static func matchKey(_ text: String?) -> String {
+        let map: [Character: Character] = ["أ": "ا", "إ": "ا", "آ": "ا", "ة": "ه", "ى": "ي"]
+        let folded = (text ?? "").lowercased().compactMap { character -> Character? in
+            if character.unicodeScalars.allSatisfy({ (0x064B...0x0652).contains($0.value) || $0.value == 0x0640 }) { return nil }
+            return map[character] ?? character
+        }
+        return String(folded).split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    }
+}

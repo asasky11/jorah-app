@@ -333,6 +333,38 @@ export function isoDate(date: Date): string {
   return date.toISOString().replace(/\.\d{3}Z$/, 'Z');
 }
 
+/**
+ * موعد سبقت إضافته بالوقت نفسه (حتى الدقيقة) وبالعنوان نفسه أو الموقع نفسه، إن وُجد؛ يمنع جدولة الموعد مرتين
+ * (مثلاً عند استيراد الرسالة نفسها مرة ثانية). excludingID هو الموعد قيد التعديل كي لا يُعدّ مكرراً لنفسه.
+ * يقابلها ReminderItem.duplicateAppointment في تطبيق iOS.
+ */
+export function findDuplicateAppointment(
+  items: ReminderItem[],
+  { title, location, time, excludingID }: { title: string; location?: string; time: Date; excludingID?: string },
+): ReminderItem | undefined {
+  const minute = Math.floor(time.getTime() / 60_000);
+  const titleKey = matchKey(title);
+  const locationKey = matchKey(location);
+  return items.find((item) => {
+    if (item.type !== 'appointment' || item.id === excludingID || item.status === 'skipped') return false;
+    if (Math.floor(new Date(item.time).getTime() / 60_000) !== minute) return false;
+    return (titleKey !== '' && matchKey(item.title) === titleKey) || (locationKey !== '' && matchKey(item.location) === locationKey);
+  });
+}
+
+/** يوحّد النص للمقارنة: يتجاهل التشكيل والتطويل وصور الهمزة والتاء المربوطة والألف المقصورة وحالة الأحرف والمسافات. */
+function matchKey(text: string | undefined): string {
+  return (text ?? '')
+    .toLowerCase()
+    .replace(/[\u064B-\u0652\u0640]/g, '')
+    .replace(/[أإآ]/g, 'ا')
+    .replace(/ة/g, 'ه')
+    .replace(/ى/g, 'ي')
+    .split(/\s+/)
+    .filter(Boolean)
+    .join(' ');
+}
+
 /** معرّف UUID بأحرف كبيرة كما يرمّزه Swift. */
 export function newID(): string {
   return Crypto.randomUUID().toUpperCase();
