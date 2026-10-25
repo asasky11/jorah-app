@@ -6,6 +6,7 @@ import { Alert, KeyboardAvoidingView, Platform, Pressable, ScrollView, View } fr
 import { openLocationInMaps } from '@/components/appointments/AppointmentRow';
 import { DateTimeRows, FormRow } from '@/components/appointments/DateTimeRows';
 import { leadTimeOptions, leadTimeSeconds, leadTimeTitles, matchingLeadTime, type ReminderLeadTime } from '@/components/appointments/leadTime';
+import { ImageTextButtons, imageTextFailureMessage } from '@/components/ImageTextButtons';
 import { ScreenHeader } from '@/components/ScreenHeader';
 import { Card, CardHeader, Chip, Divider, Field, Ionicons, PrimaryButton, SecondaryButton, T } from '@/components/ui';
 import { fallbackSpecialty, parseAppointmentSMS } from '@/lib/appointmentSMS';
@@ -43,12 +44,23 @@ export default function AddAppointmentScreen() {
     return original < today ? original : today;
   }, [existing]);
 
-  /** يملأ الحقول من رسالة موعد معروفة؛ إن لم تذكر الرسالة وقتاً يبقى الوقت المختار حالياً كما هو. */
-  const applySMS = (text: string, { silent = false } = {}) => {
-    const parsed = parseAppointmentSMS(text);
+  /**
+   * يملأ الحقول من رسالة موعد معروفة؛ إن لم تذكر الرسالة وقتاً يبقى الوقت المختار حالياً كما هو.
+   * `fromImage`: النص مقروء من صورة شاشة، وقد لا تُقرأ فيه كلمة «موعد» العربية؛ وبما أن المستخدم اختار
+   * استيراد موعد فنفترضها إن لم يُفهم النص كما هو.
+   */
+  const applySMS = (text: string, { silent = false, fromImage = false } = {}) => {
+    const parsed = parseAppointmentSMS(text) ?? (fromImage ? parseAppointmentSMS(`موعد\n${text}`) : null);
     if (!parsed) {
       setFilledSummary(undefined);
-      if (!silent) Alert.alert('لم يتم التعرّف على الموعد', 'النص لا يحوي تاريخ موعد واضحاً. تأكد أنك نسخت رسالة الموعد كاملة، أو عدّل النص في الحقل.');
+      if (!silent) {
+        Alert.alert(
+          'لم يتم التعرّف على الموعد',
+          fromImage
+            ? 'قرأنا نص الصورة لكن لم نجد فيه تاريخ موعد واضحاً. راجع النص في الحقل وعدّله إن لزم.'
+            : 'النص لا يحوي تاريخ موعد واضحاً. تأكد أنك نسخت رسالة الموعد كاملة، أو عدّل النص في الحقل.',
+        );
+      }
       return;
     }
     setTitle(`موعد ${parsed.specialty}`);
@@ -79,6 +91,12 @@ export default function AddAppointmentScreen() {
     }
     setSms(text);
     applySMS(text);
+  };
+
+  /** نص صورة شاشة الرسالة يوضع في الحقل ليراجعه المستخدم، ثم يُحلَّل كالرسالة الملصقة. */
+  const applyImageText = (text: string) => {
+    setSms(text);
+    applySMS(text, { fromImage: true });
   };
 
   /** عند اختيار ملف طبي والموقع فارغ أو يساوي مستشفى الملف السابق، يُملأ الموقع باسم المستشفى. */
@@ -136,7 +154,7 @@ export default function AddAppointmentScreen() {
             <Card>
               <CardHeader title="تعبئة تلقائية من رسالة الموعد" icon="mail-unread-outline" tint={colors.appointment} />
               <T size={13} color={colors.textSecondary} style={{ marginBottom: 10 }}>
-                الصق رسالة تذكير الموعد (موعدي، صحتي، أو التجمع الصحي) وستُعبّأ الحقول تلقائياً لتراجعها قبل الحفظ.
+                الصق رسالة تذكير الموعد (موعدي، صحتي، أو التجمع الصحي) أو صوّرها أو اختر صورة شاشة لها، وستُعبّأ الحقول تلقائياً لتراجعها قبل الحفظ.
               </T>
               <Field
                 icon="chatbox-ellipses-outline"
@@ -157,6 +175,16 @@ export default function AddAppointmentScreen() {
                 </View>
               ) : null}
               <SecondaryButton title="لصق الرسالة" icon="clipboard-outline" color={colors.appointment} onPress={pasteFromClipboard} style={{ marginTop: 10 }} />
+              <View style={{ marginTop: 10 }}>
+                <ImageTextButtons
+                  cameraTitle="تصوير الرسالة"
+                  libraryTitle="صورة شاشة"
+                  busyText="جارٍ قراءة الرسالة من الصورة…"
+                  tint={colors.appointment}
+                  onText={applyImageText}
+                  onFailure={(reason) => Alert.alert('لم يتم التعرّف على الموعد', imageTextFailureMessage(reason, 'لم نتمكن من قراءة نص في الصورة. جرّب صورة شاشة أوضح لرسالة الموعد.'))}
+                />
+              </View>
             </Card>
           )}
 

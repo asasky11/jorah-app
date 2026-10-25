@@ -2,6 +2,7 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import { Alert, KeyboardAvoidingView, Linking, Platform, Pressable, ScrollView, Switch, View } from 'react-native';
 
+import { ImageTextButtons, imageTextFailureMessage } from '@/components/ImageTextButtons';
 import { ScreenHeader } from '@/components/ScreenHeader';
 import { DrugLookupRow, FormRow, InteractionsList, useCatalogVersion } from '@/components/medications/ClinicalProfileCard';
 import { PillPicker } from '@/components/medications/PillVisual';
@@ -22,6 +23,7 @@ import {
   type PillShape,
   type RepeatRule,
 } from '@/lib/model';
+import { drugFromRecognizedText } from '@/lib/prescriptionImport';
 import { analyze, criticalIssues, type ScheduleAnalysis } from '@/lib/scheduleAdvisor';
 import { useStore } from '@/lib/store';
 import { metrics, useColors } from '@/theme';
@@ -90,6 +92,8 @@ export default function AddMedication() {
   const [remaining, setRemaining] = useState(initial?.info.remainingCount ?? 30);
   const [threshold, setThreshold] = useState(initial?.info.lowStockThreshold ?? 5);
   const [editingTime, setEditingTime] = useState<number | null>(null);
+  /** نتيجة آخر قراءة لصورة العبوة، تُعرض تحت زرّي التصوير. */
+  const [photoStatus, setPhotoStatus] = useState<{ text: string; isError: boolean } | null>(null);
   const catalogVersion = useCatalogVersion();
 
   const trimmedName = name.trim();
@@ -202,6 +206,21 @@ export default function AddMedication() {
     setName([match.matchedBrand, strength].filter(Boolean).join(' '));
   };
 
+  /** قراءة اسم الدواء وتركيزه من صورة العبوة (recognizePhoto في iOS): أول سطر يطابق الكتالوج، وإلا أول سطر مقروء. */
+  const applyPhotoText = (text: string) => {
+    const drug = drugFromRecognizedText(text);
+    if (!drug) {
+      setPhotoStatus({ text: 'لم نقرأ اسم دواء في الصورة. قرّب الكاميرا من الاسم على العبوة وحاول مجدداً.', isError: true });
+      return;
+    }
+    const hasStrength = drug.strength ? normalizedKeyIncludes(drug.name, drug.strength) : true;
+    setName(hasStrength ? drug.name : `${drug.name} ${drug.strength}`);
+    setPhotoStatus({
+      text: drug.isFromCatalog ? `تعرّفنا على «${drug.name}» من الكتالوج وعبّأنا الاسم.` : `قرأنا «${drug.name}»؛ تحقق من مطابقته لما على العبوة.`,
+      isError: false,
+    });
+  };
+
   const addCustomTime = () => {
     setTimes((current) => {
       const last = current.length ? Math.max(...current) : null;
@@ -241,6 +260,30 @@ export default function AddMedication() {
                 <Chip key={option} title={instructionTitles[option]} selected={instruction === option} onPress={() => setInstruction(option)} tint={colors.appointment} />
               ))}
             </View>
+          </Card>
+
+          {/* التصوير في بطاقة مستقلة بعيدة عن حقل الاسم، حتى لا تفتح لمسةٌ مقصودها الحقلُ الكاميرا (كما في iOS). */}
+          <Card>
+            <CardHeader title="أو صوّر العبوة" icon="scan-outline" tint={colors.appointment} />
+            <T size={13} color={colors.textSecondary} style={{ marginBottom: 10 }}>
+              نقرأ اسم الدواء وتركيزه من الصورة ونملأ الحقول بدلاً منك.
+            </T>
+            <ImageTextButtons
+              cameraTitle="تصوير العبوة"
+              libraryTitle="من الصور"
+              busyText="جارٍ قراءة اسم الدواء من الصورة…"
+              tint={colors.appointment}
+              onText={applyPhotoText}
+              onFailure={(reason) => setPhotoStatus({ text: imageTextFailureMessage(reason, 'لم نتمكن من قراءة أي نص من الصورة. جرّب صورة أوضح وأقرب إلى اسم الدواء.'), isError: true })}
+            />
+            {photoStatus ? (
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 8 }}>
+                <Ionicons name={photoStatus.isError ? 'alert-circle' : 'checkmark-circle'} size={16} color={photoStatus.isError ? colors.alert : colors.success} />
+                <T size={13} weight="semibold" color={photoStatus.isError ? colors.alert : colors.success} style={{ flex: 1 }}>
+                  {photoStatus.text}
+                </T>
+              </View>
+            ) : null}
           </Card>
 
           <Card>
@@ -377,6 +420,9 @@ export default function AddMedication() {
     </View>
   );
 }
+
+/** هل يحوي الاسم التركيز المقروء أصلاً (مثل «Panadol 500 mg» مع «500 mg»)؟ */
+const normalizedKeyIncludes = (name: string, strength: string) => name.replace(/\s+/g, '').toLowerCase().includes(strength.replace(/\s+/g, '').toLowerCase());
 
 /** صف التعرف التلقائي تحت حقل الاسم: شارة «تم التعرف» عند المطابقة المؤكدة، وإلا رقائق «هل تقصد؟». */
 function DrugRecognitionRow({ matches, onPick }: { matches: DrugMatch[]; onPick: (match: DrugMatch) => void }) {

@@ -7,6 +7,7 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 
 import { ScreenHeader } from '@/components/ScreenHeader';
 import { PillVisual } from '@/components/medications/PillVisual';
+import { PrescriptionImportCard } from '@/components/medications/PrescriptionImportCard';
 import { StockBar } from '@/components/medications/StockBar';
 import { Card, CardHeader, EmptyState, Ionicons, PrimaryButton, SecondaryButton, T } from '@/components/ui';
 import { formatTime, instructionTitles, isLowStock, medicationOverviews, minutesLabel, toArabicDigits, type MedicationOverview } from '@/lib/model';
@@ -42,6 +43,8 @@ export default function Medications() {
         </Card>
 
         <WasfatyRefillCard />
+
+        <PrescriptionImportCard />
 
         {overviews.length === 0 ? (
           <Card>
