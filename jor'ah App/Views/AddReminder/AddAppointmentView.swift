@@ -17,6 +17,8 @@ struct AddAppointmentView: View {
     @State private var date: Date
     @State private var leadTime: ReminderLeadTime
     @State private var isShowingHelp = false
+    /// موعد مضاف مسبقاً بالوقت نفسه والعنوان أو الموقع نفسه؛ يُنبَّه إليه بدل حفظ نسخة مكررة.
+    @State private var duplicate: ReminderItem?
     /// الملف الطبي (المستشفى ورقم الملف) المرتبط بالموعد.
     @State private var hospitalRecordID: UUID?
 
@@ -138,6 +140,13 @@ struct AddAppointmentView: View {
         } message: {
             Text("اكتب نوع الموعد واسم الطبيب، واختر الملف الطبي للمستشفى ليظهر رقم ملفك مع الموعد. أضف عنوان العيادة ليظهر زر الخريطة، والتنبيه المسبق يصلك قبل الموعد بالمدة المختارة.")
         }
+        .alert("هذا الموعد مضاف مسبقاً", isPresented: Binding(get: { duplicate != nil }, set: { if !$0 { duplicate = nil } })) {
+            Button("حسناً", role: .cancel) {}
+        } message: {
+            if let duplicate {
+                Text("يوجد موعد «\(duplicate.title)» في الوقت نفسه (\(duplicate.time.formatted(.dateTime.day().month(.wide).hour().minute().locale(Locale(identifier: "ar"))))). لن يُضاف مرة أخرى.")
+            }
+        }
         .tint(JorahColor.tint)
     }
 
@@ -170,6 +179,10 @@ struct AddAppointmentView: View {
     private func save() {
         let trimmedLocation = location.trimmingCharacters(in: .whitespaces)
         let trimmedNotes = notes.trimmingCharacters(in: .whitespaces)
+        if let match = ReminderItem.duplicateAppointment(in: model.items, title: title, location: trimmedLocation, time: date, excluding: existing?.id) {
+            duplicate = match
+            return
+        }
 
         if var updated = existing {
             updated.title = title.trimmingCharacters(in: .whitespaces)

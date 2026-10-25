@@ -22,7 +22,9 @@ struct LogHealthSMSIntent: AppIntent {
 
     func perform() async throws -> some IntentResult & ProvidesDialog {
         if let appointment = await MOHAppointmentSMSParser.parse(smsText) {
-            await HealthSMSIntentHandler.saveAppointment(appointment)
+            guard await HealthSMSIntentHandler.saveAppointment(appointment) else {
+                return .result(dialog: "موعدك (\(appointment.specialty)) مضاف مسبقاً في تطبيق جرعة، فلم يُضف مرة أخرى.")
+            }
             return .result(dialog: "أُضيف موعدك (\(appointment.specialty)) إلى تطبيق جرعة.")
         }
         if let notice = await WasfatySMSParser.parseRefillNotice(smsText) {
@@ -37,10 +39,16 @@ struct LogHealthSMSIntent: AppIntent {
 enum HealthSMSIntentHandler {
     /// يضيف الموعد مباشرة إلى المخزن الملفّي (لا إلى HomeModel حيّ، فالتطبيق قد لا يكون مفتوحاً)،
     /// وينبّه المستخدم فوراً؛ تُعاد مزامنة إشعارات التذكير المعتادة تلقائياً عند فتح التطبيق لاحقاً.
-    static func saveAppointment(_ parsed: MOHAppointmentSMSParser.ParsedAppointment, store: ReminderStore = .default) {
+    /// يعيد false دون حفظ إن كان الموعد مضافاً مسبقاً (وصلت الرسالة نفسها مرتين، أو أُضيف يدوياً قبلها).
+    @discardableResult
+    static func saveAppointment(_ parsed: MOHAppointmentSMSParser.ParsedAppointment, store: ReminderStore = .default) -> Bool {
         var contents = store.load() ?? ReminderStore.Contents(items: [], medications: [], updatedAt: .now)
+        let title = "موعد \(parsed.specialty)"
+        guard ReminderItem.duplicateAppointment(in: contents.items, title: title, location: parsed.location, time: parsed.date) == nil else {
+            return false
+        }
         let item = ReminderItem(
-            title: "موعد \(parsed.specialty)",
+            title: title,
             detail: parsed.doctor ?? "",
             time: parsed.date,
             type: .appointment,
@@ -59,6 +67,7 @@ enum HealthSMSIntentHandler {
             body: "\(item.title) — \(whenText)",
             thread: "appointments"
         )
+        return true
     }
 
     /// ينبّه فقط؛ لا يُحفظ شيء دائم ولا يُربط بدواء معيّن (كما تقرر عند بناء هذه الميزة).

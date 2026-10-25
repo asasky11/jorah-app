@@ -9,7 +9,7 @@ import { leadTimeOptions, leadTimeSeconds, leadTimeTitles, matchingLeadTime, typ
 import { ScreenHeader } from '@/components/ScreenHeader';
 import { Card, CardHeader, Chip, Divider, Field, Ionicons, PrimaryButton, SecondaryButton, T } from '@/components/ui';
 import { fallbackSpecialty, parseAppointmentSMS } from '@/lib/appointmentSMS';
-import { hospitalRecordSummary, isoDate, type ReminderItem } from '@/lib/model';
+import { findDuplicateAppointment, hospitalRecordSummary, isoDate, type ReminderItem } from '@/lib/model';
 import { useStore } from '@/lib/store';
 import { metrics, useColors } from '@/theme';
 
@@ -96,6 +96,12 @@ export default function AddAppointmentScreen() {
     const trimmedLocation = location.trim();
     const trimmedNotes = notes.trim();
     const seconds = leadTimeSeconds(leadTime);
+    const duplicate = findDuplicateAppointment(snapshot.items, { title, location: trimmedLocation, time: date, excludingID: existing?.id });
+    if (duplicate) {
+      const when = new Date(duplicate.time).toLocaleString('ar', { day: 'numeric', month: 'long', hour: 'numeric', minute: '2-digit' });
+      Alert.alert('هذا الموعد مضاف مسبقاً', `يوجد موعد «${duplicate.title}» في الوقت نفسه (${when}). لن يُضاف مرة أخرى.`);
+      return;
+    }
     if (existing) {
       const updated: ReminderItem = { ...existing, title: title.trim(), detail: doctor.trim(), time: isoDate(date) };
       if (trimmedLocation) updated.location = trimmedLocation;
