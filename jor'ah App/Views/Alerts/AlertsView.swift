@@ -8,6 +8,8 @@ struct AlertsView: View {
 
     @State private var openedAppointmentID: ReminderItem.ID?
     @State private var openedMedicationName: String?
+    /// دواء ينتظر تأكيد «انتهى العلاج» من تنبيه المخزون.
+    @State private var medicationToFinish: String?
 
     var body: some View {
         // يُعاد التصنيف كل دقيقة لأن «فائت» و«مستحق الآن» يعتمدان على الوقت.
@@ -52,7 +54,12 @@ struct AlertsView: View {
                         if !feed.lowStock.isEmpty {
                             AlertSection(title: "المخزون", symbolName: "shippingbox.fill", tint: JorahColor.alert, count: feed.lowStock.count) {
                                 ForEach(feed.lowStock) { info in
-                                    LowStockRow(info: info) { openedMedicationName = info.name }
+                                    LowStockRow(
+                                        info: info,
+                                        onOpen: { openedMedicationName = info.name },
+                                        onRefill: { model.refillMedication(named: info.name) },
+                                        onFinish: { medicationToFinish = info.name }
+                                    )
                                 }
                             }
                         }
@@ -93,6 +100,7 @@ struct AlertsView: View {
         .navigationDestination(item: $openedMedicationName) { name in
             MedicationDetailsView(model: model, medicationName: name)
         }
+        .finishCourseConfirmation(for: $medicationToFinish, model: model)
         .tint(JorahColor.tint)
     }
 }
@@ -336,12 +344,23 @@ private struct AgentMessageRow: View {
     }
 }
 
-/// تنبيه نفاد مخزون دواء.
+/// تنبيه نفاد مخزون دواء، مع خيارَي «إعادة الصرف» و«انتهى العلاج».
 private struct LowStockRow: View {
     let info: MedicationInfo
     let onOpen: () -> Void
+    let onRefill: () -> Void
+    let onFinish: () -> Void
 
     var body: some View {
+        VStack(spacing: 10) {
+            openButton
+            StockChoiceRow(onRefill: onRefill, onFinish: onFinish)
+        }
+        .padding(12)
+        .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+
+    private var openButton: some View {
         Button {
             onOpen()
         } label: {
@@ -353,7 +372,7 @@ private struct LowStockRow: View {
                     Text(info.name)
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(JorahColor.textPrimary)
-                    Text(info.isOutOfStock ? "نفدت العلبة، أعد التعبئة الآن" : "تبقّى \(info.remainingCount) \(info.dosageForm.packageUnit) فقط")
+                    Text(info.isOutOfStock ? "نفدت العلبة: أعد الصرف أو أعلن انتهاء العلاج" : "تبقّى \(info.remainingCount) \(info.dosageForm.packageUnit) فقط")
                         .font(.caption)
                         .foregroundStyle(JorahColor.alert)
                 }
@@ -362,12 +381,10 @@ private struct LowStockRow: View {
                     .font(.caption.weight(.bold))
                     .foregroundStyle(JorahColor.textSecondary)
             }
-            .padding(12)
-            .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
             .contentShape(Rectangle())
         }
         .buttonStyle(.pressable)
-        .accessibilityHint("يفتح تفاصيل الدواء لإعادة التعبئة")
+        .accessibilityHint("يفتح تفاصيل الدواء")
     }
 }
 

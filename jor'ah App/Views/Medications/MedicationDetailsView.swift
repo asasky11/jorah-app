@@ -18,6 +18,8 @@ struct MedicationDetailsView: View {
     @State private var isRefilling = false
     @State private var isRescheduling = false
     @State private var isConfirmingDelete = false
+    /// الدواء الحالي عندما ينتظر تأكيد «انتهى العلاج».
+    @State private var medicationToFinish: String?
     /// جرعة معلّقة يُغيَّر وقتها وحدها من سجل الجرعات.
     @State private var doseBeingMoved: ReminderItem?
 
@@ -34,7 +36,12 @@ struct MedicationDetailsView: View {
                     VStack(spacing: JorahMetrics.cardSpacing) {
                         MedicationHeroCard(info: info, nextDose: doses.first { $0.status == .pending }?.time)
 
-                        StockCard(info: info) { isRefilling = true }
+                        StockCard(
+                            info: info,
+                            onRefill: { isRefilling = true },
+                            onFinish: { medicationToFinish = medicationName },
+                            onResume: { model.resumeCourse(named: medicationName) }
+                        )
 
                         ScheduleCard(info: info, schedule: model.schedule(of: medicationName), doses: doses) { isRescheduling = true }
 
@@ -61,8 +68,11 @@ struct MedicationDetailsView: View {
                 .scrollBounceBehavior(.basedOnSize)
                 .safeAreaInset(edge: .bottom) {
                     MedicationActionBar(
+                        isCourseFinished: info.isCourseFinished,
                         onEdit: { isEditing = true },
                         onRefill: { isRefilling = true },
+                        onFinish: { medicationToFinish = medicationName },
+                        onResume: { model.resumeCourse(named: medicationName) },
                         onDelete: { isConfirmingDelete = true }
                     )
                 }
@@ -104,6 +114,7 @@ struct MedicationDetailsView: View {
                 }, onDismiss: { isRefilling = false })
             }
         }
+        .finishCourseConfirmation(for: $medicationToFinish, model: model)
         .alert("حذف الدواء؟", isPresented: $isConfirmingDelete) {
             Button("حذف الدواء", role: .destructive) {
                 model.removeMedication(named: medicationName)
@@ -148,6 +159,14 @@ private struct MedicationHeroCard: View {
                             .padding(.vertical, 4)
                             .background(JorahColor.alert.opacity(0.14), in: Capsule())
                     }
+                    if info.isCourseFinished {
+                        Label("انتهى العلاج", systemImage: "checkmark.seal.fill")
+                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(JorahColor.textSecondary)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(Color.primary.opacity(0.08), in: Capsule())
+                    }
                     if let nextDose {
                         Label {
                             Text("التالية \(Text(nextDose, format: .dateTime.hour().minute()))")
@@ -169,13 +188,18 @@ private struct MedicationHeroCard: View {
     }
 }
 
-/// مخزون العلبة: العدد المتبقي، شريط النسبة، وزر تأكيد إعادة التعبئة.
+/// مخزون العلبة: العدد المتبقي، شريط النسبة، وخياران: «إعادة الصرف» أو «انتهى العلاج».
+/// للدواء المنتهي علاجه تعرض تاريخ الانتهاء وزر الاستئناف بدلاً من ذلك.
 private struct StockCard: View {
     let info: MedicationInfo
     let onRefill: () -> Void
+    let onFinish: () -> Void
+    let onResume: () -> Void
+
+    private static let arabicDate = Date.FormatStyle(date: .abbreviated, time: .omitted).locale(Locale(identifier: "ar"))
 
     var body: some View {
-        FormCard(title: "مخزون العلبة", symbolName: "shippingbox.fill", tint: info.isLowStock ? JorahColor.alert : JorahColor.success) {
+        FormCard(title: "مخزون العلبة", symbolName: "shippingbox.fill", tint: info.isCourseFinished ? JorahColor.textSecondary : (info.isLowStock ? JorahColor.alert : JorahColor.success)) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text("\(info.remainingCount)")
                     .font(.system(size: 40, weight: .bold, design: .rounded))
@@ -188,13 +212,21 @@ private struct StockCard: View {
             }
             StockBar(info: info)
                 .padding(.top, 6)
-            Text(info.dosageForm.tracksQuantity
-                 ? (info.isLowStock ? "اقترب نفاد العلبة. أعد الصرف الآن؛ الجرعات التالية تُجدول تلقائياً بعد التعبئة." : "العبوة تغطي \(Int((Double(info.remainingCount) / max(0.25, info.doseAmount)).rounded(.down))) جرعة قادمة. يُخصم \(info.dosageForm.doseText(amount: info.doseAmount)) مع كل جرعة، وسنذكّرك بإعادة الصرف قبل النفاد بيومين.")
-                 : "المرهم يُتابَع بعدد أيام الاستخدام التي حددها الطبيب لا بالكمية.")
+            if let endedAt = info.courseEndedAt {
+                Label("انتهى العلاج \(endedAt.formatted(Self.arabicDate)). لا جرعات قادمة ولا تذكير بإعادة الصرف؛ يبقى الدواء وسجله هنا.", systemImage: "checkmark.seal.fill")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(JorahColor.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 8)
+            } else {
+                Text(info.dosageForm.tracksQuantity
+                     ? (info.isLowStock ? "اقترب نفاد العلبة. أعد الصرف الآن فتُجدول الجرعات التالية تلقائياً، أو اختر «انتهى العلاج» إن انتهت فترة الاستخدام المخططة." : "العبوة تغطي \(Int((Double(info.remainingCount) / max(0.25, info.doseAmount)).rounded(.down))) جرعة قادمة. يُخصم \(info.dosageForm.doseText(amount: info.doseAmount)) مع كل جرعة، وسنذكّرك بإعادة الصرف قبل النفاد بيومين.")
+                     : "المرهم يُتابَع بعدد أيام الاستخدام التي حددها الطبيب لا بالكمية.")
 
-                .font(.footnote)
-                .foregroundStyle(JorahColor.textSecondary)
-                .padding(.top, 8)
+                    .font(.footnote)
+                    .foregroundStyle(JorahColor.textSecondary)
+                    .padding(.top, 8)
+            }
             if let discard = info.discardDate {
                 Label(discard > .now
                       ? "تُتلف العبوة \(discard.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted).locale(Locale(identifier: "ar")))) (٢٨ يوماً من الفتح)."
@@ -211,10 +243,29 @@ private struct StockCard: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, 6)
 
-            PrimaryButton(title: "تأكيد إعادة التعبئة", symbolName: "arrow.clockwise", tint: JorahColor.success, height: 48) {
-                onRefill()
+            if info.isCourseFinished {
+                PrimaryButton(title: "استئناف العلاج", symbolName: "play.fill", tint: JorahColor.success, height: 48) {
+                    onResume()
+                }
+                .padding(.top, 12)
+            } else {
+                PrimaryButton(title: "إعادة الصرف", symbolName: "arrow.clockwise", tint: JorahColor.success, height: 48) {
+                    onRefill()
+                }
+                .padding(.top, 12)
+                Button {
+                    onFinish()
+                } label: {
+                    Label("انتهى العلاج، لا حاجة لجرعات أخرى", systemImage: "checkmark.seal")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(JorahColor.textPrimary)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: JorahMetrics.minTouchTarget)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.pressable)
+                .padding(.top, 4)
             }
-            .padding(.top, 12)
         }
     }
 }
@@ -476,16 +527,24 @@ private struct DoseStatusText: View {
     }
 }
 
-/// شريط الإجراءات السفلي: تعديل، إعادة تعبئة، حذف.
+/// شريط الإجراءات السفلي: تعديل، إعادة الصرف، انتهى العلاج (أو استئناف)، حذف.
 private struct MedicationActionBar: View {
+    var isCourseFinished = false
     let onEdit: () -> Void
     let onRefill: () -> Void
+    let onFinish: () -> Void
+    let onResume: () -> Void
     let onDelete: () -> Void
 
     var body: some View {
         HStack(spacing: 0) {
             BarButton(symbolName: "pencil", title: "تعديل", tint: JorahColor.tint, action: onEdit)
-            BarButton(symbolName: "arrow.clockwise", title: "إعادة تعبئة", tint: JorahColor.success, action: onRefill)
+            BarButton(symbolName: "arrow.clockwise", title: "إعادة الصرف", tint: JorahColor.success, action: onRefill)
+            if isCourseFinished {
+                BarButton(symbolName: "play.fill", title: "استئناف", tint: JorahColor.warning, action: onResume)
+            } else {
+                BarButton(symbolName: "checkmark.seal", title: "انتهى العلاج", tint: JorahColor.textSecondary, action: onFinish)
+            }
             BarButton(symbolName: "trash", title: "حذف", tint: JorahColor.alert, action: onDelete)
         }
         .padding(.vertical, 8)
@@ -703,6 +762,8 @@ private struct RefillWindow: View {
         var updated = info
         updated.packageSize = packageSize
         updated.remainingCount = min(remaining, packageSize)
+        // إعادة الصرف تستأنف علاجاً كان المستخدم قد أعلن انتهاءه.
+        updated.courseEndedAt = nil
         // عبوة جديدة ممتلئة تعني فتحاً جديداً للقطرة؛ يبدأ عدّاد الـ٢٨ يوماً من جديد.
         if updated.dosageForm.expiryAfterOpeningDays != nil, remaining >= packageSize { updated.openedAt = .now }
         onSave(updated)

@@ -55,6 +55,8 @@ export interface MedicationInfo {
   remainingCount: number;
   lowStockThreshold: number;
   isCritical: boolean;
+  /** لحظة إعلان «انتهى العلاج» (ISO 8601، MedicationInfo.courseEndedAt في iOS)؛ غيابها يعني دواءً جارياً. */
+  courseEndedAt?: string | null;
   [key: string]: unknown;
 }
 
@@ -490,8 +492,14 @@ export function isDoseUpcoming(item: Pick<ReminderItem, 'status' | 'time'>, now:
   return item.status === 'pending' && !isDoseActionable(item, now);
 }
 
+/** أعلن المستخدم انتهاء فترة العلاج: لا جرعات قادمة ولا تذكير بإعادة الصرف. */
+export function isCourseFinished(m: MedicationInfo): boolean {
+  return !!m.courseEndedAt;
+}
+
+/** الدواء المنتهي علاجه لا يُعدّ منخفض المخزون (لا تنبيه ولا بطاقة إعادة صرف). */
 export function isLowStock(m: MedicationInfo): boolean {
-  return m.remainingCount <= m.lowStockThreshold;
+  return !isCourseFinished(m) && m.remainingCount <= m.lowStockThreshold;
 }
 
 export function stockFraction(m: MedicationInfo): number {
@@ -555,7 +563,11 @@ export function medicationOverviews(snapshot: Pick<Snapshot, 'items' | 'medicati
         takenDoses: due.filter((d) => d.status === 'taken').length,
       };
     })
-    .sort((a, b) => (a.nextDose?.getTime() ?? Infinity) - (b.nextDose?.getTime() ?? Infinity));
+    .sort(
+      (a, b) =>
+        Number(isCourseFinished(a.info)) - Number(isCourseFinished(b.info)) ||
+        (a.nextDose?.getTime() ?? Infinity) - (b.nextDose?.getTime() ?? Infinity)
+    );
 }
 
 export interface DayAdherence {

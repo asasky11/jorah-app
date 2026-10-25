@@ -102,7 +102,12 @@ interface StoreValue {
   /** يحذف الدواء وكل جرعاته (HomeModel.removeMedication في iOS). */
   removeMedicationCompletely: (name: string) => void;
   updateMedication: (info: MedicationInfo) => void;
+  /** تعبئة كاملة؛ تستأنف العلاج إن كان المستخدم قد أعلن انتهاءه (HomeModel.refillMedication في iOS). */
   refillMedication: (name: string) => void;
+  /** «انتهى العلاج»: يعلّم الدواء منتهياً ويحذف جرعاته المعلّقة ويبقي سجله (HomeModel.finishCourse في iOS). */
+  finishCourse: (name: string) => void;
+  /** استئناف دواء أُعلن انتهاؤه دون تغيير مخزونه (HomeModel.resumeCourse في iOS). */
+  resumeCourse: (name: string) => void;
   shiftUpcomingDoses: (name: string, minutes: number) => void;
   // المواعيد والعناصر
   addAppointment: (appointment: NewAppointment) => ReminderItem;
@@ -519,8 +524,30 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       mutate((current) => ({
         ...current,
         medications: current.medications.map((medication) =>
-          medication.name === name ? { ...medication, remainingCount: medication.packageSize } : medication
+          medication.name === name ? { ...medication, remainingCount: medication.packageSize, courseEndedAt: null } : medication
         ),
+      })),
+    [mutate]
+  );
+
+  const finishCourse = useCallback(
+    (name: string) =>
+      mutate((current) => ({
+        ...current,
+        medications: current.medications.map((medication) =>
+          medication.name === name ? { ...medication, courseEndedAt: isoDate(new Date()) } : medication
+        ),
+        // تُحذف الجرعات المعلّقة (القادمة والفائتة بلا تأكيد) فلا تُطلب من جديد؛ المأخوذة والمتخطاة تبقى للسجل.
+        items: current.items.filter((item) => !(item.type === 'medication' && item.title === name && item.status === 'pending')),
+      })),
+    [mutate]
+  );
+
+  const resumeCourse = useCallback(
+    (name: string) =>
+      mutate((current) => ({
+        ...current,
+        medications: current.medications.map((medication) => (medication.name === name ? { ...medication, courseEndedAt: null } : medication)),
       })),
     [mutate]
   );
@@ -690,6 +717,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       removeMedicationCompletely,
       updateMedication,
       refillMedication,
+      finishCourse,
+      resumeCourse,
       shiftUpcomingDoses,
       addAppointment,
       addItems,
@@ -709,7 +738,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     [
       isReady, hasCompletedOnboarding, completeOnboarding, account, snapshot, settings, attachments, syncStatus, owner,
       signIn, signInWithGoogle, register, resetPassword, continueAsGuest, signOut, saveProfile, markTaken, snooze, skip, addMedication, deleteMedication,
-      removeMedicationCompletely, updateMedication, refillMedication, shiftUpcomingDoses, addAppointment, addItems, replaceItem, removeItem,
+      removeMedicationCompletely, updateMedication, refillMedication, finishCourse, resumeCourse, shiftUpcomingDoses, addAppointment, addItems, replaceItem, removeItem,
       setReminderLeadTime, addAttachment, removeAttachment, addCaregiver, updateCaregiver, removeCaregiver, replaceCaregivers, setSafeZone,
       updateSettings, replaceSnapshot,
     ]
