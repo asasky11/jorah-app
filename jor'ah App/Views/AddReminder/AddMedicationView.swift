@@ -53,6 +53,13 @@ struct AddMedicationView: View {
     @State private var step = 1
     private let totalSteps = 5
 
+    // نتائج التعرف والتحليل محفوظة لا محسوبة داخل `body`: المطابقة مع الكتالوج والتحليل الذكي
+    // ثقيلان، وكانا يُعادان عدة مرات مع كل حرف فيتأخر ظهور الكتابة. تُحدَّث بعد توقف الكتابة قليلاً.
+    @State private var analyzedName = ""
+    @State private var nameMatches: [DrugMatch] = []
+    @State private var analysis: ScheduleAnalysis?
+    @State private var isAntibiotic = false
+
     // MARK: - المشتقات
 
     private var trimmedName: String { name.trimmingCharacters(in: .whitespaces) }
@@ -60,21 +67,20 @@ struct AddMedicationView: View {
         let trimmedStrength = strength.trimmingCharacters(in: .whitespaces)
         return trimmedStrength.isEmpty || trimmedName.contains(trimmedStrength) ? trimmedName : "\(trimmedName) \(trimmedStrength)"
     }
-    private var nameMatches: [DrugMatch] {
-        _ = catalogVersion
-        guard trimmedName.count >= 2 else { return [] }
-        return DrugCatalog.matches(for: trimmedName, limit: 4)
-    }
     private var isRecognized: Bool { nameMatches.contains { $0.isConfident } }
     private var existingMedications: [ScheduleAdvisor.ExistingMedication] {
         model.medicationOverviews().map { ScheduleAdvisor.ExistingMedication(name: $0.info.name, dailyMinutes: $0.dailyTimes.map { DailyRoutine.minutes(of: $0) }) }
     }
-    private var analysis: ScheduleAnalysis? {
-        _ = catalogVersion
-        guard trimmedName.count >= 2 else { return nil }
-        return ScheduleAdvisor.analyze(name: trimmedName, instruction: instruction, dosesPerDay: dosesPerDay, profile: profile, existing: existingMedications)
+    /// كل ما يغيّر نتيجة التحليل؛ تغيّر أي منها يعيد التحليل بعد مهلة قصيرة.
+    private struct AnalysisInput: Equatable {
+        let name: String
+        let instruction: IntakeInstruction
+        let dosesPerDay: Int
+        let catalogVersion: Int
     }
-    private var isAntibiotic: Bool { _ = catalogVersion; return ScheduleAdvisor.isAntibiotic(trimmedName) }
+    private var analysisInput: AnalysisInput {
+        AnalysisInput(name: trimmedName, instruction: instruction, dosesPerDay: dosesPerDay, catalogVersion: catalogVersion)
+    }
     private var routine: DailyRoutine { profile?.routine ?? .standard }
     private var doseMinutes: [Int] { doseTimes.map { DailyRoutine.minutes(of: $0) } }
     private var spacingIssue: (message: String, suggested: [SuggestedDoseTime])? { ScheduleAdvisor.spacingIssue(name: trimmedName, minutes: doseMinutes) }
@@ -198,65 +204,64 @@ struct AddMedicationView: View {
             }
         }
         .onDisappear { transcriber.reset() }
+        .task(id: analysisInput) {
+            // الحقل الفارغ يُفرَّغ فوراً؛ غير ذلك ينتظر توقف الكتابة حتى لا يُحلَّل كل حرف.
+            if !analysisInput.name.isEmpty {
+                try? await Task.sleep(for: .milliseconds(250))
+                guard !Task.isCancelled else { return }
+            }
+            refreshAnalysis()
+        }
         .tint(JorahColor.tint)
     }
 
     // MARK: - الخطوة ١: الهوية
 
     private var identityStep: some View {
+        VStack(spacing: JorahMetrics.cardSpacing) {
+            nameCard
+            photoCard
+        }
+    }
+
+    private var nameCard: some View {
         FormCard(title: "ما اسم الدواء؟", symbolName: "pills.fill", tint: JorahColor.success) {
-            Text("اكتب الاسم التجاري كما على العبوة، أو صوّر العبوة، أو أملِه بصوتك. سنتعرف على المادة الفعالة والفئة تلقائياً.")
+            Text("اكتب الاسم التجاري كما على العبوة أو أملِه بصوتك. سنتعرف على المادة الفعالة والفئة تلقائياً.")
                 .font(.footnote)
                 .foregroundStyle(JorahColor.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
-            HStack(spacing: 8) {
-                IconTextField(symbolName: "textformat", placeholder: "مثال: أوجمنتين ٦٢٥", text: $name)
+            HStack(spacing: 12) {
+                IconTextField(symbolName: "textformat", placeholder: "مثال: أوجمنتين ٦٢٥", text: $name, isProminent: true)
                     .adaptiveTextDirection(for: name)
                 Button {
                     if transcriber.isRecording { transcriber.stop() } else { transcriber.start() }
                 } label: {
                     Image(systemName: transcriber.isRecording ? "stop.fill" : "mic.fill")
-                        .font(.body.weight(.semibold))
+                        .font(.title3.weight(.semibold))
                         .foregroundStyle(.white)
-                        .frame(width: 40, height: 40)
+                        .frame(width: 56, height: 56)
                         .background(transcriber.isRecording ? JorahColor.alert : JorahColor.success, in: Circle())
                         .contentTransition(.symbolEffect(.replace))
                 }
                 .buttonStyle(.pressable)
                 .accessibilityLabel(transcriber.isRecording ? "إيقاف الإملاء" : "إملاء اسم الدواء")
             }
-            HStack(spacing: 8) {
-                if UIImagePickerController.isSourceTypeAvailable(.camera) {
-                    SmallAction(title: "تصوير العبوة", symbolName: "camera.fill") { isShowingCamera = true }
-                }
-                PhotosPicker(selection: $photoSelection, matching: .images) {
-                    SmallActionLabel(title: "من الصور", symbolName: "photo.on.rectangle")
-                }
-                .buttonStyle(.pressable)
-            }
-            if isRecognizingPhoto {
-                HStack(spacing: 8) {
-                    ProgressView()
-                    Text("جارٍ قراءة اسم الدواء من الصورة…")
-                        .font(.footnote)
-                        .foregroundStyle(JorahColor.textSecondary)
-                }
-                .frame(minHeight: 32)
-            }
-            DrugRecognitionRow(name: name, matches: nameMatches) { match in
+            .padding(.top, 10)
+            DrugRecognitionRow(name: analyzedName, matches: nameMatches) { match in
                 withAnimation(.spring(duration: 0.3)) {
                     name = match.matchedBrand
                     if strength.isEmpty, let detected = DrugCatalog.normalize(name).strength { strength = detected }
                 }
             }
-            if !isRecognized, trimmedName.count >= 3 {
-                DrugLookupRow(name: trimmedName) {
+            if !isRecognized, analyzedName.count >= 3 {
+                DrugLookupRow(name: analyzedName) {
                     withAnimation(.spring(duration: 0.3)) { catalogVersion += 1 }
                 }
             }
             FormDivider()
-            IconTextField(symbolName: "scalemass", placeholder: "التركيز (مثال: ٥٠٠ ملغ) — اختياري", text: $strength)
+            IconTextField(symbolName: "scalemass", placeholder: "التركيز (اختياري): ٥٠٠ ملغ", text: $strength, isProminent: true)
                 .adaptiveTextDirection(for: strength)
+                .padding(.vertical, 6)
             if let entry = analysis?.drug.entry {
                 FormDivider()
                 FormRow(symbolName: "atom", title: "المادة الفعالة") {
@@ -276,6 +281,37 @@ struct AddMedicationView: View {
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.top, 4)
                 }
+            }
+        }
+    }
+
+    /// التصوير في بطاقة مستقلة بعيدة عن حقل الاسم، حتى لا تفتح لمسةٌ مقصودها الحقلُ الكاميرا.
+    private var photoCard: some View {
+        FormCard(title: "أو صوّر العبوة", symbolName: "camera.viewfinder", tint: JorahColor.appointment) {
+            Text("نقرأ اسم الدواء وتركيزه من الصورة ونملأ الحقول بدلاً منك.")
+                .font(.footnote)
+                .foregroundStyle(JorahColor.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.bottom, 10)
+            HStack(spacing: 12) {
+                if UIImagePickerController.isSourceTypeAvailable(.camera) {
+                    SmallAction(title: "تصوير العبوة", symbolName: "camera.fill") { isShowingCamera = true }
+                }
+                PhotosPicker(selection: $photoSelection, matching: .images) {
+                    SmallActionLabel(title: "من الصور", symbolName: "photo.on.rectangle")
+                }
+                .buttonStyle(.pressable)
+            }
+            .disabled(isRecognizingPhoto)
+            if isRecognizingPhoto {
+                HStack(spacing: 8) {
+                    ProgressView()
+                    Text("جارٍ قراءة اسم الدواء من الصورة…")
+                        .font(.footnote)
+                        .foregroundStyle(JorahColor.textSecondary)
+                }
+                .frame(minHeight: 32)
+                .padding(.top, 8)
             }
         }
     }
@@ -654,7 +690,23 @@ struct AddMedicationView: View {
 
     // MARK: - الإجراءات
 
+    /// يعيد مطابقة الاسم مع الكتالوج والتحليل الذكي مرة واحدة للاسم الحالي.
+    private func refreshAnalysis() {
+        let current = trimmedName
+        analyzedName = current
+        if current.count >= 2 {
+            nameMatches = DrugCatalog.matches(for: current, limit: 4)
+            analysis = ScheduleAdvisor.analyze(name: current, instruction: instruction, dosesPerDay: dosesPerDay, profile: profile, existing: existingMedications)
+        } else {
+            nameMatches = []
+            analysis = nil
+        }
+        isAntibiotic = ScheduleAdvisor.isAntibiotic(current)
+    }
+
     private func advance() {
+        // قد يضغط المستخدم «التالي» قبل انتهاء مهلة التحليل؛ لا تُبنى الخطوات التالية على مدخلات قديمة.
+        refreshAnalysis()
         if step < totalSteps {
             if step == 2, instruction == .none, let recommended = ScheduleAdvisor.recommendedInstruction(for: trimmedName) {
                 instruction = recommended
@@ -851,11 +903,11 @@ private struct SmallActionLabel: View {
 
     var body: some View {
         Label(title, systemImage: symbolName)
-            .font(.caption.weight(.semibold))
-            .foregroundStyle(JorahColor.success)
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(JorahColor.appointment)
             .frame(maxWidth: .infinity)
-            .frame(height: 38)
-            .background(JorahColor.success.opacity(0.12), in: Capsule())
+            .frame(height: 48)
+            .background(JorahColor.appointment.opacity(0.12), in: Capsule())
     }
 }
 
