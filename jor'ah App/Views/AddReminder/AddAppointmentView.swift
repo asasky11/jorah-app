@@ -1,4 +1,5 @@
 import SwiftUI
+import PhotosUI
 
 /// نافذة إضافة موعد طبي (تظهر في وسط الشاشة): نوع الموعد والطبيب، الموقع، التاريخ والوقت والتنبيه المسبق.
 struct AddAppointmentView: View {
@@ -18,8 +19,6 @@ struct AddAppointmentView: View {
     @State private var isShowingHelp = false
     /// الملف الطبي (المستشفى ورقم الملف) المرتبط بالموعد.
     @State private var hospitalRecordID: UUID?
-    /// تظهر عند لصق نص لا يُعرَف كرسالة موعد من «موعدي».
-    @State private var showsUnrecognizedPasteAlert = false
 
     @Environment(\.openInMaps) private var openInMaps
 
@@ -51,34 +50,9 @@ struct AddAppointmentView: View {
 
             FitOrScroll {
                 VStack(spacing: JorahMetrics.cardSpacing) {
-                    // لصق رسالة موعد من «موعدي» (وزارة الصحة) لتعبئة التخصص والموقع والتاريخ تلقائياً؛ لا تظهر عند التعديل.
+                    // تعبئة التخصص والموقع والتاريخ تلقائياً من رسالة موعد (لصق نصها أو صورة شاشة لها)؛ لا تظهر عند التعديل.
                     if !isEditing {
-                        FormCard(title: "رسالة موعد من موعدي", symbolName: "envelope.badge", tint: JorahColor.appointment) {
-                            Text("وصلتك رسالة تذكير بموعد من وزارة الصحة؟ انسخها ثم الصقها هنا لتعبئة الحقول تلقائياً.")
-                                .font(.footnote)
-                                .foregroundStyle(JorahColor.textSecondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                                .padding(.bottom, 10)
-
-                            PasteButton(payloadType: String.self) { strings in
-                                guard let text = strings.first else { return }
-                                if let parsed = MOHAppointmentSMSParser.parse(text) {
-                                    withAnimation(.spring(duration: 0.3)) {
-                                        title = "موعد \(parsed.specialty)"
-                                        if let location = parsed.location { self.location = location }
-                                        date = parsed.date
-                                        if let url = parsed.attachedURL, notes.isEmpty {
-                                            notes = "رابط من الرسالة: \(url.absoluteString)"
-                                        }
-                                    }
-                                } else {
-                                    showsUnrecognizedPasteAlert = true
-                                }
-                            }
-                            .buttonBorderShape(.roundedRectangle(radius: JorahMetrics.innerCornerRadius))
-                            .tint(JorahColor.appointment)
-                            .frame(maxWidth: .infinity)
-                        }
+                        AppointmentAutofillCard(onParsed: apply)
                     }
 
                     FormCard(title: "معلومات الموعد", symbolName: "stethoscope", tint: JorahColor.appointment) {
@@ -164,11 +138,6 @@ struct AddAppointmentView: View {
         } message: {
             Text("اكتب نوع الموعد واسم الطبيب، واختر الملف الطبي للمستشفى ليظهر رقم ملفك مع الموعد. أضف عنوان العيادة ليظهر زر الخريطة، والتنبيه المسبق يصلك قبل الموعد بالمدة المختارة.")
         }
-        .alert("لم يتم التعرّف على الرسالة", isPresented: $showsUnrecognizedPasteAlert) {
-            Button("حسناً", role: .cancel) {}
-        } message: {
-            Text("تأكد أن النص المنسوخ هو رسالة تذكير بموعد من منظومة «موعدي» التابعة لوزارة الصحة.")
-        }
         .tint(JorahColor.tint)
     }
 
@@ -177,6 +146,24 @@ struct AddAppointmentView: View {
         let today = Calendar.current.startOfDay(for: .now)
         guard let existing else { return today }
         return min(today, Calendar.current.startOfDay(for: existing.time))
+    }
+
+    /// يملأ الحقول من رسالة موعد معروفة؛ إن لم تذكر الرسالة وقتاً يبقى الوقت المختار حالياً كما هو.
+    private func apply(_ parsed: MOHAppointmentSMSParser.ParsedAppointment) {
+        withAnimation(.spring(duration: 0.3)) {
+            title = "موعد \(parsed.specialty)"
+            if let location = parsed.location { self.location = location }
+            if parsed.hasTime {
+                date = parsed.date
+            } else {
+                let calendar = Calendar.current
+                let time = calendar.dateComponents([.hour, .minute], from: date)
+                date = calendar.date(bySettingHour: time.hour ?? 9, minute: time.minute ?? 0, second: 0, of: parsed.date) ?? parsed.date
+            }
+            if let url = parsed.attachedURL, notes.isEmpty {
+                notes = "رابط من الرسالة: \(url.absoluteString)"
+            }
+        }
     }
 
     private func save() {
@@ -206,6 +193,163 @@ struct AddAppointmentView: View {
             model.add([item])
         }
         onDismiss()
+    }
+}
+
+/// بطاقة تعبئة الموعد تلقائياً: يلصق المستخدم نص رسالة الموعد (أو يكتبه)، أو يختار صورة شاشة لها
+/// فيُستخرج نصها بالتعرف الضوئي (Vision)، ثم يُحلَّل بـ MOHAppointmentSMSParser وتُملأ الحقول.
+private struct AppointmentAutofillCard: View {
+    let onParsed: (MOHAppointmentSMSParser.ParsedAppointment) -> Void
+
+    @State private var text = ""
+    @State private var photoSelection: PhotosPickerItem?
+    @State private var isRecognizingImage = false
+    /// ملخص ما تمت تعبئته بعد آخر تحليل ناجح.
+    @State private var filledSummary: String?
+    @State private var unrecognizedMessage: String?
+    /// آخر نص طُبّق، لئلا يُعاد تطبيق النص نفسه مع كل تعديل بسيط في الحقل.
+    @State private var lastAppliedText = ""
+
+    var body: some View {
+        FormCard(title: "تعبئة تلقائية من رسالة الموعد", symbolName: "envelope.badge", tint: JorahColor.appointment) {
+            Text("الصق رسالة تذكير الموعد (موعدي، صحتي، أو التجمع الصحي) أو اختر صورة شاشة لها، وستُعبّأ الحقول تلقائياً لتراجعها قبل الحفظ.")
+                .font(.footnote)
+                .foregroundStyle(JorahColor.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.bottom, 8)
+
+            ZStack(alignment: .topLeading) {
+                if text.isEmpty {
+                    Text("نص رسالة الموعد…")
+                        .font(.body)
+                        .foregroundStyle(JorahColor.textSecondary)
+                        .padding(.top, 8)
+                        .padding(.leading, 5)
+                }
+                TextEditor(text: $text)
+                    .font(.body)
+                    .foregroundStyle(JorahColor.textPrimary)
+                    .scrollContentBackground(.hidden)
+                    .frame(minHeight: 90)
+            }
+            .adaptiveTextDirection(for: text)
+            // يُطبَّق تلقائياً بمجرد أن يصبح النص رسالة موعد معروفة (لصقاً من قائمة النظام أو كتابة).
+            .onChange(of: text) { _, newText in
+                if newText.trimmingCharacters(in: .whitespacesAndNewlines).count > 20,
+                   let parsed = MOHAppointmentSMSParser.parse(newText) {
+                    apply(parsed, from: newText)
+                }
+            }
+
+            if let filledSummary {
+                Label(filledSummary, systemImage: "checkmark.circle.fill")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(JorahColor.success)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.vertical, 6)
+            }
+
+            FormDivider()
+
+            HStack(spacing: 10) {
+                Button(action: pasteFromClipboard) {
+                    Label("لصق الرسالة", systemImage: "doc.on.clipboard")
+                        .frame(maxWidth: .infinity)
+                        .frame(minHeight: JorahMetrics.minTouchTarget)
+                }
+                .buttonStyle(.borderedProminent)
+
+                PhotosPicker(selection: $photoSelection, matching: .images) {
+                    Label(isRecognizingImage ? "جارٍ القراءة…" : "صورة شاشة", systemImage: "photo.on.rectangle")
+                        .frame(maxWidth: .infinity)
+                        .frame(minHeight: JorahMetrics.minTouchTarget)
+                }
+                .buttonStyle(.bordered)
+                .disabled(isRecognizingImage)
+            }
+            .buttonBorderShape(.roundedRectangle(radius: JorahMetrics.innerCornerRadius))
+            .tint(JorahColor.appointment)
+            .labelStyle(.titleAndIcon)
+            .font(.subheadline.weight(.semibold))
+            .padding(.top, 8)
+        }
+        .onChange(of: photoSelection) { _, item in
+            if let item { recognizeText(from: item) }
+        }
+        .alert("لم يتم التعرّف على الموعد", isPresented: Binding(get: { unrecognizedMessage != nil }, set: { if !$0 { unrecognizedMessage = nil } })) {
+            Button("حسناً", role: .cancel) {}
+        } message: {
+            Text(unrecognizedMessage ?? "")
+        }
+    }
+
+    /// يقرأ الحافظة مباشرة بدل PasteButton: Transferable الخاص بـ PasteButton يعيد مصفوفة فارغة لنصوص
+    /// منسوخة من تطبيق الرسائل (تحمل تنسيقاً غنياً)، فيبدو الزر وكأنه لا يفعل شيئاً بعد موافقة المستخدم.
+    private func pasteFromClipboard() {
+        guard let pasted = clipboardText(), !pasted.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            unrecognizedMessage = "الحافظة فارغة. افتح رسالة الموعد، اضغط عليها مطولاً واختر «نسخ»، ثم عُد واضغط «لصق الرسالة»."
+            return
+        }
+        text = pasted
+        analyze(pasted, failure: "النص المنسوخ لا يحوي تاريخ موعد واضحاً. تأكد أنك نسخت رسالة الموعد كاملة، أو عدّل النص في الحقل.")
+    }
+
+    /// نص الحافظة بأي صيغة متاحة: نص عادي، أو نص منسّق (RTF/HTML) يُحوَّل إلى نص.
+    private func clipboardText() -> String? {
+        let pasteboard = UIPasteboard.general
+        if let string = pasteboard.string, !string.isEmpty { return string }
+        for (type, documentType) in [("public.rtf", NSAttributedString.DocumentType.rtf), ("public.html", .html)] {
+            if let data = pasteboard.data(forPasteboardType: type),
+               let attributed = try? NSAttributedString(data: data, options: [.documentType: documentType], documentAttributes: nil) {
+                return attributed.string
+            }
+        }
+        return pasteboard.strings?.first
+    }
+
+    private func recognizeText(from item: PhotosPickerItem) {
+        isRecognizingImage = true
+        Task {
+            let data = try? await item.loadTransferable(type: Data.self)
+            var recognized: String?
+            if let data {
+                recognized = await PrescriptionTextRecognizer.recognizeText(in: data)
+            }
+            await MainActor.run {
+                isRecognizingImage = false
+                photoSelection = nil
+                guard let recognized else {
+                    unrecognizedMessage = "لم نتمكن من قراءة نص في الصورة. جرّب صورة شاشة أوضح لرسالة الموعد."
+                    return
+                }
+                text = recognized
+                analyze(recognized, failure: "قرأنا نص الصورة لكن لم نجد فيه تاريخ موعد واضحاً. راجع النص في الحقل وعدّله إن لزم.")
+            }
+        }
+    }
+
+    private func analyze(_ value: String, failure: String) {
+        if let parsed = MOHAppointmentSMSParser.parse(value) {
+            apply(parsed, from: value)
+        } else {
+            filledSummary = nil
+            unrecognizedMessage = failure
+        }
+    }
+
+    private func apply(_ parsed: MOHAppointmentSMSParser.ParsedAppointment, from value: String) {
+        guard value != lastAppliedText else { return }
+        lastAppliedText = value
+        onParsed(parsed)
+
+        var filled: [String] = []
+        if parsed.specialty != MOHAppointmentSMSParser.fallbackSpecialty { filled.append("التخصص") }
+        if parsed.location != nil { filled.append("الموقع") }
+        filled.append(parsed.hasTime ? "التاريخ والوقت" : "التاريخ")
+        var summary = "تمت تعبئة: " + filled.joined(separator: "، ")
+        if !parsed.hasTime { summary += ". لم تذكر الرسالة وقتاً، اضبطه يدوياً." }
+        filledSummary = summary
     }
 }
 
