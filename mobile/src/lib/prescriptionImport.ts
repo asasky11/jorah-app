@@ -37,13 +37,14 @@ export function extractMedications(text: string): ExtractedMedication[] {
 
 /**
  * عدد مرات الاستخدام اليومي من الصيغ الشائعة في الوصفات؛ مرة واحدة افتراضياً إن لم يُذكر غير ذلك.
- * تُحذف الفراغات قبل المطابقة حتى تتساوى «3 مرات» و«3مرات».
+ * تُحذف الفراغات قبل المطابقة حتى تتساوى «3 مرات» و«3مرات». الصيغ الإنجليزية («twice daily»،
+ * «3 times») مضافة لأن قراءة الصور على أندرويد تلتقط النص اللاتيني أساساً.
  */
 function frequency(line: string): number {
   const key = normalizedKey(line).replace(/\s+/g, '');
-  if (containsAny(key, ['4مرات', 'اربعمرات', 'كل6ساعات', 'qid'])) return 4;
-  if (containsAny(key, ['3مرات', 'ثلاثمرات', 'كل8ساعات', 'tid'])) return 3;
-  if (containsAny(key, ['مرتين', '2مرات', 'كل12ساعة', 'bid'])) return 2;
+  if (containsAny(key, ['4مرات', 'اربعمرات', 'كل6ساعات', 'qid', '4times', 'fourtimes', 'every6hours'])) return 4;
+  if (containsAny(key, ['3مرات', 'ثلاثمرات', 'كل8ساعات', 'tid', '3times', 'threetimes', 'every8hours'])) return 3;
+  if (containsAny(key, ['مرتين', '2مرات', 'كل12ساعة', 'bid', 'twice', '2times', 'every12hours'])) return 2;
   return 1;
 }
 

@@ -121,7 +121,7 @@ function PrescriptionImportWindow({ visible, onDismiss }: { visible: boolean; on
               <Divider />
               <ImageTextButtons
                 cameraTitle="تصوير الوصفة"
-                libraryTitle="صورة شاشة الوصفة"
+                libraryTitle="من الصور"
                 busyText="جارٍ تحليل الصورة…"
                 tint={colors.appointment}
                 onText={appendRecognized}
