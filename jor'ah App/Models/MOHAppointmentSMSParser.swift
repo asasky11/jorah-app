@@ -1,21 +1,31 @@
 import Foundation
 
 /// يتعرّف على رسائل تذكير/تأكيد المواعيد الصادرة من منظومات وزارة الصحة المختلفة
-/// («موعدي»، تطبيق صحتي، وتأكيدات التجمعات الصحية)، ويستخرج التخصص والموقع والتاريخ والوقت
+/// («موعدي»، تطبيق صحتي، وتأكيدات التجمعات الصحية)، ويستخرج التخصص والطبيب والموقع والتاريخ والوقت
 /// ورابطاً مرفقاً إن وُجد (موقع على الخريطة أو رابط تأكيد).
 ///
 /// لا توجد صيغة موحّدة واحدة؛ كل مصدر يكتب رسالته بشكل مختلف قليلاً (راجع الأمثلة الثلاثة الحقيقية
 /// التي بُني عليها هذا المحلّل)، لذا يُجرَّب أكثر من نمط لكل حقل بالترتيب الأكثر تحديداً أولاً.
-/// يُستخدم أيضاً مع نص مستخرج من صورة شاشة (OCR)، لذا يتسامح مع فواصل الأسطر والرموز الزائدة.
+/// يُستخدم أيضاً مع نص مستخرج من صورة شاشة (OCR)، مثل شاشة «تفاصيل الموعد» في صحتي حيث يأتي كل عنوان
+/// («المنشأة»، «العيادة:»، «الطبيب»…) في سطر وقيمته في السطر التالي.
+///
+/// الموقع يبقى اسم المكان المقصود فقط، لأنه يُفتح في الخرائط ويُستخدم لرصد الوصول؛ وما سواه من تفاصيل
+/// ثانوية (نوع الموعد، رمزه، اسم المراجع، الرابط) يذهب إلى الملاحظات.
+/// النسخة المقابلة في تطبيق أندرويد: mobile/src/lib/appointmentSMS.ts — أي تغيير هنا يُنقل إليها.
 enum MOHAppointmentSMSParser {
     struct ParsedAppointment: Equatable {
         var specialty: String
+        /// اسم الطبيب كما ورد («د. محمد القحطاني»)، إن ذُكر.
+        var doctor: String?
+        /// اسم المكان المقصود فقط (المستشفى أو المركز وحيّه)، أو رابط خرائط إن لم يُذكر اسم.
         var location: String?
         var date: Date
         /// هل ذكرت الرسالة وقتاً صريحاً؛ إن لم تذكره يبقى وقت الموعد على منتصف الليل ويُترك للمستخدم ضبطه.
         var hasTime: Bool = false
         /// رابط مرفق بالرسالة (موقع على خرائط قوقل أو رابط تأكيد حضور)، إن وُجد.
         var attachedURL: URL?
+        /// تفاصيل ثانوية لحقل الملاحظات (نوع الموعد، رمزه، اسم المراجع، والرابط إن لم يكن هو الموقع).
+        var notes: String?
     }
 
     /// التخصص الافتراضي حين تحوي الرسالة تاريخ موعد دون ذكر العيادة («موعد طبي»).
@@ -36,35 +46,129 @@ enum MOHAppointmentSMSParser {
         guard normalized.contains("موعد") || lowered.contains("appointment"),
               let (date, hasTime) = extractDate(from: normalized) else { return nil }
 
+        let fields = labeledFields(in: normalized)
         var specialty = fallbackSpecialty
-        var location = labeledValue(#"(?:المنشأة|المنشاة|المستشفى|المركز الصحي|الموقع|المكان)"#, in: normalized)
-        if let specialtyLine = extractSpecialtyLine(from: normalized) {
+        var location = fields[.location] ?? labeledValue("(?:\(locationLabels))", in: normalized)
+        if let clinic = fields[.clinic] {
+            specialty = clinic
+        } else if let specialtyLine = extractSpecialtyLine(from: normalized) {
             let split = splitSpecialtyLocation(specialtyLine)
             specialty = split.specialty
             location = location ?? split.location
         }
-        let attachedURL = firstGroup(#"(https?://[^\s]+)"#, in: normalized).flatMap { URL(string: $0) }
+        location = location.flatMap(cleanLocation)
+        let doctor = fields[.doctor]
+            ?? firstGroup(#"مع\s+((?:الدكتورة|الدكتور|د\s*\.)\s*[^\n،,]+?)(?=\s+في\s|\s*[،,]|"# + fieldEnd + ")", in: normalized)
+                .flatMap(cutAtFieldEnd)
 
-        return ParsedAppointment(specialty: specialty, location: location, date: date, hasTime: hasTime, attachedURL: attachedURL)
+        let attachedURL = firstGroup(#"(https?://[^\s]+)"#, in: normalized).flatMap { URL(string: $0) }
+        // رابط الخرائط يصلح موقعاً حين لا تذكر الرسالة اسم المكان؛ وإلا يبقى في الملاحظات.
+        if location == nil, let url = attachedURL?.absoluteString, isMapsLink(url) { location = url }
+
+        var notes: [String] = []
+        if let type = fields[.type] { notes.append("نوع الموعد: \(type)") }
+        if let code = fields[.code] { notes.append("رمز الموعد: \(code)") }
+        if let patient = fields[.patient] { notes.append("المراجع: \(patient)") }
+        if let url = attachedURL?.absoluteString, url != location { notes.append("رابط من الرسالة: \(url)") }
+
+        return ParsedAppointment(specialty: specialty, doctor: doctor, location: location, date: date, hasTime: hasTime,
+                                 attachedURL: attachedURL, notes: notes.isEmpty ? nil : notes.joined(separator: "، "))
+    }
+
+    // MARK: - الحقول المعنونة (صورة شاشة صحتي)
+
+    private enum Field { case location, clinic, doctor, type, code, patient, other }
+
+    private static let locationLabels = "المنشأة|المنشاة|المستشفى|المركز الصحي|الموقع|المكان|العنوان|مكان الموعد"
+
+    /// العناوين المعروفة، الأطول أولاً حيث يتداخل عنوانان. `other` عنوان بلا قيمة نحتاجها، يُعرَّف فقط
+    /// كي لا يُؤخذ سطره قيمةً لعنوان قبله.
+    private static let fieldLabels: [(Field, String)] = [
+        (.location, locationLabels),
+        (.clinic, "العيادة|عيادة|القسم"),
+        (.doctor, "اسم الطبيب|الطبيبة|الطبيب|الدكتورة|الدكتور"),
+        (.type, "نوع الموعد|نوع الزيارة"),
+        (.code, "رمز الموعد|رقم الموعد|رقم الحجز|رمز الحجز"),
+        (.patient, "اسم المراجع|المراجع|اسم المريض|المريض"),
+        (.other, "التاريخ والوقت|تاريخ الموعد|التاريخ|الوقت|حالة الموعد|الحالة")
+    ]
+
+    /// يقرأ "العنوان: القيمة" في سطر واحد، أو العنوان وحده في سطر وقيمته في السطر التالي.
+    private static func labeledFields(in text: String) -> [Field: String] {
+        let lines = text.components(separatedBy: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        var result: [Field: String] = [:]
+        for (index, line) in lines.enumerated() {
+            guard let (field, inline) = labelMatch(line), field != .other, result[field] == nil else { continue }
+            var value = inline
+            if value == nil, index + 1 < lines.count, labelMatch(lines[index + 1]) == nil {
+                value = lines[index + 1]
+            }
+            if let cleaned = value.flatMap(cutAtFieldEnd) { result[field] = cleaned }
+        }
+        return result
+    }
+
+    /// العنوان الذي يبدأ به السطر وقيمته المضمّنة إن وُجدت؛ لا شيء إن لم يكن السطر سطر عنوان.
+    /// بلا نقطتين يُقبل العنوان فقط إن كان وحده في سطره، كي لا يُقطع اسم مثل «المستشفى التخصصي».
+    private static func labelMatch(_ line: String) -> (Field, String?)? {
+        for (field, labels) in fieldLabels {
+            guard let regex = try? NSRegularExpression(pattern: #"^(?:"# + labels + #")\s*([:：])?\s*(.*)$"#),
+                  let match = regex.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)),
+                  let restRange = Range(match.range(at: 2), in: line) else { continue }
+            let hasColon = match.range(at: 1).location != NSNotFound
+            let rest = String(line[restRange]).trimmingCharacters(in: .whitespaces)
+            // بقايا التعرف الضوئي بعد العنوان (مثل "العيادة:V") ليست قيمة.
+            if firstGroup(#"^([^ء-ي\d]{0,2})$"#, in: rest) != nil { return (field, nil) }
+            if hasColon { return (field, rest) }
+        }
+        return nil
     }
 
     // MARK: - التخصص والموقع
 
-    /// يجرّب أنماطاً بالترتيب الأكثر تحديداً أولاً: بعد كلمة «تخصص» صراحة (موعدي)، ثم «العيادة:»،
-    /// وإلا بعد «في» حتى نهاية السطر أو كلمة «بتاريخ» (صحتي وتأكيدات التجمعات الصحية التي لا تذكر كلمة «تخصص» إطلاقاً).
+    /// نهاية حقل داخل جملة: كلمة تبدأ حقلاً آخر (التاريخ أو الوقت) أو نهاية السطر.
+    private static let fieldEnd = #"(?:\s*(?:بتاريخ|التاريخ|يوم|الموافق|الساعة|في تمام)|\n|$)"#
+
+    /// يقطع القيمة عند أول كلمة تبدأ حقلاً آخر أو تعليمات، ويزيل علامات الترقيم من طرفيها.
+    private static func cutAtFieldEnd(_ value: String) -> String? {
+        let stops = #"(?:بتاريخ|التاريخ|يوم\s|الموافق|الساعة|في تمام|رقم الموعد|رمز الموعد|رقم الحجز|يرجى|نرجو|الرجاء|للاستفسار|لإلغاء|لالغاء|للإلغاء|للتأكيد|لتأكيد|https?://|\n)"#
+        var cut = value
+        if let regex = try? NSRegularExpression(pattern: stops),
+           let match = regex.firstMatch(in: value, range: NSRange(value.startIndex..., in: value)),
+           let range = Range(match.range, in: value) {
+            cut = String(value[..<range.lowerBound])
+        }
+        let trimmed = cut.trimmingCharacters(in: CharacterSet(charactersIn: " .,:،-()"))
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
+    /// الموقع اسم المكان فقط: يُقطع عند بداية حقل آخر، ويُرفض إن بقي فيه تاريخ أو وقت أو كان أطول من عنوان معقول.
+    private static func cleanLocation(_ raw: String) -> String? {
+        guard let cut = cutAtFieldEnd(raw), cut.count <= 80,
+              firstGroup(#"(\d{1,2}\s*[:：]\s*\d{2}|\d{1,4}\s*[/\-.]\s*\d{1,2}\s*[/\-.]\s*\d{1,4})"#, in: cut) == nil
+        else { return nil }
+        return cut
+    }
+
+    private static func isMapsLink(_ url: String) -> Bool {
+        let lowered = url.lowercased()
+        return lowered.contains("maps") || lowered.contains("goo.gl")
+    }
+
+    /// يجرّب أنماطاً بالترتيب الأكثر تحديداً أولاً: بعد كلمة «تخصص» صراحة (موعدي)، وإلا بعد «في» حتى نهاية
+    /// السطر أو كلمة «بتاريخ» (صحتي وتأكيدات التجمعات الصحية التي لا تذكر كلمة «تخصص» إطلاقاً).
+    /// «العيادة» المعنونة تُقرأ قبل ذلك في `labeledFields`.
     private static func extractSpecialtyLine(from text: String) -> String? {
-        let end = #"(?:\s*(?:بتاريخ|التاريخ|يوم|الموافق|الساعة|في تمام)|\n|$)"#
-        let candidate = firstGroup(#"تخصص\s*[:：]?\s*([^\n]+?)"# + end, in: text)
-            ?? labeledValue(#"(?:العيادة|عيادة)"#, in: text)
-            ?? firstGroup(#"(?:^|\s)في\s+([^\n]+?)"# + end, in: text)
+        let candidate = firstGroup(#"تخصص\s*[:：]?\s*([^\n]+?)"# + fieldEnd, in: text)
+            ?? firstGroup(#"(?:^|\s)في\s+([^\n]+?)"# + fieldEnd, in: text)
         guard let candidate else { return nil }
-        // لا نقبل سطراً يبدأ بتاريخ أو رقم (مثل "في 05/11/2026") كاسم عيادة.
+        // لا نقبل سطراً يبدأ بتاريخ أو رقم (مثل "في 05/11/2026") ولا بعنوان حقل آخر (مثل "في المكان: …") كاسم عيادة.
         let cleaned = candidate.trimmingCharacters(in: CharacterSet(charactersIn: " .,:،"))
-        guard let first = cleaned.first, !first.isNumber else { return nil }
+        guard let first = cleaned.first, !first.isNumber, labelMatch(cleaned) == nil else { return nil }
         return cleaned
     }
 
-    /// قيمة بعد عنوان صريح مثل "العيادة: الباطنية" أو "المنشأة : مستشفى الملك فهد".
+    /// قيمة بعد عنوان صريح في وسط سطر، مثل "موعدك في المنشأة: مستشفى الملك فهد".
     private static func labeledValue(_ label: String, in text: String) -> String? {
         guard let value = firstGroup(label + #"\s*[:：]\s*([^\n]+)"#, in: text)?
             .trimmingCharacters(in: CharacterSet(charactersIn: " .,،")),
@@ -87,13 +191,13 @@ enum MOHAppointmentSMSParser {
     // MARK: - التاريخ والوقت
 
     /// يجرّب صيغ التاريخ المعروفة: "٠٥-نوفمبر-٢٠٢٦" (موعدي)، "05/11/2026" يوم/شهر/سنة (صحتي والتجمعات)،
-    /// "2026-11-05" سنة/شهر/يوم، أو "5 نوفمبر 2026". السنوات الهجرية (١٤xx) تُحوَّل من تقويم أم القرى،
+    /// "2026-11-05" سنة/شهر/يوم، أو "5 نوفمبر, 2026". السنوات الهجرية (١٤xx) تُحوَّل من تقويم أم القرى،
     /// ويُفضَّل التاريخ الميلادي إن ذكرت الرسالة التاريخين معاً.
     private static func extractDate(from text: String) -> (Date, hasTime: Bool)? {
         let candidates = namedMonthDates(in: text) + yearFirstNumericDates(in: text) + dayFirstNumericDates(in: text)
         guard let parts = candidates.first(where: { $0.year >= 1600 }) ?? candidates.first else { return nil }
 
-        let time = extractTime(from: text)
+        let time = extractTime(from: text, dateLine: line(in: text, at: parts.offset))
         var components = DateComponents()
         components.year = parts.year
         components.month = parts.month
@@ -107,44 +211,72 @@ enum MOHAppointmentSMSParser {
         return (date, time != nil)
     }
 
-    private typealias DateParts = (day: Int, month: Int, year: Int)
+    /// `offset`: موضع آخر حرف من التاريخ في النص (UTF-16)، لمعرفة سطره والبحث عن الوقت فيه أولاً.
+    private typealias DateParts = (day: Int, month: Int, year: Int, offset: Int)
 
-    /// "05-نوفمبر-2026" أو "5 نوفمبر 2026" أو "05-Nov-2026": يوم ثم اسم شهر ثم سنة.
+    /// "05-نوفمبر-2026" أو "5 نوفمبر, 2026" أو "05-Nov-2026": يوم ثم اسم شهر ثم سنة. إن لم تتبع السنة الشهر مباشرة
+    /// تؤخذ أول سنة في بقية السطر، لأن التعرف الضوئي يخلط ترتيب "05 نوفمبر, 2026 , (10:00 ص" إلى "05 نوفمبر 10:00) 2026 ص".
     private static func namedMonthDates(in text: String) -> [DateParts] {
-        allGroups(#"(\d{1,2})\s*[-/ ]\s*([^\d\s\-/]+)\s*[-/ ]\s*(\d{4})"#, in: text, count: 3).compactMap { groups in
-            guard let day = Int(groups[0]), let year = Int(groups[2]),
-                  let month = gregorianMonths[groups[1]] ?? gregorianMonths[String(groups[1].lowercased().prefix(3))],
-                  (1...31).contains(day) else { return nil }
-            return (day, month, year)
+        let nsText = text as NSString
+        return allMatches(#"(?<!\d)(\d{1,2})\s*[-/ ]\s*([^\d\s\-/,،()]+)"#, in: text, count: 2).compactMap { groups, range in
+            guard let day = Int(groups[0]), (1...31).contains(day),
+                  let month = gregorianMonths[groups[1]] ?? gregorianMonths[String(groups[1].lowercased().prefix(3))] else { return nil }
+            let after = nsText.substring(from: NSMaxRange(range))
+            let restOfLine = after.components(separatedBy: "\n").first ?? ""
+            guard let year = (firstGroup(#"\A\s*[-/ ,،]?\s*(\d{4})(?!\d)"#, in: after)
+                ?? firstGroup(#"(?<!\d)((?:1[34]|20)\d{2})(?!\d)"#, in: restOfLine)).flatMap(Int.init) else { return nil }
+            return (day, month, year, NSMaxRange(range) - 1)
         }
     }
 
     /// "2026-11-05" أو "1448/05/12": سنة ثم شهر ثم يوم.
     private static func yearFirstNumericDates(in text: String) -> [DateParts] {
-        allGroups(#"(\d{4})\s*[/\-.]\s*(\d{1,2})\s*[/\-.]\s*(\d{1,2})(?!\d)"#, in: text, count: 3).compactMap { groups in
+        allMatches(#"(\d{4})\s*[/\-.]\s*(\d{1,2})\s*[/\-.]\s*(\d{1,2})(?!\d)"#, in: text, count: 3).compactMap { groups, range in
             guard let year = Int(groups[0]), let month = Int(groups[1]), let day = Int(groups[2]),
                   (1...12).contains(month), (1...31).contains(day) else { return nil }
-            return (day, month, year)
+            return (day, month, year, NSMaxRange(range) - 1)
         }
     }
 
     /// "05/11/2026" أو "05-11-2026": يوم/شهر/سنة بالأرقام (الاصطلاح السعودي، وليس الأمريكي شهر/يوم/سنة).
     private static func dayFirstNumericDates(in text: String) -> [DateParts] {
-        allGroups(#"(?<!\d)(\d{1,2})\s*[/\-.]\s*(\d{1,2})\s*[/\-.]\s*(\d{4})"#, in: text, count: 3).compactMap { groups in
+        allMatches(#"(?<!\d)(\d{1,2})\s*[/\-.]\s*(\d{1,2})\s*[/\-.]\s*(\d{4})"#, in: text, count: 3).compactMap { groups, range in
             guard let day = Int(groups[0]), let month = Int(groups[1]), let year = Int(groups[2]),
                   (1...12).contains(month), (1...31).contains(day) else { return nil }
-            return (day, month, year)
+            return (day, month, year, NSMaxRange(range) - 1)
         }
     }
 
-    /// "10:30 ص"، "10:30 مساءً"، "10:30 PM"، أو "14:30" بنظام ٢٤ ساعة.
-    private static func extractTime(from text: String) -> (hour: Int, minute: Int)? {
-        guard let groups = groups(#"(\d{1,2})\s*[:：]\s*(\d{2})(?:\s*[:：]\s*\d{2})?\s*(ص|م|am|pm|a\.m\.|p\.m\.)?"#, in: text.lowercased(), count: 3, optionalLast: true),
+    private static func line(in text: String, at offset: Int) -> String {
+        let nsText = text as NSString
+        return nsText.substring(with: nsText.lineRange(for: NSRange(location: offset, length: 0)))
+    }
+
+    /// الوقت في سطر التاريخ أولاً (مثل "(10:00 ص - 10:08 ص)" فيؤخذ وقت البداية)، وإلا في بقية النص
+    /// بعد تجاهل سطر أول لا يحوي إلا وقتاً: في صورة الشاشة هو ساعة شريط الحالة لا وقت الموعد.
+    private static func extractTime(from text: String, dateLine: String) -> (hour: Int, minute: Int)? {
+        if let time = time(in: dateLine, suffixAnywhereInLine: true) { return time }
+        var lines = text.components(separatedBy: "\n")
+        if let first = lines.first, firstGroup(#"^\s*(\d{1,2}\s*[:：]\s*\d{2})\s*$"#, in: first) != nil {
+            lines.removeFirst()
+        }
+        return time(in: lines.joined(separator: "\n"), suffixAnywhereInLine: false)
+    }
+
+    /// "10:30 ص"، "10:30 مساءً"، "10:30 PM"، أو "14:30" بنظام ٢٤ ساعة. مع `suffixAnywhereInLine` يُقبل «ص/م»
+    /// منفصلاً في أي موضع من السطر، لأن التعرف الضوئي قد يفصل اللاحقة عن الوقت.
+    private static func time(in text: String, suffixAnywhereInLine: Bool) -> (hour: Int, minute: Int)? {
+        let lowered = text.lowercased()
+        guard let groups = groups(#"(\d{1,2})\s*[:：]\s*(\d{2})(?:\s*[:：]\s*\d{2})?\s*(ص|م|am|pm|a\.m\.|p\.m\.)?"#, in: lowered, count: 3, optionalLast: true),
               var hour = Int(groups[0]), let minute = Int(groups[1]),
               (0...23).contains(hour), (0...59).contains(minute)
         else { return nil }
-        let isPM = ["م", "pm", "p.m."].contains(groups[2])
-        let isAM = ["ص", "am", "a.m."].contains(groups[2])
+        var suffix = groups[2]
+        if suffix.isEmpty, suffixAnywhereInLine {
+            suffix = firstGroup(#"(?:^|[\s(),])(ص|م|am|pm)(?=$|[\s(),.])"#, in: lowered) ?? ""
+        }
+        let isPM = ["م", "pm", "p.m."].contains(suffix)
+        let isAM = ["ص", "am", "a.m."].contains(suffix)
         if isPM && hour < 12 { hour += 12 }
         if isAM && hour == 12 { hour = 0 }
         return (hour, minute)
@@ -176,8 +308,8 @@ enum MOHAppointmentSMSParser {
         groups(pattern, in: text, count: 1)?.first
     }
 
-    /// مجموعات كل المطابقات بالترتيب؛ ليُجرَّب المرشح التالي إن لم يكن الأول تاريخاً صالحاً.
-    private static func allGroups(_ pattern: String, in text: String, count: Int) -> [[String]] {
+    /// مجموعات كل المطابقات ومدى كل مطابقة بالترتيب؛ ليُجرَّب المرشح التالي إن لم يكن الأول تاريخاً صالحاً.
+    private static func allMatches(_ pattern: String, in text: String, count: Int) -> [([String], NSRange)] {
         guard let regex = try? NSRegularExpression(pattern: pattern, options: [.anchorsMatchLines]) else { return [] }
         return regex.matches(in: text, range: NSRange(text.startIndex..., in: text)).compactMap { match in
             guard match.numberOfRanges > count else { return nil }
@@ -186,7 +318,7 @@ enum MOHAppointmentSMSParser {
                 guard let swiftRange = Range(match.range(at: index), in: text) else { return nil }
                 result.append(String(text[swiftRange]).trimmingCharacters(in: .whitespaces))
             }
-            return result
+            return (result, match.range)
         }
     }
 

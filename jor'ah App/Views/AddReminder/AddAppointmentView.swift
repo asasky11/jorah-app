@@ -152,6 +152,7 @@ struct AddAppointmentView: View {
     private func apply(_ parsed: MOHAppointmentSMSParser.ParsedAppointment) {
         withAnimation(.spring(duration: 0.3)) {
             title = "موعد \(parsed.specialty)"
+            if let doctor = parsed.doctor { self.doctor = doctor }
             if let location = parsed.location { self.location = location }
             if parsed.hasTime {
                 date = parsed.date
@@ -160,8 +161,8 @@ struct AddAppointmentView: View {
                 let time = calendar.dateComponents([.hour, .minute], from: date)
                 date = calendar.date(bySettingHour: time.hour ?? 9, minute: time.minute ?? 0, second: 0, of: parsed.date) ?? parsed.date
             }
-            if let url = parsed.attachedURL, notes.isEmpty {
-                notes = "رابط من الرسالة: \(url.absoluteString)"
+            if let parsedNotes = parsed.notes, notes.trimmingCharacters(in: .whitespaces).isEmpty {
+                notes = parsedNotes
             }
         }
     }
@@ -345,8 +346,10 @@ private struct AppointmentAutofillCard: View {
 
         var filled: [String] = []
         if parsed.specialty != MOHAppointmentSMSParser.fallbackSpecialty { filled.append("التخصص") }
+        if parsed.doctor != nil { filled.append("الطبيب") }
         if parsed.location != nil { filled.append("الموقع") }
         filled.append(parsed.hasTime ? "التاريخ والوقت" : "التاريخ")
+        if parsed.notes != nil { filled.append("الملاحظات") }
         var summary = "تمت تعبئة: " + filled.joined(separator: "، ")
         if !parsed.hasTime { summary += ". لم تذكر الرسالة وقتاً، اضبطه يدوياً." }
         filledSummary = summary

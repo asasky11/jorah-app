@@ -39,14 +39,13 @@ enum HealthSMSIntentHandler {
     /// وينبّه المستخدم فوراً؛ تُعاد مزامنة إشعارات التذكير المعتادة تلقائياً عند فتح التطبيق لاحقاً.
     static func saveAppointment(_ parsed: MOHAppointmentSMSParser.ParsedAppointment, store: ReminderStore = .default) {
         var contents = store.load() ?? ReminderStore.Contents(items: [], medications: [], updatedAt: .now)
-        let notes = parsed.attachedURL.map { "رابط من الرسالة: \($0.absoluteString)" }
         let item = ReminderItem(
             title: "موعد \(parsed.specialty)",
-            detail: "",
+            detail: parsed.doctor ?? "",
             time: parsed.date,
             type: .appointment,
             location: parsed.location,
-            notes: notes,
+            notes: parsed.notes,
             reminderLeadTime: 2 * 60 * 60
         )
         contents.items.append(item)

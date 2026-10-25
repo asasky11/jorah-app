@@ -52,6 +52,7 @@ export default function AddAppointmentScreen() {
       return;
     }
     setTitle(`موعد ${parsed.specialty}`);
+    if (parsed.doctor) setDoctor(parsed.doctor);
     if (parsed.location) setLocation(parsed.location);
     if (parsed.hasTime) setDate(parsed.date);
     else {
@@ -59,12 +60,14 @@ export default function AddAppointmentScreen() {
       next.setHours(date.getHours(), date.getMinutes(), 0, 0);
       setDate(next);
     }
-    if (parsed.attachedURL && !notes.trim()) setNotes(`رابط من الرسالة: ${parsed.attachedURL}`);
+    if (parsed.notes && !notes.trim()) setNotes(parsed.notes);
 
     const filled: string[] = [];
     if (parsed.specialty !== fallbackSpecialty) filled.push('التخصص');
+    if (parsed.doctor) filled.push('الطبيب');
     if (parsed.location) filled.push('الموقع');
     filled.push(parsed.hasTime ? 'التاريخ والوقت' : 'التاريخ');
+    if (parsed.notes) filled.push('الملاحظات');
     setFilledSummary(`تمت تعبئة: ${filled.join('، ')}${parsed.hasTime ? '' : '. لم تذكر الرسالة وقتاً، اضبطه يدوياً.'}`);
   };
 
