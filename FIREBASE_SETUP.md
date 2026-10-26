@@ -124,7 +124,7 @@ npx -y firebase-tools@latest <command> --project jorah-app
 ## الخطوة ٧: إنشاء قاعدة بيانات Firestore
 
 1. Firebase Console ← **Build ← Firestore Database ← Create database**.
-2. اختر الموقع الأقرب (مثل `europe-west` أو `me-central1` إن توفر).
+2. اختر الموقع **الدمام `me-central2`** حصراً، ليبقى تخزين البيانات الصحية داخل المملكة (نظام حماية البيانات الشخصية). لا تختر منطقة خارج المملكة، فالموقع لا يمكن تغييره بعد إنشاء القاعدة.
 3. ابدأ في **production mode** ثم استبدل القواعد في تبويب **Rules** بما يلي، واضغط **Publish**:
 
 ```
