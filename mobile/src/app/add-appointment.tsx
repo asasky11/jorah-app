@@ -32,6 +32,8 @@ export default function AddAppointmentScreen() {
   const [sms, setSms] = useState('');
   /** ملخص ما تمت تعبئته بعد آخر تحليل ناجح لرسالة الموعد. */
   const [filledSummary, setFilledSummary] = useState<string>();
+  /** يُطوى نص الرسالة بعد تعبئة ناجحة من لصق، لتظهر الحقول المعبّأة مباشرة دون تمرير طويل. */
+  const [smsCollapsed, setSmsCollapsed] = useState(false);
 
   const canSave = title.trim().length > 0;
   // عند التعديل نسمح بتاريخ الموعد الأصلي حتى لو كان في الماضي.
@@ -44,10 +46,11 @@ export default function AddAppointmentScreen() {
   }, [existing]);
 
   /** يملأ الحقول من رسالة موعد معروفة؛ إن لم تذكر الرسالة وقتاً يبقى الوقت المختار حالياً كما هو. */
-  const applySMS = (text: string, { silent = false } = {}) => {
+  const applySMS = (text: string, { silent = false, collapse = false } = {}) => {
     const parsed = parseAppointmentSMS(text);
     if (!parsed) {
       setFilledSummary(undefined);
+      setSmsCollapsed(false);
       if (!silent) Alert.alert('لم يتم التعرّف على الموعد', 'النص لا يحوي تاريخ موعد واضحاً. تأكد أنك نسخت رسالة الموعد كاملة، أو عدّل النص في الحقل.');
       return;
     }
@@ -69,6 +72,7 @@ export default function AddAppointmentScreen() {
     filled.push(parsed.hasTime ? 'التاريخ والوقت' : 'التاريخ');
     if (parsed.notes) filled.push('الملاحظات');
     setFilledSummary(`تمت تعبئة: ${filled.join('، ')}${parsed.hasTime ? '' : '. لم تذكر الرسالة وقتاً، اضبطه يدوياً.'}`);
+    if (collapse) setSmsCollapsed(true);
   };
 
   const pasteFromClipboard = async () => {
@@ -78,7 +82,7 @@ export default function AddAppointmentScreen() {
       return;
     }
     setSms(text);
-    applySMS(text);
+    applySMS(text, { collapse: true });
   };
 
   /** عند اختيار ملف طبي والموقع فارغ أو يساوي مستشفى الملف السابق، يُملأ الموقع باسم المستشفى. */
@@ -138,16 +142,47 @@ export default function AddAppointmentScreen() {
               <T size={13} color={colors.textSecondary} style={{ marginBottom: 10 }}>
                 الصق رسالة تذكير الموعد (موعدي، صحتي، أو التجمع الصحي) وستُعبّأ الحقول تلقائياً لتراجعها قبل الحفظ.
               </T>
-              <Field
-                icon="chatbox-ellipses-outline"
-                placeholder="لصق رسالة الموعد"
-                value={sms}
-                onChangeText={(text) => {
-                  setSms(text);
-                  if (text.trim().length > 20) applySMS(text, { silent: true });
-                }}
-                multiline
-              />
+              {smsCollapsed ? (
+                <Pressable
+                  onPress={() => setSmsCollapsed(false)}
+                  accessibilityRole="button"
+                  accessibilityHint="يعرض نص الرسالة لمراجعته أو تعديله"
+                  style={{ flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 44 }}
+                >
+                  <Ionicons name="document-text-outline" size={18} color={colors.appointment} />
+                  <T size={14} color={colors.textSecondary} numberOfLines={1} style={{ flex: 1 }}>
+                    نص الرسالة الملصقة
+                  </T>
+                  <T size={13} weight="semibold" color={colors.appointment}>
+                    عرض النص
+                  </T>
+                  <Ionicons name="chevron-down" size={16} color={colors.appointment} />
+                </Pressable>
+              ) : (
+                <>
+                  <Field
+                    icon="chatbox-ellipses-outline"
+                    placeholder="لصق رسالة الموعد"
+                    value={sms}
+                    onChangeText={(text) => {
+                      // اللصق في الحقل (زيادة كبيرة دفعة واحدة) يطوي النص كزر اللصق، أما الكتابة فتبقيه مفتوحاً.
+                      const isPaste = text.length - sms.length > 20;
+                      setSms(text);
+                      if (!text.trim()) setFilledSummary(undefined);
+                      if (text.trim().length > 20) applySMS(text, { silent: true, collapse: isPaste });
+                    }}
+                    multiline
+                  />
+                  {filledSummary ? (
+                    <Pressable onPress={() => setSmsCollapsed(true)} accessibilityRole="button" style={{ flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 44 }}>
+                      <Ionicons name="chevron-up" size={16} color={colors.appointment} />
+                      <T size={13} weight="semibold" color={colors.appointment}>
+                        إخفاء النص
+                      </T>
+                    </Pressable>
+                  ) : null}
+                </>
+              )}
               {filledSummary ? (
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 8 }}>
                   <Ionicons name="checkmark-circle" size={16} color={colors.success} />

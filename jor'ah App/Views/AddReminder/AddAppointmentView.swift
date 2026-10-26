@@ -223,6 +223,10 @@ private struct AppointmentAutofillCard: View {
     @State private var unrecognizedMessage: String?
     /// آخر نص طُبّق، لئلا يُعاد تطبيق النص نفسه مع كل تعديل بسيط في الحقل.
     @State private var lastAppliedText = ""
+    /// يُطوى النص المقروء بعد تعبئة ناجحة من لصق أو صورة، لتظهر الحقول المعبّأة مباشرة دون تمرير طويل.
+    @State private var isTextCollapsed = false
+    /// مصدر النص الحالي لسطر الطيّ («صورة الشاشة» أو «الرسالة الملصقة»).
+    @State private var textSource = "الرسالة الملصقة"
 
     var body: some View {
         FormCard(title: "تعبئة تلقائية من رسالة الموعد", symbolName: "envelope.badge", tint: JorahColor.appointment) {
@@ -232,26 +236,38 @@ private struct AppointmentAutofillCard: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.bottom, 8)
 
-            ZStack(alignment: .topLeading) {
-                if text.isEmpty {
-                    Text("نص رسالة الموعد…")
+            if isTextCollapsed {
+                collapsedTextRow
+            } else {
+                ZStack(alignment: .topLeading) {
+                    if text.isEmpty {
+                        Text("نص رسالة الموعد…")
+                            .font(.body)
+                            .foregroundStyle(JorahColor.textSecondary)
+                            .padding(.top, 8)
+                            .padding(.leading, 5)
+                    }
+                    TextEditor(text: $text)
                         .font(.body)
-                        .foregroundStyle(JorahColor.textSecondary)
-                        .padding(.top, 8)
-                        .padding(.leading, 5)
+                        .foregroundStyle(JorahColor.textPrimary)
+                        .scrollContentBackground(.hidden)
+                        .frame(minHeight: 90)
                 }
-                TextEditor(text: $text)
-                    .font(.body)
-                    .foregroundStyle(JorahColor.textPrimary)
-                    .scrollContentBackground(.hidden)
-                    .frame(minHeight: 90)
-            }
-            .adaptiveTextDirection(for: text)
-            // يُطبَّق تلقائياً بمجرد أن يصبح النص رسالة موعد معروفة (لصقاً من قائمة النظام أو كتابة).
-            .onChange(of: text) { _, newText in
-                if newText.trimmingCharacters(in: .whitespacesAndNewlines).count > 20,
-                   let parsed = MOHAppointmentSMSParser.parse(newText) {
-                    apply(parsed, from: newText)
+                .adaptiveTextDirection(for: text)
+
+                // بعد تعبئة ناجحة يمكن إعادة طيّ النص الذي فُتح للمراجعة.
+                if filledSummary != nil {
+                    Button {
+                        withAnimation(.spring(duration: 0.3)) { isTextCollapsed = true }
+                    } label: {
+                        Label("إخفاء النص", systemImage: "chevron.up")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(JorahColor.appointment)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .frame(minHeight: JorahMetrics.minTouchTarget)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.pressable)
                 }
             }
 
@@ -288,6 +304,20 @@ private struct AppointmentAutofillCard: View {
             .font(.subheadline.weight(.semibold))
             .padding(.top, 8)
         }
+        // يُطبَّق تلقائياً بمجرد أن يصبح النص رسالة موعد معروفة (لصقاً من قائمة النظام أو كتابة)؛ اللصق في الحقل
+        // (زيادة كبيرة دفعة واحدة) يطوي النص كزر اللصق، أما الكتابة حرفاً حرفاً فتبقيه مفتوحاً.
+        .onChange(of: text) { oldText, newText in
+            if newText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                filledSummary = nil
+                isTextCollapsed = false
+                return
+            }
+            if newText.trimmingCharacters(in: .whitespacesAndNewlines).count > 20,
+               let parsed = MOHAppointmentSMSParser.parse(newText) {
+                let isPaste = newText.count - oldText.count > 20
+                apply(parsed, from: newText, collapsingAs: isPaste ? "الرسالة الملصقة" : nil)
+            }
+        }
         .onChange(of: photoSelection) { _, item in
             if let item { recognizeText(from: item) }
         }
@@ -306,7 +336,7 @@ private struct AppointmentAutofillCard: View {
             return
         }
         text = pasted
-        analyze(pasted, failure: "النص المنسوخ لا يحوي تاريخ موعد واضحاً. تأكد أنك نسخت رسالة الموعد كاملة، أو عدّل النص في الحقل.")
+        analyze(pasted, source: "الرسالة الملصقة", failure: "النص المنسوخ لا يحوي تاريخ موعد واضحاً. تأكد أنك نسخت رسالة الموعد كاملة، أو عدّل النص في الحقل.")
     }
 
     /// نص الحافظة بأي صيغة متاحة: نص عادي، أو نص منسّق (RTF/HTML) يُحوَّل إلى نص.
@@ -338,24 +368,31 @@ private struct AppointmentAutofillCard: View {
                     return
                 }
                 text = recognized
-                analyze(recognized, failure: "قرأنا نص الصورة لكن لم نجد فيه تاريخ موعد واضحاً. راجع النص في الحقل وعدّله إن لزم.")
+                analyze(recognized, source: "صورة الشاشة", failure: "قرأنا نص الصورة لكن لم نجد فيه تاريخ موعد واضحاً. راجع النص في الحقل وعدّله إن لزم.")
             }
         }
     }
 
-    private func analyze(_ value: String, failure: String) {
+    private func analyze(_ value: String, source: String, failure: String) {
         if let parsed = MOHAppointmentSMSParser.parse(value) {
-            apply(parsed, from: value)
+            apply(parsed, from: value, collapsingAs: source)
         } else {
             filledSummary = nil
+            // يبقى النص مفتوحاً ليراجعه المستخدم ويعدّله.
+            isTextCollapsed = false
             unrecognizedMessage = failure
         }
     }
 
-    private func apply(_ parsed: MOHAppointmentSMSParser.ParsedAppointment, from value: String) {
+    /// يملأ الحقول؛ مع `source` (لصق أو صورة) يُطوى النص ويُذكر مصدره في سطر الطيّ.
+    private func apply(_ parsed: MOHAppointmentSMSParser.ParsedAppointment, from value: String, collapsingAs source: String? = nil) {
         guard value != lastAppliedText else { return }
         lastAppliedText = value
         onParsed(parsed)
+        if let source {
+            textSource = source
+            withAnimation(.spring(duration: 0.3)) { isTextCollapsed = true }
+        }
 
         var filled: [String] = []
         if parsed.specialty != MOHAppointmentSMSParser.fallbackSpecialty { filled.append("التخصص") }
@@ -366,6 +403,31 @@ private struct AppointmentAutofillCard: View {
         var summary = "تمت تعبئة: " + filled.joined(separator: "، ")
         if !parsed.hasTime { summary += ". لم تذكر الرسالة وقتاً، اضبطه يدوياً." }
         filledSummary = summary
+    }
+
+    /// سطر مختصر مكان النص المطوي: مصدره، وزر «عرض النص» لفتحه ومراجعته أو تعديله.
+    private var collapsedTextRow: some View {
+        Button {
+            withAnimation(.spring(duration: 0.3)) { isTextCollapsed = false }
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: textSource == "صورة الشاشة" ? "text.viewfinder" : "doc.plaintext")
+                    .foregroundStyle(JorahColor.appointment)
+                Text("نص \(textSource)")
+                    .font(.subheadline)
+                    .foregroundStyle(JorahColor.textSecondary)
+                    .lineLimit(1)
+                Spacer(minLength: 8)
+                Label("عرض النص", systemImage: "chevron.down")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(JorahColor.appointment)
+                    .labelStyle(.titleAndIcon)
+            }
+            .frame(minHeight: JorahMetrics.minTouchTarget)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.pressable)
+        .accessibilityHint("يعرض النص المقروء لمراجعته أو تعديله")
     }
 }
 
