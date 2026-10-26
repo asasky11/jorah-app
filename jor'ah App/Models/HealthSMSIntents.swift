@@ -21,7 +21,7 @@ struct LogHealthSMSIntent: AppIntent {
     }
 
     func perform() async throws -> some IntentResult & ProvidesDialog {
-        if let appointment = await MOHAppointmentSMSParser.parse(smsText) {
+        if let appointment = MOHAppointmentSMSParser.parse(smsText) {
             guard await HealthSMSIntentHandler.saveAppointment(appointment) else {
                 return .result(dialog: "موعدك (\(appointment.specialty)) مضاف مسبقاً في تطبيق جرعة، فلم يُضف مرة أخرى.")
             }

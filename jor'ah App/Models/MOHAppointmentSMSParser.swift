@@ -12,7 +12,7 @@ import Foundation
 /// الموقع يبقى اسم المكان المقصود فقط، لأنه يُفتح في الخرائط ويُستخدم لرصد الوصول؛ وما سواه من تفاصيل
 /// ثانوية (نوع الموعد، رمزه، اسم المراجع، الرابط) يذهب إلى الملاحظات.
 /// النسخة المقابلة في تطبيق أندرويد: mobile/src/lib/appointmentSMS.ts — أي تغيير هنا يُنقل إليها.
-enum MOHAppointmentSMSParser {
+nonisolated enum MOHAppointmentSMSParser {
     struct ParsedAppointment: Equatable {
         var specialty: String
         /// اسم الطبيب كما ورد («د. محمد القحطاني»)، إن ذُكر.
