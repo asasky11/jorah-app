@@ -32,6 +32,8 @@ struct DoctorReport: Equatable {
         let taken: Int
         let skipped: Int
         let missed: Int
+        /// جرعات أُخذت بتأخير يتجاوز ٦٠ دقيقة.
+        let late: Int
         /// متوسط التأخر بالدقائق للجرعات المأخوذة.
         let averageDelayMinutes: Int
         let snoozes: Int
@@ -61,6 +63,8 @@ struct DoctorReport: Equatable {
         let taken: Int
         let skipped: Int
         let missed: Int
+        /// جرعات أُخذت بتأخير يتجاوز ٦٠ دقيقة عن موعدها.
+        let late: Int
         let streakDays: Int
         /// أسوأ فترة يوم (الأكثر تفويتاً) إن وُجدت.
         let weakestPeriod: DayPeriod?
@@ -68,6 +72,27 @@ struct DoctorReport: Equatable {
         let weeklyPercents: [Int?]
 
         var percent: Int { due == 0 ? 0 : Int((Double(taken) / Double(due) * 100).rounded()) }
+    }
+
+    /// خلية يوم في خريطة الالتزام اليومية.
+    struct DayCell: Equatable, Identifiable {
+        var id: Date { day }
+        let day: Date
+        let due: Int
+        /// الجرعات غير المؤكّدة (فائتة أو متخطّاة) في ذلك اليوم.
+        let missed: Int
+    }
+
+    /// نقطة تستحق انتباه الطبيب، بأولوية وعنوان وتفصيل.
+    struct Highlight: Equatable, Identifiable {
+        enum Priority: Equatable {
+            case high
+            case followUp
+        }
+        var id: String { title + detail }
+        let priority: Priority
+        let title: String
+        let detail: String
     }
 
     /// ملخص البطاقة اليومية (المزاج والأعراض).
@@ -141,7 +166,18 @@ struct DoctorReport: Equatable {
     let noteContexts: [String: String]
 
     /// نقاط تستحق انتباه الطبيب، مستخلصة آلياً من الأرقام أعلاه.
-    let highlights: [String]
+    let highlights: [Highlight]
+
+    /// بداية فترة التقرير.
+    let periodStart: Date
+    /// رقم مرجعي للتقرير مشتق من تاريخ إنشائه، مثل `JR-2026-1027`.
+    let reportNumber: String
+    /// الالتزام يوماً بيوم خلال الفترة (الأقدم أولاً)، للخريطة اليومية.
+    let dailyCells: [DayCell]
+    /// نمط ملحوظ في الفوات (مثل تركّزه في أيام معيّنة من الأسبوع)، إن وُجد.
+    let missedPattern: String?
+    /// نقاط مقترحة للمراجعة مع الطبيب، مولّدة من بيانات التقرير.
+    let reviewPoints: [String]
 
 
     // MARK: - البناء
@@ -207,6 +243,7 @@ struct DoctorReport: Equatable {
                 taken: taken.count,
                 skipped: doses.filter { $0.status == .skipped }.count,
                 missed: doses.filter { $0.status == .pending }.count,
+                late: delays.filter { $0 > 60 }.count,
                 averageDelayMinutes: delays.isEmpty ? 0 : Int((delays.reduce(0, +) / Double(delays.count)).rounded()),
                 snoozes: doses.reduce(0) { $0 + $1.snoozeCount },
                 negativeFeelings: feelings,
@@ -242,6 +279,7 @@ struct DoctorReport: Equatable {
             taken: takenAll,
             skipped: periodDoses.filter { $0.status == .skipped }.count,
             missed: periodDoses.filter { $0.status == .pending }.count,
+            late: periodDoses.compactMap(\.delayMinutes).filter { $0 > 60 }.count,
             streakDays: home.currentStreakDays(now: now),
             weakestPeriod: weakest,
             weeklyPercents: weekly
@@ -317,39 +355,72 @@ struct DoctorReport: Equatable {
         let upcoming = appointments.filter { $0.time > now }.prefix(5)
         let recent = appointments.filter { $0.time <= now && $0.time >= start }.suffix(5)
 
-        // النقاط البارزة
-        var highlights: [String] = []
-        if adherence.due > 0 {
-            if adherence.percent < 70 {
-                highlights.append("الالتزام بالدواء منخفض (\(adherence.percent)٪ من \(adherence.due) جرعة خلال \(periodDays) يوماً).")
-            } else if adherence.percent >= 90 {
-                highlights.append("التزام جيد بالدواء (\(adherence.percent)٪ خلال \(periodDays) يوماً).")
+        // الخريطة اليومية ونمط الفوات
+        var dailyCells: [DayCell] = []
+        var day = calendar.startOfDay(for: start)
+        let today = calendar.startOfDay(for: now)
+        while day <= today {
+            let next = calendar.date(byAdding: .day, value: 1, to: day) ?? now
+            let dayDoses = periodDoses.filter { $0.time >= day && $0.time < next }
+            dailyCells.append(DayCell(day: day, due: dayDoses.count, missed: dayDoses.filter { $0.status != .taken }.count))
+            day = next
+        }
+        let missedDoses = periodDoses.filter { $0.status != .taken }
+        var missedPattern: String?
+        if missedDoses.count >= 4 {
+            let byWeekday = Dictionary(grouping: missedDoses) { calendar.component(.weekday, from: $0.time) }
+                .map { (weekday: $0.key, count: $0.value.count) }
+                .sorted { $0.count > $1.count }
+            let topTwo = Array(byWeekday.prefix(2))
+            let share = Double(topTwo.reduce(0) { $0 + $1.count }) / Double(missedDoses.count)
+            if share >= 0.6, let first = topTwo.first {
+                let names = calendar.standaloneWeekdaySymbols
+                let dayNames = topTwo.map { names[$0.weekday - 1] }
+                let whenText = dayNames.count == 1 ? "يوم \(dayNames[0])" : "يومي \(dayNames.joined(separator: " و"))"
+                let worst = dailyCells.max { $0.missed < $1.missed }
+                var text = "معظم الجرعات الفائتة (\(topTwo.reduce(0) { $0 + $1.count }) من \(missedDoses.count)) وقعت \(whenText)"
+                if let worst, worst.missed >= 2 {
+                    text += "، وأشدّها في \(worst.day.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted).locale(Locale(identifier: "ar@numbers=latn"))))"
+                }
+                text += "."
+                _ = first
+                missedPattern = text
             }
         }
-        if let weakest { highlights.append("أكثر الجرعات تفويتاً في فترة \(weakest.title).") }
+
+        // النقاط البارزة
+        var highlights: [Highlight] = []
+        if adherence.due > 0 {
+            if adherence.percent < 70 {
+                highlights.append(Highlight(priority: .high, title: "الالتزام بالدواء منخفض", detail: "\(adherence.percent)٪ من \(adherence.due) جرعة خلال \(periodDays) يوماً."))
+            } else if adherence.percent >= 90 {
+                highlights.append(Highlight(priority: .followUp, title: "التزام جيد بالدواء", detail: "\(adherence.percent)٪ خلال \(periodDays) يوماً."))
+            }
+        }
+        if let weakest { highlights.append(Highlight(priority: .followUp, title: "أكثر الجرعات تفويتاً في فترة \(weakest.title)", detail: "\(missedByPeriod[weakest]?.count ?? 0) جرعة غير مؤكّدة في هذه الفترة من اليوم.")) }
         for medication in medications where medication.due >= 5 && medication.adherencePercent < 60 {
-            highlights.append("\(medication.name): أُخذت \(medication.taken) من \(medication.due) جرعة فقط.")
+            highlights.append(Highlight(priority: .high, title: "فوات متكرر لجرعات \(medication.name)", detail: "أُخذت \(medication.taken) من \(medication.due) جرعة فقط (\(medication.adherencePercent)٪)."))
         }
         for medication in medications where medication.averageDelayMinutes >= 45 {
-            highlights.append("\(medication.name): متوسط التأخر عن الموعد \(medication.averageDelayMinutes) دقيقة.")
+            highlights.append(Highlight(priority: .followUp, title: "تأخر متكرر في \(medication.name)", detail: "متوسط التأخر عن الموعد \(medication.averageDelayMinutes) دقيقة."))
         }
         for medication in medications {
             for feeling in medication.negativeFeelings where feeling.count >= 2 {
-                highlights.append("\(medication.name): سُجّل «\(feeling.feeling.title)» \(feeling.count) مرات بعد الجرعة.")
+                highlights.append(Highlight(priority: .followUp, title: "عرض جانبي مُبلّغ عنه", detail: "سُجّل «\(feeling.feeling.title)» \(feeling.count) مرات بعد جرعة \(medication.name)."))
             }
         }
-        for duplicate in duplicates { highlights.append("ازدواجية محتملة: \(duplicate.first) و\(duplicate.second).") }
+        for duplicate in duplicates { highlights.append(Highlight(priority: .high, title: "ازدواجية دوائية محتملة", detail: "\(duplicate.first) و\(duplicate.second): \(duplicate.message)")) }
         for stat in vitalStats where stat.abnormalCount > 0 {
-            highlights.append("\(stat.kind.title): \(stat.abnormalCount) قراءة خارج النطاق من \(stat.count).")
+            highlights.append(Highlight(priority: stat.abnormalCount >= 3 ? .high : .followUp, title: "قراءات \(stat.kind.title) خارج النطاق", detail: "\(stat.abnormalCount) من \(stat.count) قراءة خلال الفترة."))
         }
         if let wellbeing {
-            if wellbeing.severePainDays > 0 { highlights.append("ألم شديد (٧ فأكثر) في \(wellbeing.severePainDays) من \(wellbeing.days) يوماً مسجّلاً.") }
+            if wellbeing.severePainDays > 0 { highlights.append(Highlight(priority: .high, title: "ألم شديد (٧ فأكثر)", detail: "في \(wellbeing.severePainDays) من \(wellbeing.days) يوماً مسجّلاً.")) }
             for symptom in wellbeing.symptoms where symptom.count >= 3 {
-                highlights.append("عرض متكرر: \(symptom.symptom.title) (\(symptom.count) مرات).")
+                highlights.append(Highlight(priority: .followUp, title: "عرض متكرر: \(symptom.symptom.title)", detail: "سُجّل \(symptom.count) مرات في البطاقة اليومية."))
             }
         }
         for row in assessmentRows where row.result.level != .low {
-            highlights.append("\(row.title): \(row.result.bandTitle).")
+            highlights.append(Highlight(priority: row.result.level == .elevated ? .followUp : .high, title: row.title, detail: "النتيجة: \(row.result.bandTitle) (\(row.result.score)/\(row.result.maxScore))."))
         }
         let periodNotes = behaviorNotes.filter { $0.date >= start }.sorted { $0.date > $1.date }
         // الربط السياقي: ملاحظة «عصبي قبل المغرب» تُقرأ مع جرعات ذلك اليوم ونوم ليلته السابقة.
@@ -369,9 +440,28 @@ struct DoctorReport: Equatable {
 
         let tagCounts = Dictionary(grouping: periodNotes.compactMap(\.tag), by: { $0 }).mapValues(\.count)
         for (tag, count) in tagCounts.sorted(by: { $0.value > $1.value }) where count >= 3 && tag != .improvement {
-            highlights.append("ملاحظة متكررة من العائلة: \(tag.title) (\(count) مرات).")
+            highlights.append(Highlight(priority: .followUp, title: "ملاحظة متكررة من العائلة: \(tag.title)", detail: "سجّلها المرافقون \(count) مرات خلال الفترة."))
         }
+        highlights.sort { ($0.priority == .high ? 0 : 1) < ($1.priority == .high ? 0 : 1) }
 
+        // نقاط مقترحة للمراجعة
+        var reviewPoints: [String] = []
+        if let weakest, adherence.due > 0 { reviewPoints.append("مراجعة توقيت جرعات فترة \(weakest.title) بما يناسب روتين المريض.") }
+        for medication in medications where medication.due >= 5 && medication.adherencePercent < 60 {
+            reviewPoints.append("مناقشة أسباب فوات \(medication.name) وإمكانية تبسيط جدوله.")
+        }
+        for medication in medications {
+            for feeling in medication.negativeFeelings where feeling.count >= 2 {
+                reviewPoints.append("تقييم «\(feeling.feeling.title)» المتكرر وعلاقته بجرعة \(medication.name).")
+            }
+        }
+        for duplicate in duplicates { reviewPoints.append("التأكد من عدم ازدواجية \(duplicate.first) مع \(duplicate.second).") }
+        for stat in vitalStats where stat.abnormalCount > 0 { reviewPoints.append("مراجعة قراءات \(stat.kind.title) الخارجة عن النطاق (\(stat.abnormalCount)).") }
+        let missedAppointments = home.items.filter { $0.type == .appointment && $0.time <= now && $0.time >= start && $0.status == .skipped }
+        for item in missedAppointments { reviewPoints.append("إعادة جدولة \(item.title) الفائت.") }
+        if adherence.missed >= 3 && caregiverName != nil { reviewPoints.append("تفعيل تنبيه إضافي للمرافق عند فوات الجرعة.") }
+
+        let reportNumber = "JR-" + now.formatted(.iso8601.year().month().day()).replacingOccurrences(of: "-", with: "").prefix(4) + "-" + now.formatted(.iso8601.year().month().day()).replacingOccurrences(of: "-", with: "").suffix(4)
 
         return DoctorReport(
             generatedAt: now,
@@ -388,7 +478,12 @@ struct DoctorReport: Equatable {
             recentAppointments: Array(recent),
             behaviorNotes: periodNotes,
             noteContexts: noteContexts,
-            highlights: highlights
+            highlights: highlights,
+            periodStart: start,
+            reportNumber: reportNumber,
+            dailyCells: dailyCells,
+            missedPattern: missedPattern,
+            reviewPoints: reviewPoints
         )
 
 

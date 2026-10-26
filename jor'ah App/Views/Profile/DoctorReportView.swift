@@ -47,7 +47,7 @@ struct DoctorReportView: View {
     var body: some View {
         let report = report
         ZStack {
-            AmbientBackground()
+            ReportPalette.page.ignoresSafeArea()
 
             ScrollView {
                 VStack(spacing: JorahMetrics.cardSpacing) {
@@ -57,7 +57,7 @@ struct DoctorReportView: View {
 
                     Text("التقرير مبني على ما سجّله المريض في التطبيق وبيانات الأجهزة المتصلة؛ هو أداة متابعة تساعد الطبيب ولا تغني عن الفحص السريري.")
                         .font(.caption)
-                        .foregroundStyle(JorahColor.textSecondary)
+                        .foregroundStyle(ReportPalette.muted)
                         .multilineTextAlignment(.center)
                         .padding(.horizontal, 8)
                 }
@@ -84,7 +84,7 @@ struct DoctorReportView: View {
         } message: {
             Text(exportError ?? "")
         }
-        .tint(JorahColor.tint)
+        .tint(ReportPalette.accent)
     }
 
     /// يحوّل التقرير إلى PDF بصفحة واحدة طويلة بعرض A4، جاهزة للمشاركة أو الطباعة.
@@ -95,7 +95,7 @@ struct DoctorReportView: View {
         let content = DoctorReportContent(report: report, forPrint: true)
             .padding(28)
             .frame(width: 595)
-            .background(Color.white)
+            .background(Color(hex: 0xF5F8F8))
             .environment(\.colorScheme, .light)
             .environment(\.layoutDirection, .rightToLeft)
             .environment(\.locale, Locale(identifier: "ar"))
@@ -133,7 +133,7 @@ private struct PeriodPicker: View {
         HStack(spacing: 8) {
             Label("الفترة", systemImage: "calendar")
                 .font(.caption.weight(.semibold))
-                .foregroundStyle(JorahColor.textSecondary)
+                .foregroundStyle(ReportPalette.muted)
             ForEach(options, id: \.self) { days in
                 let isSelected = days == selection
                 Button {
@@ -141,11 +141,11 @@ private struct PeriodPicker: View {
                 } label: {
                     Text(days == 14 ? "أسبوعان" : (days == 30 ? "شهر" : "٣ أشهر"))
                         .font(.caption.weight(.semibold))
-                        .foregroundStyle(isSelected ? .white : JorahColor.textPrimary)
+                        .foregroundStyle(isSelected ? .white : ReportPalette.ink)
                         .frame(maxWidth: .infinity)
                         .frame(height: 34)
                         .background(
-                            isSelected ? AnyShapeStyle(JorahColor.primary) : AnyShapeStyle(Color.primary.opacity(0.06)),
+                            isSelected ? AnyShapeStyle(ReportPalette.accent) : AnyShapeStyle(ReportPalette.surfaceMuted),
                             in: Capsule()
                         )
                 }
@@ -154,7 +154,8 @@ private struct PeriodPicker: View {
             }
         }
         .padding(10)
-        .glassCard(cornerRadius: 16)
+        .background(ReportPalette.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(ReportPalette.border, lineWidth: 1))
     }
 }
 
@@ -174,11 +175,11 @@ private struct ExportBar: View {
                         .foregroundStyle(.white)
                         .frame(maxWidth: .infinity)
                         .frame(height: 52)
-                        .background(JorahColor.success, in: RoundedRectangle(cornerRadius: JorahMetrics.innerCornerRadius, style: .continuous))
+                        .background(ReportPalette.accent, in: RoundedRectangle(cornerRadius: JorahMetrics.innerCornerRadius, style: .continuous))
                 }
                 .buttonStyle(.pressable)
             } else {
-                PrimaryButton(title: isExporting ? "جارٍ الإنشاء…" : "إنشاء ملف PDF للطبيب", symbolName: "doc.text.fill", tint: JorahColor.primary) {
+                PrimaryButton(title: isExporting ? "جارٍ الإنشاء…" : "إنشاء ملف PDF للطبيب", symbolName: "doc.text.fill", tint: ReportPalette.accent) {
                     onExport()
                 }
                 .disabled(isExporting)
@@ -186,51 +187,478 @@ private struct ExportBar: View {
         }
         .padding(.horizontal, JorahMetrics.screenMargin)
         .padding(.vertical, 8)
-        .background(.ultraThinMaterial)
+        .background(.bar)
     }
+}
+
+// MARK: - لوحة ألوان التقرير
+
+/// ألوان تقرير الطبيب: تصميم ورقي هادئ بلمسة خضراء مزرقّة، مع نسخة داكنة مقروءة على الشاشة.
+/// عند الطباعة تُفرض السمة الفاتحة فتُحلّ القيم الفاتحة تلقائياً.
+enum ReportPalette {
+    static let accent = Color(light: Color(hex: 0x0F766E), dark: Color(hex: 0x5EEAD4))
+    static let accentSoft = Color(light: Color(hex: 0xEAF3F2), dark: Color(hex: 0x14332F))
+    static let accentText = Color(light: Color(hex: 0x134E4A), dark: Color(hex: 0x99F6E4))
+    static let page = Color(light: Color(hex: 0xF5F8F8), dark: Color(hex: 0x0F1A1C))
+    static let surface = Color(light: Color(hex: 0xFFFFFF), dark: Color(hex: 0x18242A))
+    static let surfaceMuted = Color(light: Color(hex: 0xF1F5F5), dark: Color(hex: 0x1F2D33))
+    static let border = Color(light: Color(hex: 0xD5DEE0), dark: Color(hex: 0x2B3A41))
+    static let hairline = Color(light: Color(hex: 0xE6ECED), dark: Color(hex: 0x24323A))
+    static let ink = Color(light: Color(hex: 0x17262B), dark: Color(hex: 0xF1F5F5))
+    static let inkSoft = Color(light: Color(hex: 0x3D4F54), dark: Color(hex: 0xCBD5DB))
+    static let muted = Color(light: Color(hex: 0x55666B), dark: Color(hex: 0x94A3B8))
+    static let red = Color(light: Color(hex: 0xB42318), dark: Color(hex: 0xF87171))
+    static let redSoft = Color(light: Color(hex: 0xFDF1EF), dark: Color(hex: 0x3B1D1A))
+    static let redChipText = Color(light: Color(hex: 0x9B1C14), dark: Color(hex: 0xFCA5A5))
+    static let redChipBorder = Color(light: Color(hex: 0xF3B8B1), dark: Color(hex: 0x7F1D1D))
+    static let amber = Color(light: Color(hex: 0x92400E), dark: Color(hex: 0xFBBF24))
+    static let amberFill = Color(hex: 0xF5C26B)
+    static let amberFillText = Color(hex: 0x4A2A05)
+    static let amberSoft = Color(light: Color(hex: 0xFEF6E7), dark: Color(hex: 0x3A2E12))
+    static let barAmber = Color(hex: 0xD98A1C)
 }
 
 // MARK: - محتوى التقرير (مشترك بين الشاشة وملف PDF)
 
-/// محتوى التقرير كاملاً؛ `forPrint` يبدّل البطاقات الزجاجية بإطارات بسيطة مناسبة للطباعة.
+/// محتوى التقرير كاملاً بتصميم «الورقة الطبية»: ترويسة، بيانات المريض، مؤشرات، نقاط انتباه،
+/// جدول الأدوية، خريطة الالتزام اليومية، القياسات، الأعراض، المواعيد، ونقاط للمراجعة.
+/// `forPrint` يضيف الملخص الإنجليزي والتذييل لملف PDF.
 struct DoctorReportContent: View {
     let report: DoctorReport
     let forPrint: Bool
 
-    private let arabic = Locale(identifier: "ar")
+    /// عربية بأرقام غربية (0-9) كما في تصميم التقرير، لتوحيد الأرقام في النصوص والتواريخ.
+    private let arabic = Locale(identifier: "ar@numbers=latn")
 
     var body: some View {
-        VStack(spacing: forPrint ? 16 : JorahMetrics.cardSpacing) {
+        VStack(spacing: 14) {
             header
             patientCard
+            statsGrid
             if !report.highlights.isEmpty { highlightsCard }
-            adherenceCard
             medicationsCard
-            if !report.duplicates.isEmpty { duplicatesCard }
-            if let wellbeing = report.wellbeing { wellbeingCard(wellbeing) }
-            if !report.behaviorNotes.isEmpty { behaviorNotesCard }
-
-            if !report.vitals.isEmpty { vitalsCard }
-            if let watch = report.watch { watchCard(watch) }
-            if !report.assessments.isEmpty { assessmentsCard }
+            if report.adherence.due > 0 { dailyMapCard }
+            if !report.vitals.isEmpty || report.watch != nil { metricsGrid }
+            if report.wellbeing != nil || !report.behaviorNotes.isEmpty { symptomsCard }
             if !report.upcomingAppointments.isEmpty || !report.recentAppointments.isEmpty { appointmentsCard }
+            if !report.assessments.isEmpty { assessmentsCard }
+            if !report.reviewPoints.isEmpty { ReviewPointsCard(points: report.reviewPoints, forPrint: forPrint) }
             if forPrint { englishSummary }
             if forPrint { footer }
         }
+        .environment(\.locale, arabic)
     }
+
+    // MARK: الترويسة
+
+    private var periodText: String {
+        let style = Date.FormatStyle(date: .abbreviated, time: .omitted).locale(arabic)
+        return "\(report.periodStart.formatted(style)) – \(report.generatedAt.formatted(style))"
+    }
+
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .center, spacing: 14) {
+                Image(systemName: "pill.fill")
+                    .font(.system(size: 26, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 52, height: 52)
+                    .background(ReportPalette.accent, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("جرعة · تقرير للطبيب المعالج")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(ReportPalette.accent)
+                    Text("تقرير المتابعة الدوائية")
+                        .font(.title2.weight(.bold))
+                        .foregroundStyle(ReportPalette.ink)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+            }
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("فترة التقرير")
+                        .font(.caption)
+                        .foregroundStyle(ReportPalette.muted)
+                    Text(periodText)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(ReportPalette.ink)
+                }
+                Spacer(minLength: 8)
+                VStack(alignment: .trailing, spacing: 2) {
+                    Text("رقم التقرير")
+                        .font(.caption)
+                        .foregroundStyle(ReportPalette.muted)
+                    Text(report.reportNumber)
+                        .font(.subheadline.weight(.semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(ReportPalette.ink)
+                }
+            }
+        }
+        .padding(.bottom, 14)
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(ReportPalette.ink).frame(height: 2)
+        }
+    }
+
+    // MARK: بيانات المريض
+
+    private var patientFields: [(id: String, label: String, value: String)] {
+        var fields: [(id: String, label: String, value: String)] = [
+            ("name", "الاسم", report.patient.name),
+            ("age", "العمر", report.patient.ageText),
+        ]
+        if let bloodType = report.patient.bloodType { fields.append(("blood", "فصيلة الدم", bloodType)) }
+        if let record = report.patient.hospitalRecords.first(where: { !$0.fileNumber.isEmpty }) {
+            fields.append(("file", record.hospitalName.isEmpty ? "رقم الملف" : "رقم الملف · \(record.hospitalName)", record.fileNumber))
+        }
+        if let caregiver = report.patient.caregiverName { fields.append(("caregiver", "المرافق المتابع", caregiver)) }
+        return fields
+    }
+
+    private var patientCard: some View {
+        ReportCard {
+            ReportHeading(title: "بيانات المريض")
+            ColumnGrid(items: patientFields, id: \.id, columns: 2, spacing: 12) { field in
+                FieldValue(label: field.label, value: field.value)
+            }
+            Rectangle().fill(ReportPalette.hairline).frame(height: 1).padding(.top, 2)
+            FlowRow(spacing: 8) {
+                Text("الأمراض المزمنة:")
+                    .font(.caption)
+                    .foregroundStyle(ReportPalette.muted)
+                if report.patient.conditions.isEmpty {
+                    Text("لا يوجد مسجّل")
+                        .font(.caption)
+                        .foregroundStyle(ReportPalette.muted)
+                }
+                ForEach(report.patient.conditions, id: \.self) { condition in
+                    ReportChip(text: condition, background: ReportPalette.accentSoft, foreground: ReportPalette.accentText)
+                }
+            }
+            if !report.patient.healthNotes.isEmpty {
+                FieldValue(label: "ملاحظات صحية", value: report.patient.healthNotes)
+            }
+        }
+    }
+
+    // MARK: المؤشرات الأربعة
+
+    private var statsGrid: some View {
+        let adherence = report.adherence
+        let nextAppointment = report.upcomingAppointments.first
+        let tiles: [StatTile] = [
+            StatTile(title: "نسبة الالتزام العامة", value: adherence.due == 0 ? "—" : "\(adherence.percent)%", valueColor: ReportPalette.accent, progress: adherence.due == 0 ? nil : Double(adherence.percent) / 100, progressColor: adherenceTint(adherence.percent, due: adherence.due), footnote: adherence.due == 0 ? "لا جرعات في الفترة" : "\(adherence.taken) من \(adherence.due) جرعة"),
+            StatTile(title: "جرعات فائتة", value: "\(adherence.missed + adherence.skipped)", valueColor: ReportPalette.red, footnote: missedFootnote),
+            StatTile(title: "جرعات متأخرة", value: "\(adherence.late)", valueColor: ReportPalette.amber, footnote: "تأخير أكثر من 60 دقيقة"),
+            StatTile(
+                title: "الموعد القادم",
+                value: nextAppointment.map { $0.time.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted).locale(arabic)) } ?? "—",
+                valueColor: ReportPalette.ink,
+                valueFont: .system(size: 20, weight: .bold, design: .rounded),
+                footnote: nextAppointment.map { "\($0.title) · \($0.time.formatted(Date.FormatStyle(date: .omitted, time: .shortened).locale(arabic)))" } ?? "لا مواعيد قادمة"
+            ),
+        ]
+        return ColumnGrid(items: Array(tiles.enumerated()).map { (id: $0.offset, tile: $0.element) }, id: \.id, columns: 2, spacing: 12) { $0.tile }
+    }
+
+    private var missedFootnote: String {
+        let worst = report.medications.filter { $0.missed + $0.skipped > 0 }.max { ($0.missed + $0.skipped) < ($1.missed + $1.skipped) }
+        guard let worst else { return "لا جرعات فائتة" }
+        return "\(worst.missed + worst.skipped) منها \(worst.name)"
+    }
+
+    // MARK: يحتاج انتباهك
+
+    private var highlightsCard: some View {
+        ReportCard {
+            HStack(spacing: 10) {
+                Image(systemName: "exclamationmark.triangle")
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(ReportPalette.red)
+                Text("يحتاج انتباهك")
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(ReportPalette.ink)
+                Text("\(report.highlights.count)")
+                    .font(.caption.weight(.semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(ReportPalette.surface)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 1)
+                    .background(ReportPalette.ink, in: Capsule())
+                Spacer(minLength: 0)
+            }
+            VStack(spacing: 10) {
+                ForEach(report.highlights) { highlight in
+                    HStack(alignment: .top, spacing: 12) {
+                        PriorityBadge(priority: highlight.priority)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(highlight.title)
+                                .font(.subheadline.weight(.bold))
+                                .foregroundStyle(ReportPalette.ink)
+                            Text(highlight.detail)
+                                .font(.footnote)
+                                .foregroundStyle(ReportPalette.inkSoft)
+                                .lineSpacing(2)
+                        }
+                        .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 10)
+                    .background(highlight.priority == .high ? ReportPalette.redSoft : ReportPalette.amberSoft, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                }
+            }
+        }
+    }
+
+    // MARK: الأدوية
+
+    private var medicationsCard: some View {
+        let adherence = report.adherence
+        return ReportCard {
+            ReportHeading(title: "الأدوية الحالية والالتزام بها", symbolName: "pill.fill", tint: ReportPalette.accent)
+            if report.medications.isEmpty {
+                Text("لا توجد أدوية مسجّلة.")
+                    .font(.subheadline)
+                    .foregroundStyle(ReportPalette.muted)
+            }
+            VStack(spacing: 0) {
+                ForEach(report.medications) { medication in
+                    MedicationReportRow(medication: medication)
+                    Rectangle().fill(ReportPalette.hairline).frame(height: 1)
+                }
+                if adherence.due > 0 {
+                    HStack(spacing: 12) {
+                        Text("الإجمالي · \(adherence.due) جرعة مجدولة")
+                            .font(.footnote.weight(.bold))
+                            .foregroundStyle(ReportPalette.ink)
+                        Spacer(minLength: 0)
+                        Text("\(adherence.percent)%")
+                            .font(.footnote.weight(.bold))
+                            .monospacedDigit()
+                            .foregroundStyle(ReportPalette.accent)
+                        CountLabel(title: "فائتة", value: adherence.missed + adherence.skipped, tint: ReportPalette.red)
+                        CountLabel(title: "متأخرة", value: adherence.late, tint: ReportPalette.ink)
+                    }
+                    .padding(.top, 10)
+                }
+            }
+        }
+    }
+
+    // MARK: خريطة الالتزام اليومية
+
+    private var dailyMapCard: some View {
+        ReportCard {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("خريطة الالتزام اليومية")
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(ReportPalette.ink)
+                HStack(spacing: 14) {
+                    LegendDot(color: ReportPalette.accent, text: "كل الجرعات")
+                    LegendDot(color: ReportPalette.amberFill, text: "فوات 1–2")
+                    LegendDot(color: ReportPalette.red, text: "فوات 3 أو أكثر")
+                }
+            }
+            ColumnGrid(items: report.dailyCells, id: \.id, columns: 7, spacing: 5) { cell in
+                DayCellView(cell: cell)
+            }
+            if let pattern = report.missedPattern {
+                (Text("نمط ملحوظ: ").fontWeight(.bold).foregroundColor(ReportPalette.ink) + Text(pattern).foregroundColor(ReportPalette.inkSoft))
+                    .font(.footnote)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(ReportPalette.surfaceMuted, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            } else if let weakest = report.adherence.weakestPeriod {
+                (Text("نمط ملحوظ: ").fontWeight(.bold).foregroundColor(ReportPalette.ink) + Text("أكثر الجرعات تفويتاً في فترة \(weakest.title).").foregroundColor(ReportPalette.inkSoft))
+                    .font(.footnote)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(ReportPalette.surfaceMuted, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            }
+        }
+    }
+
+    // MARK: القياسات والأجهزة
+
+    private var metricsGrid: some View {
+        VStack(spacing: 12) {
+            if !report.vitals.isEmpty {
+                ColumnGrid(items: report.vitals, id: \.id, columns: 2, spacing: 12) { stat in vitalTile(stat) }
+            }
+            if let watch = report.watch { watchCard(watch) }
+        }
+    }
+
+    private func vitalTile(_ stat: DoctorReport.VitalStat) -> some View {
+        let fmt: (Double) -> String = { stat.kind == .weight ? $0.formatted(.number.precision(.fractionLength(1))) : "\(Int($0.rounded()))" }
+        let unit = stat.kind == .bloodPressure ? "mmHg" : (stat.kind == .glucose ? "mg/dL" : "كغ")
+        let value: String
+        let detail: String
+        let badge: (text: String, ok: Bool)
+        switch stat.kind {
+        case .bloodPressure:
+            value = "\(fmt(stat.average))/\(fmt(stat.averageSecondary ?? 0))"
+            detail = "الأعلى \(fmt(stat.maximum)) · \(stat.count) قراءة"
+            badge = stat.abnormalCount > 0 ? ("أعلى من الهدف", false) : ("ضمن النطاق", true)
+        case .glucose:
+            value = fmt(stat.average)
+            detail = "المدى \(fmt(stat.minimum)) – \(fmt(stat.maximum)) · \(stat.count) قراءة"
+            badge = stat.abnormalCount > 0 ? ("أعلى من الهدف", false) : ("ضمن النطاق", true)
+        case .weight:
+            value = fmt(stat.latest.value)
+            let delta = stat.latest.value - stat.minimum
+            detail = stat.count > 1 ? "المدى \(fmt(stat.minimum)) – \(fmt(stat.maximum)) · \(stat.count) قياس" : "قياس واحد"
+            badge = abs(stat.maximum - stat.minimum) <= 2 ? ("مستقر", true) : (delta >= 0 ? "في ازدياد" : "في نقصان", false)
+        }
+        return MetricTile(
+            title: stat.kind == .weight ? "الوزن" : "\(stat.kind.title) · متوسط",
+            badge: badge.text,
+            badgeOK: badge.ok,
+            value: value,
+            unit: unit,
+            detail: detail
+        )
+    }
+
+    private func watchCard(_ watch: DoctorReport.WatchSummary) -> some View {
+        ReportCard {
+            ReportHeading(title: "بيانات الساعة والأجهزة المتصلة", symbolName: "applewatch", tint: ReportPalette.accent)
+            VStack(spacing: 0) {
+                if let value = watch.restingHeartRate { DetailRow(title: "متوسط نبض الراحة", value: "\(Int(value.rounded())) نبضة/دقيقة") }
+                if let value = watch.averageHeartRate { DetailRow(title: "متوسط النبض", value: "\(Int(value.rounded())) نبضة/دقيقة") }
+                if let value = watch.bloodOxygen { DetailRow(title: "أكسجين الدم", value: "\(Int(value.rounded()))٪") }
+                if let bp = watch.bloodPressure { DetailRow(title: "ضغط الدم (جهاز)", value: "\(Int(bp.systolic))/\(Int(bp.diastolic)) ملم زئبق") }
+                if let value = watch.averageSleepHours { DetailRow(title: "متوسط النوم", value: "\(value.formatted(.number.precision(.fractionLength(1)))) ساعة") }
+                if let value = watch.glucose { DetailRow(title: "سكر الدم (جهاز)", value: "\(Int(value.rounded())) ملغ/دل") }
+                if let value = watch.weight { DetailRow(title: "الوزن (ميزان)", value: "\(value.formatted(.number.precision(.fractionLength(1)))) كغ") }
+                if let ecg = watch.ecg { DetailRow(title: "آخر تخطيط قلب", value: ecg, isLast: true) }
+            }
+            if let sync = watch.lastSync {
+                Text("آخر مزامنة مع صحتي: \(sync.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened).locale(arabic)))")
+                    .font(.caption2)
+                    .foregroundStyle(ReportPalette.muted)
+            }
+        }
+    }
+
+    // MARK: الأعراض والملاحظات
+
+    private var symptomsCard: some View {
+        ReportCard {
+            ReportHeading(title: "الأعراض والملاحظات المُبلّغ عنها")
+            VStack(spacing: 0) {
+                if let wellbeing = report.wellbeing {
+                    ForEach(wellbeing.symptoms, id: \.symptom) { entry in
+                        DetailRow(title: entry.symptom.title, subtitle: "سجّلها المريض", value: entry.count == 1 ? "مرة واحدة" : (entry.count == 2 ? "مرتان" : "\(entry.count) مرات"))
+                    }
+                    if wellbeing.painDays > 0 {
+                        DetailRow(title: "أيام فيها ألم", subtitle: wellbeing.commonPainZone.map { "غالباً في \($0.title)" } ?? "سجّلها المريض", value: "\(wellbeing.painDays)" + (wellbeing.severePainDays > 0 ? " · شديد \(wellbeing.severePainDays)" : ""), valueTint: wellbeing.severePainDays > 0 ? ReportPalette.red : ReportPalette.ink)
+                    }
+                    if !wellbeing.moods.isEmpty {
+                        HStack(spacing: 8) {
+                            ForEach(wellbeing.moods, id: \.mood) { entry in
+                                VStack(spacing: 2) {
+                                    Text(entry.mood.emoji).font(.title3)
+                                    Text("\(entry.count)")
+                                        .font(.caption.weight(.bold))
+                                        .monospacedDigit()
+                                        .foregroundStyle(ReportPalette.ink)
+                                    Text(entry.mood.title)
+                                        .font(.caption2)
+                                        .foregroundStyle(ReportPalette.muted)
+                                }
+                                .frame(maxWidth: .infinity)
+                            }
+                        }
+                        .padding(.vertical, 8)
+                    }
+                }
+                ForEach(Array(report.behaviorNotes.prefix(12))) { note in
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("ملاحظة المرافق · \(note.authorName) · \(note.date.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted).locale(arabic)))")
+                            .font(.caption)
+                            .foregroundStyle(ReportPalette.muted)
+                        Text("«\(note.tag?.title ?? "ملاحظة")\(note.text.map { ": \($0)" } ?? "")»")
+                            .font(.footnote)
+                            .foregroundStyle(ReportPalette.ink)
+                            .lineSpacing(2)
+                        if let context = report.noteContexts[note.id] {
+                            Text("السياق: \(context)")
+                                .font(.caption2)
+                                .foregroundStyle(ReportPalette.inkSoft)
+                        }
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.vertical, 6)
+                }
+            }
+        }
+    }
+
+    // MARK: المواعيد
+
+    private var appointmentsCard: some View {
+        ReportCard {
+            ReportHeading(title: "المواعيد والتحاليل")
+            VStack(spacing: 0) {
+                ForEach(report.recentAppointments) { item in
+                    AppointmentRow(item: item, isUpcoming: false, arabic: arabic)
+                }
+                ForEach(report.upcomingAppointments) { item in
+                    AppointmentRow(item: item, isUpcoming: true, arabic: arabic)
+                }
+            }
+        }
+    }
+
+    // MARK: التقييمات
+
+    private var assessmentsCard: some View {
+        ReportCard {
+            ReportHeading(title: "التقييمات الصحية", symbolName: "checklist.checked", tint: ReportPalette.accent)
+            VStack(spacing: 0) {
+                ForEach(report.assessments) { row in
+                    HStack(alignment: .center, spacing: 8) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(row.title)
+                                .font(.footnote.weight(.semibold))
+                                .foregroundStyle(ReportPalette.ink)
+                            Text("\(row.result.date.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted).locale(arabic))) · \(row.result.score)/\(row.result.maxScore)")
+                                .font(.caption)
+                                .foregroundStyle(ReportPalette.muted)
+                        }
+                        Spacer(minLength: 0)
+                        ReportBadge(text: row.result.bandTitle, style: row.result.level == .low ? .ok : (row.result.level == .elevated ? .warning : .alert))
+                    }
+                    .padding(.vertical, 6)
+                    .overlay(alignment: .bottom) { Rectangle().fill(ReportPalette.hairline).frame(height: 1) }
+                }
+            }
+        }
+    }
+
+    // MARK: ملخص إنجليزي وتذييل (PDF)
 
     /// ملخص إنجليزي من صفحة واحدة للطبيب غير الناطق بالعربية (في ملف PDF فقط).
     private var englishSummary: some View {
         let english = Locale(identifier: "en")
         let adherence = report.adherence
-        return VStack(alignment: .leading, spacing: 8) {
+        return ReportCard {
             Text("Patient Summary (English)")
-                .font(.headline)
-                .foregroundStyle(JorahColor.textPrimary)
+                .font(.subheadline.weight(.bold))
+                .foregroundStyle(ReportPalette.ink)
             Group {
                 Text("Patient: \(report.patient.name) · Age: \(report.patient.ageText)\(report.patient.bloodType.map { " · Blood type: \($0)" } ?? "")")
-                Text("Period: last \(report.periodDays) days · Generated \(report.generatedAt.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened).locale(english)))")
-                Text("Adherence: \(adherence.due == 0 ? "no doses scheduled" : "\(adherence.percent)% (\(adherence.taken) taken / \(adherence.skipped) skipped / \(adherence.missed) missed of \(adherence.due))") · Streak: \(adherence.streakDays) days")
+                Text("Period: last \(report.periodDays) days · Generated \(report.generatedAt.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened).locale(english))) · Ref \(report.reportNumber)")
+                Text("Adherence: \(adherence.due == 0 ? "no doses scheduled" : "\(adherence.percent)% (\(adherence.taken) taken / \(adherence.skipped) skipped / \(adherence.missed) missed of \(adherence.due); \(adherence.late) taken >60 min late)") · Streak: \(adherence.streakDays) days")
                 if !report.medications.isEmpty {
                     Text("Medications: " + report.medications.map { medication in
                         var line = medication.ingredient.map { "\(medication.name) (\($0))" } ?? medication.name
@@ -259,14 +687,11 @@ struct DoctorReportContent: View {
                 }
             }
             .font(.caption)
-            .foregroundStyle(JorahColor.textPrimary)
+            .foregroundStyle(ReportPalette.ink)
             .fixedSize(horizontal: false, vertical: true)
         }
         .environment(\.layoutDirection, .leftToRight)
         .multilineTextAlignment(.leading)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(JorahMetrics.cardPadding)
-        .reportCard(forPrint: true)
     }
 
     private func englishFeeling(_ feeling: CheckInFeeling) -> String {
@@ -307,465 +732,569 @@ struct DoctorReportContent: View {
         }
     }
 
-
-    private var header: some View {
-        HStack(spacing: 12) {
-            Image(systemName: "doc.text.fill")
-                .font(.title2.weight(.semibold))
-                .foregroundStyle(.white)
-                .frame(width: 52, height: 52)
-                .background(JorahColor.primary, in: Circle())
-            VStack(alignment: .leading, spacing: 4) {
-                Text("تقرير حالة المريض")
-                    .font(.headline)
-                    .foregroundStyle(JorahColor.textPrimary)
-                Text("آخر \(report.periodDays) يوماً · أُنشئ \(report.generatedAt.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened).locale(arabic)))")
-                    .font(.footnote)
-                    .foregroundStyle(JorahColor.textSecondary)
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(JorahMetrics.cardPadding)
-        .reportCard(forPrint: forPrint)
-    }
-
-    private var patientCard: some View {
-        ReportSection(title: "المريض", symbolName: "person.fill", tint: JorahColor.primary, forPrint: forPrint) {
-            ReportRow(title: "الاسم", value: report.patient.name)
-            ReportRow(title: "العمر", value: report.patient.ageText)
-            if let bloodType = report.patient.bloodType { ReportRow(title: "فصيلة الدم", value: bloodType) }
-            ReportRow(title: "الأمراض المزمنة", value: report.patient.conditions.isEmpty ? "لا يوجد مسجّل" : report.patient.conditions.joined(separator: "، "))
-            if !report.patient.healthNotes.isEmpty { ReportRow(title: "ملاحظات صحية", value: report.patient.healthNotes) }
-            ForEach(report.patient.hospitalRecords) { record in
-                ReportRow(title: record.hospitalName.isEmpty ? "ملف طبي" : record.hospitalName, value: record.fileNumber.isEmpty ? "—" : "رقم الملف \(record.fileNumber)")
-            }
-            if let caregiver = report.patient.caregiverName { ReportRow(title: "شريك الرعاية", value: caregiver) }
-        }
-    }
-
-    private var highlightsCard: some View {
-        ReportSection(title: "نقاط تستحق الانتباه", symbolName: "exclamationmark.bubble.fill", tint: JorahColor.alert, forPrint: forPrint) {
-            ForEach(Array(report.highlights.enumerated()), id: \.offset) { _, line in
-                HStack(alignment: .top, spacing: 8) {
-                    Circle().fill(JorahColor.alert).frame(width: 6, height: 6).padding(.top, 7)
-                    Text(line)
-                        .font(.subheadline)
-                        .foregroundStyle(JorahColor.textPrimary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .padding(.vertical, 3)
-            }
-        }
-    }
-
-    private var adherenceCard: some View {
-        let adherence = report.adherence
-        return ReportSection(title: "الالتزام بالدواء", symbolName: "chart.bar.fill", tint: JorahColor.success, forPrint: forPrint) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(adherence.due == 0 ? "—" : "\(adherence.percent)٪")
-                    .font(.system(size: 40, weight: .bold, design: .rounded))
-                    .monospacedDigit()
-                    .foregroundStyle(adherenceTint(adherence.percent, due: adherence.due))
-                Text(adherence.due == 0 ? "لا جرعات في الفترة" : "من \(adherence.due) جرعة مستحقة")
-                    .font(.subheadline)
-                    .foregroundStyle(JorahColor.textSecondary)
-                Spacer()
-            }
-            HStack(spacing: 10) {
-                StatPill(title: "أُخذت", value: adherence.taken, tint: JorahColor.success)
-                StatPill(title: "تُخطّيت", value: adherence.skipped, tint: JorahColor.textSecondary)
-                StatPill(title: "فائتة", value: adherence.missed, tint: JorahColor.alert)
-                StatPill(title: "سلسلة أيام", value: adherence.streakDays, tint: JorahColor.warning)
-            }
-            .padding(.top, 6)
-            if adherence.weeklyPercents.contains(where: { $0 != nil }) {
-                WeeklyBars(percents: adherence.weeklyPercents)
-                    .padding(.top, 10)
-            }
-            if let weakest = adherence.weakestPeriod {
-                Label("أكثر الجرعات تفويتاً في فترة \(weakest.title)", systemImage: weakest.symbolName)
-                    .font(.caption)
-                    .foregroundStyle(JorahColor.warning)
-                    .padding(.top, 8)
-            }
-        }
-    }
-
-    private var medicationsCard: some View {
-        ReportSection(title: "الأدوية الحالية (\(report.medications.count))", symbolName: "pills.fill", tint: JorahColor.success, forPrint: forPrint) {
-            if report.medications.isEmpty {
-                Text("لا توجد أدوية مسجّلة.")
-                    .font(.subheadline)
-                    .foregroundStyle(JorahColor.textSecondary)
-            }
-            ForEach(Array(report.medications.enumerated()), id: \.element.id) { index, medication in
-                MedicationReportRow(medication: medication)
-                if index < report.medications.count - 1 { FormDivider() }
-            }
-        }
-    }
-
-    private var duplicatesCard: some View {
-        ReportSection(title: "تنبيه ازدواجية دوائية", symbolName: "shield.lefthalf.filled", tint: JorahColor.alert, forPrint: forPrint) {
-            ForEach(report.duplicates) { pair in
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("\(pair.first) + \(pair.second)")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(JorahColor.textPrimary)
-                    Text(pair.message)
-                        .font(.footnote)
-                        .foregroundStyle(JorahColor.textSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .padding(.vertical, 4)
-            }
-        }
-    }
-
-    private func wellbeingCard(_ wellbeing: DoctorReport.Wellbeing) -> some View {
-        ReportSection(title: "المزاج والأعراض (\(wellbeing.days) يوماً مسجّلاً)", symbolName: "face.smiling", tint: JorahColor.warning, forPrint: forPrint) {
-            HStack(spacing: 8) {
-                ForEach(wellbeing.moods, id: \.mood) { entry in
-                    VStack(spacing: 2) {
-                        Text(entry.mood.emoji).font(.title3)
-                        Text("\(entry.count)")
-                            .font(.caption.weight(.bold))
-                            .monospacedDigit()
-                            .foregroundStyle(JorahColor.textPrimary)
-                        Text(entry.mood.title)
-                            .font(.caption2)
-                            .foregroundStyle(JorahColor.textSecondary)
-                    }
-                    .frame(maxWidth: .infinity)
-                }
-            }
-            .padding(.vertical, 4)
-            if !wellbeing.symptoms.isEmpty {
-                FormDivider()
-                ForEach(wellbeing.symptoms, id: \.symptom) { entry in
-                    ReportRow(title: entry.symptom.title, value: entry.count == 1 ? "مرة واحدة" : "\(entry.count) مرات")
-                }
-            }
-            if wellbeing.painDays > 0 {
-                FormDivider()
-                ReportRow(title: "أيام فيها ألم", value: "\(wellbeing.painDays)" + (wellbeing.commonPainZone.map { " · غالباً في \($0.title)" } ?? ""))
-                if wellbeing.severePainDays > 0 {
-                    ReportRow(title: "ألم شديد (٧ فأكثر)", value: "\(wellbeing.severePainDays) أيام", valueTint: JorahColor.alert)
-                }
-            }
-        }
-    }
-
-    private var behaviorNotesCard: some View {
-        ReportSection(title: "ملاحظات العائلة السلوكية (\(report.behaviorNotes.count))", symbolName: "note.text", tint: JorahColor.warning, forPrint: forPrint) {
-            ForEach(Array(report.behaviorNotes.prefix(40))) { note in
-                ReportRow(
-                    title: note.date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened).locale(arabic)),
-                    value: "\(note.tag?.title ?? "ملاحظة")\(note.text.map { ": \($0)" } ?? "") · \(note.authorName)"
-                        + (report.noteContexts[note.id].map { "\nالسياق: \($0)" } ?? "")
-                )
-            }
-
-        }
-    }
-
-    private var vitalsCard: some View {
-        ReportSection(title: "القياسات اليدوية", symbolName: "drop.fill", tint: JorahColor.appointment, forPrint: forPrint) {
-
-            ForEach(Array(report.vitals.enumerated()), id: \.element.id) { index, stat in
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack {
-                        Label(stat.kind.title, systemImage: stat.kind.symbolName)
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(JorahColor.textPrimary)
-                        Spacer()
-                        Text("آخر قراءة \(stat.latest.formattedValue) \(stat.kind.unit)")
-                            .font(.subheadline.weight(.bold))
-                            .monospacedDigit()
-                            .foregroundStyle(stat.latest.level == .normal ? JorahColor.textPrimary : JorahColor.alert)
-                    }
-                    Text(vitalSummary(stat))
-                        .font(.caption)
-                        .foregroundStyle(JorahColor.textSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .padding(.vertical, 4)
-                if index < report.vitals.count - 1 { FormDivider() }
-            }
-        }
-    }
-
-    private func vitalSummary(_ stat: DoctorReport.VitalStat) -> String {
-        let fmt: (Double) -> String = { stat.kind == .weight ? $0.formatted(.number.precision(.fractionLength(1))) : "\(Int($0.rounded()))" }
-        var parts = ["\(stat.count) قياس"]
-        if stat.kind == .bloodPressure, let diastolic = stat.averageSecondary {
-            parts.append("المتوسط \(fmt(stat.average))/\(fmt(diastolic))")
-        } else {
-            parts.append("المتوسط \(fmt(stat.average))")
-        }
-        parts.append("المدى \(fmt(stat.minimum)) – \(fmt(stat.maximum))")
-        if stat.abnormalCount > 0 { parts.append("\(stat.abnormalCount) خارج النطاق") }
-        return parts.joined(separator: " · ")
-    }
-
-    private func watchCard(_ watch: DoctorReport.WatchSummary) -> some View {
-        ReportSection(title: "بيانات الساعة والأجهزة المتصلة", symbolName: "applewatch", tint: Color(hex: 0xC2185B), forPrint: forPrint) {
-            if let value = watch.restingHeartRate { ReportRow(title: "متوسط نبض الراحة", value: "\(Int(value.rounded())) نبضة/دقيقة") }
-            if let value = watch.averageHeartRate { ReportRow(title: "متوسط النبض", value: "\(Int(value.rounded())) نبضة/دقيقة") }
-            if let value = watch.bloodOxygen { ReportRow(title: "أكسجين الدم", value: "\(Int(value.rounded()))٪") }
-            if let bp = watch.bloodPressure { ReportRow(title: "ضغط الدم (جهاز)", value: "\(Int(bp.systolic))/\(Int(bp.diastolic)) ملم زئبق") }
-            if let value = watch.averageSleepHours { ReportRow(title: "متوسط النوم", value: "\(value.formatted(.number.precision(.fractionLength(1)))) ساعة") }
-            if let value = watch.glucose { ReportRow(title: "سكر الدم (جهاز)", value: "\(Int(value.rounded())) ملغ/دل") }
-            if let value = watch.weight { ReportRow(title: "الوزن (ميزان)", value: "\(value.formatted(.number.precision(.fractionLength(1)))) كغ") }
-            if let ecg = watch.ecg { ReportRow(title: "آخر تخطيط قلب", value: ecg) }
-            if let sync = watch.lastSync {
-                Text("آخر مزامنة مع صحتي: \(sync.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened).locale(arabic)))")
-                    .font(.caption2)
-                    .foregroundStyle(JorahColor.textSecondary)
-                    .padding(.top, 4)
-            }
-        }
-    }
-
-    private var assessmentsCard: some View {
-        ReportSection(title: "التقييمات الصحية", symbolName: "checklist.checked", tint: JorahColor.primary, forPrint: forPrint) {
-            ForEach(report.assessments) { row in
-                ReportRow(
-                    title: row.title,
-                    value: "\(row.result.bandTitle) · \(row.result.score)/\(row.result.maxScore) · \(row.result.date.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted).locale(arabic)))",
-                    valueTint: row.result.level == .low ? JorahColor.success : (row.result.level == .elevated ? JorahColor.warning : JorahColor.alert)
-                )
-            }
-        }
-    }
-
-    private var appointmentsCard: some View {
-        ReportSection(title: "المواعيد الطبية", symbolName: "stethoscope", tint: JorahColor.appointment, forPrint: forPrint) {
-            if !report.recentAppointments.isEmpty {
-                Text("سابقة في الفترة")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(JorahColor.textSecondary)
-                ForEach(report.recentAppointments) { item in
-                    ReportRow(title: item.title, value: "\(item.detail) · \(item.time.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened).locale(arabic)))")
-                }
-            }
-            if !report.upcomingAppointments.isEmpty {
-                if !report.recentAppointments.isEmpty { FormDivider() }
-                Text("قادمة")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(JorahColor.textSecondary)
-                ForEach(report.upcomingAppointments) { item in
-                    ReportRow(title: item.title, value: "\(item.detail) · \(item.time.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened).locale(arabic)))")
-                }
-            }
-        }
-    }
-
     private var footer: some View {
-        Text("أُنشئ بتطبيق جرعة من بيانات سجّلها المريض؛ للمتابعة ولا يغني عن الفحص السريري.")
-            .font(.caption2)
-            .foregroundStyle(JorahColor.textSecondary)
-            .frame(maxWidth: .infinity, alignment: .center)
-            .padding(.top, 8)
+        HStack {
+            Text("البيانات مصدرها ما سجّله المريض والمرافق في تطبيق جرعة")
+            Spacer(minLength: 8)
+            Text("لا يغني هذا التقرير عن التقييم السريري")
+        }
+        .font(.caption2)
+        .foregroundStyle(ReportPalette.muted)
+        .padding(.top, 10)
+        .overlay(alignment: .top) { Rectangle().fill(ReportPalette.border).frame(height: 1) }
     }
 
     private func adherenceTint(_ percent: Int, due: Int) -> Color {
-        guard due > 0 else { return JorahColor.textSecondary }
-        if percent >= 85 { return JorahColor.success }
-        if percent >= 70 { return JorahColor.warning }
-        return JorahColor.alert
+        guard due > 0 else { return ReportPalette.muted }
+        if percent >= 85 { return ReportPalette.accent }
+        if percent >= 70 { return ReportPalette.barAmber }
+        return ReportPalette.red
     }
 }
 
 // MARK: - عناصر التقرير
 
-private struct ReportSection<Content: View>: View {
-    let title: String
-    let symbolName: String
-    let tint: Color
-    let forPrint: Bool
+/// بطاقة بيضاء بإطار رفيع وزوايا 12 نقطة، الحاوية الأساسية في التقرير.
+private struct ReportCard<Content: View>: View {
     @ViewBuilder let content: Content
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
+        VStack(alignment: .leading, spacing: 12) {
+            content
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(ReportPalette.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(ReportPalette.border, lineWidth: 1))
+    }
+}
+
+private struct ReportHeading: View {
+    let title: String
+    var symbolName: String? = nil
+    var tint: Color = ReportPalette.accent
+
+    var body: some View {
+        HStack(spacing: 10) {
+            if let symbolName {
                 Image(systemName: symbolName)
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(tint)
-                    .frame(width: 28, height: 28)
-                    .background(tint.opacity(0.14), in: Circle())
-                Text(title)
-                    .font(.headline)
-                    .foregroundStyle(JorahColor.textPrimary)
             }
-            VStack(alignment: .leading, spacing: 0) {
-                content
-            }
-        }
-        .padding(JorahMetrics.cardPadding)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .reportCard(forPrint: forPrint)
-    }
-}
-
-private struct ReportRow: View {
-    let title: String
-    let value: String
-    var valueTint: Color = JorahColor.textPrimary
-
-    var body: some View {
-        HStack(alignment: .top, spacing: 10) {
             Text(title)
-                .font(.subheadline)
-                .foregroundStyle(JorahColor.textSecondary)
-                .frame(minWidth: 96, alignment: .leading)
-            Text(value)
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(valueTint)
-                .multilineTextAlignment(.leading)
-                .fixedSize(horizontal: false, vertical: true)
+                .font(.subheadline.weight(.bold))
+                .foregroundStyle(ReportPalette.ink)
             Spacer(minLength: 0)
         }
-        .padding(.vertical, 5)
     }
 }
 
-private struct StatPill: View {
+private struct FieldValue: View {
+    let label: String
+    let value: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(label)
+                .font(.caption)
+                .foregroundStyle(ReportPalette.muted)
+            Text(value)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(ReportPalette.ink)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+private struct ReportChip: View {
+    let text: String
+    let background: Color
+    let foreground: Color
+    var border: Color? = nil
+
+    var body: some View {
+        Text(text)
+            .font(.caption.weight(.medium))
+            .foregroundStyle(foreground)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 3)
+            .background(background, in: Capsule())
+            .overlay(Capsule().strokeBorder(border ?? .clear, lineWidth: 1))
+    }
+}
+
+/// بطاقة مؤشر: عنوان صغير، رقم كبير، شريط تقدم اختياري، وسطر توضيحي.
+private struct StatTile: View {
+    let title: String
+    let value: String
+    let valueColor: Color
+    var valueFont: Font = .system(size: 30, weight: .bold, design: .rounded)
+    var progress: Double? = nil
+    var progressColor: Color = ReportPalette.accent
+    let footnote: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title)
+                .font(.caption)
+                .foregroundStyle(ReportPalette.muted)
+            Text(value)
+                .font(valueFont)
+                .monospacedDigit()
+                .foregroundStyle(valueColor)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+            if let progress {
+                ProgressBar(fraction: progress, tint: progressColor)
+            }
+            Text(footnote)
+                .font(.caption)
+                .foregroundStyle(ReportPalette.muted)
+                .lineLimit(2)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 14)
+        .frame(maxHeight: .infinity, alignment: .top)
+        .background(ReportPalette.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(ReportPalette.border, lineWidth: 1))
+    }
+}
+
+/// بطاقة قياس: عنوان مع شارة حالة، قيمة بوحدتها، وسطر تفصيلي.
+private struct MetricTile: View {
+    let title: String
+    let badge: String
+    let badgeOK: Bool
+    let value: String
+    let unit: String
+    let detail: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .top) {
+                Text(title)
+                    .font(.caption)
+                    .foregroundStyle(ReportPalette.muted)
+                Spacer(minLength: 4)
+                ReportBadge(text: badge, style: badgeOK ? .ok : .warning)
+            }
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                Text(value)
+                    .font(.system(size: 24, weight: .bold, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(ReportPalette.ink)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                Text(unit)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(ReportPalette.muted)
+            }
+            Text(detail)
+                .font(.caption)
+                .foregroundStyle(ReportPalette.muted)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .frame(maxHeight: .infinity, alignment: .top)
+        .background(ReportPalette.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(ReportPalette.border, lineWidth: 1))
+    }
+}
+
+private struct ProgressBar: View {
+    let fraction: Double
+    let tint: Color
+
+    var body: some View {
+        GeometryReader { proxy in
+            ZStack(alignment: .leading) {
+                Capsule().fill(ReportPalette.hairline)
+                Capsule().fill(tint).frame(width: proxy.size.width * min(max(fraction, 0), 1))
+            }
+        }
+        .frame(height: 6)
+    }
+}
+
+private struct PriorityBadge: View {
+    let priority: DoctorReport.Highlight.Priority
+
+    var body: some View {
+        Text(priority == .high ? "أولوية عالية" : "متابعة")
+            .font(.caption.weight(.bold))
+            .foregroundStyle(priority == .high ? Color.white : ReportPalette.amberFillText)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 2)
+            .background(priority == .high ? ReportPalette.red : ReportPalette.amberFill, in: Capsule())
+            .fixedSize()
+    }
+}
+
+private struct ReportBadge: View {
+    enum Style { case ok, warning, alert, neutral }
+    let text: String
+    let style: Style
+
+    var body: some View {
+        Text(text)
+            .font(.caption2.weight(.bold))
+            .foregroundStyle(foreground)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 1)
+            .background(background, in: Capsule())
+            .fixedSize()
+    }
+
+    private var foreground: Color {
+        switch style {
+        case .ok: ReportPalette.accentText
+        case .warning: ReportPalette.amber
+        case .alert: ReportPalette.redChipText
+        case .neutral: ReportPalette.inkSoft
+        }
+    }
+
+    private var background: Color {
+        switch style {
+        case .ok: ReportPalette.accentSoft
+        case .warning: ReportPalette.amberSoft
+        case .alert: ReportPalette.redSoft
+        case .neutral: ReportPalette.surfaceMuted
+        }
+    }
+}
+
+private struct CountLabel: View {
     let title: String
     let value: Int
     let tint: Color
 
     var body: some View {
-        VStack(spacing: 2) {
+        HStack(spacing: 3) {
+            Text(title)
+                .font(.caption)
+                .foregroundStyle(ReportPalette.muted)
             Text("\(value)")
-                .font(.headline)
+                .font(.footnote.weight(.bold))
                 .monospacedDigit()
                 .foregroundStyle(tint)
-            Text(title)
-                .font(.caption2)
-                .foregroundStyle(JorahColor.textSecondary)
         }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 8)
-        .background(tint.opacity(0.1), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 }
 
-/// أعمدة الالتزام أسبوعاً بأسبوع.
-private struct WeeklyBars: View {
-    let percents: [Int?]
+private struct LegendDot: View {
+    let color: Color
+    let text: String
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("أسبوعاً بأسبوع")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(JorahColor.textSecondary)
-            HStack(alignment: .bottom, spacing: 8) {
-                ForEach(Array(percents.enumerated()), id: \.offset) { index, percent in
-                    VStack(spacing: 4) {
-                        Text(percent.map { "\($0)٪" } ?? "—")
-                            .font(.caption2.weight(.bold))
-                            .monospacedDigit()
-                            .foregroundStyle(JorahColor.textPrimary)
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .fill(color(for: percent))
-                            .frame(height: max(6, CGFloat(percent ?? 0) * 0.5))
-                        Text("أ\(index + 1)")
-                            .font(.caption2)
-                            .foregroundStyle(JorahColor.textSecondary)
-                    }
-                    .frame(maxWidth: .infinity)
-                }
-            }
-            .frame(height: 80, alignment: .bottom)
+        HStack(spacing: 5) {
+            RoundedRectangle(cornerRadius: 3, style: .continuous).fill(color).frame(width: 12, height: 12)
+            Text(text)
+                .font(.caption)
+                .foregroundStyle(ReportPalette.inkSoft)
         }
-    }
-
-    private func color(for percent: Int?) -> Color {
-        guard let percent else { return Color.primary.opacity(0.08) }
-        if percent >= 85 { return JorahColor.success }
-        if percent >= 70 { return JorahColor.warning }
-        return JorahColor.alert
     }
 }
 
+/// خلية يوم في خريطة الالتزام: رقم اليوم، وعدد الفوات إن وُجد.
+private struct DayCellView: View {
+    let cell: DoctorReport.DayCell
+
+    private var fill: Color {
+        if cell.due == 0 { return ReportPalette.surfaceMuted }
+        if cell.missed == 0 { return ReportPalette.accent }
+        if cell.missed <= 2 { return ReportPalette.amberFill }
+        return ReportPalette.red
+    }
+
+    private var foreground: Color {
+        if cell.due == 0 { return ReportPalette.muted }
+        if cell.missed == 0 || cell.missed >= 3 { return .white }
+        return ReportPalette.amberFillText
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Text("\(Calendar.current.component(.day, from: cell.day))")
+                .font(.footnote.weight(.semibold))
+            if cell.missed > 0 {
+                Text("−\(cell.missed)")
+                    .font(.caption2.weight(.bold))
+            }
+        }
+        .monospacedDigit()
+        .foregroundStyle(foreground)
+        .frame(maxWidth: .infinity)
+        .frame(height: 40)
+        .background(fill, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+        .accessibilityLabel(cell.due == 0 ? "لا جرعات" : (cell.missed == 0 ? "كل الجرعات أُخذت" : "\(cell.missed) جرعة فائتة"))
+    }
+}
+
+private struct DetailRow: View {
+    let title: String
+    var subtitle: String? = nil
+    let value: String
+    var valueTint: Color = ReportPalette.ink
+    var isLast: Bool = false
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 8) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title)
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(ReportPalette.ink)
+                if let subtitle {
+                    Text(subtitle)
+                        .font(.caption)
+                        .foregroundStyle(ReportPalette.muted)
+                }
+            }
+            Spacer(minLength: 8)
+            Text(value)
+                .font(.footnote.weight(.bold))
+                .monospacedDigit()
+                .foregroundStyle(valueTint)
+                .multilineTextAlignment(.trailing)
+        }
+        .padding(.vertical, 6)
+        .overlay(alignment: .bottom) {
+            if !isLast { Rectangle().fill(ReportPalette.hairline).frame(height: 1) }
+        }
+    }
+}
+
+private struct AppointmentRow: View {
+    let item: ReminderItem
+    let isUpcoming: Bool
+    let arabic: Locale
+
+    private var status: (text: String, style: ReportBadge.Style) {
+        if isUpcoming { return ("قادم", .neutral) }
+        switch item.status {
+        case .taken: return ("حضر", .ok)
+        case .skipped: return ("لم يحضر", .alert)
+        case .pending: return ("غير مؤكّد", .warning)
+        }
+    }
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 8) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(item.detail.isEmpty ? item.title : "\(item.title) · \(item.detail)")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(ReportPalette.ink)
+                    .lineLimit(2)
+                Text(item.time.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened).locale(arabic)))
+                    .font(.caption)
+                    .foregroundStyle(ReportPalette.muted)
+            }
+            Spacer(minLength: 8)
+            ReportBadge(text: status.text, style: status.style)
+        }
+        .padding(.vertical, 6)
+        .overlay(alignment: .bottom) { Rectangle().fill(ReportPalette.hairline).frame(height: 1) }
+    }
+}
+
+/// صف دواء: الاسم والمادة الفعالة، الجرعة والتوقيت، شريط الالتزام ونسبته، وعدّادا الفوات والتأخر.
 private struct MedicationReportRow: View {
     let medication: DoctorReport.MedicationRow
+
+    private var tint: Color {
+        if medication.adherencePercent >= 85 { return ReportPalette.accent }
+        if medication.adherencePercent >= 70 { return ReportPalette.barAmber }
+        return ReportPalette.red
+    }
+
+    private var scheduleText: String {
+        var parts = [medication.dosage, medication.scheduleSummary].filter { !$0.isEmpty && $0 != "—" }
+        if !medication.dailyTimes.isEmpty {
+            parts.append(medication.dailyTimes.map { $0.formatted(Date.FormatStyle(date: .omitted, time: .shortened).locale(Locale(identifier: "ar@numbers=latn"))) }.joined(separator: " و "))
+        }
+        if !medication.instruction.isEmpty && medication.instruction != "—" { parts.append(medication.instruction) }
+        return parts.joined(separator: " · ")
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text(medication.name)
-                    .font(.subheadline.weight(.bold))
-                    .foregroundStyle(JorahColor.textPrimary)
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(ReportPalette.ink)
                 if medication.isCritical {
-                    Text("حرج")
-                        .font(.caption2.weight(.bold))
-                        .foregroundStyle(JorahColor.alert)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(JorahColor.alert.opacity(0.14), in: Capsule())
+                    ReportChip(text: "حرج", background: ReportPalette.redSoft, foreground: ReportPalette.redChipText, border: ReportPalette.redChipBorder)
                 }
-                Spacer()
+                Spacer(minLength: 0)
                 if medication.due > 0 {
-                    Text("\(medication.adherencePercent)٪")
-                        .font(.subheadline.weight(.bold))
+                    Text("\(medication.adherencePercent)%")
+                        .font(.footnote.weight(.bold))
                         .monospacedDigit()
-                        .foregroundStyle(medication.adherencePercent >= 85 ? JorahColor.success : (medication.adherencePercent >= 70 ? JorahColor.warning : JorahColor.alert))
+                        .foregroundStyle(medication.adherencePercent >= 85 ? ReportPalette.ink : (medication.adherencePercent >= 70 ? ReportPalette.amber : ReportPalette.red))
                 }
             }
             if let ingredient = medication.ingredient {
                 Text(ingredient)
                     .font(.caption)
-                    .foregroundStyle(JorahColor.textSecondary)
+                    .foregroundStyle(ReportPalette.muted)
             }
-            Text([medication.dosage, medication.instruction, medication.scheduleSummary].filter { !$0.isEmpty && $0 != "—" }.joined(separator: " · "))
-                .font(.caption)
-                .foregroundStyle(JorahColor.textSecondary)
-                .fixedSize(horizontal: false, vertical: true)
-            if !medication.dailyTimes.isEmpty {
-                Text("الأوقات: " + medication.dailyTimes.map { $0.formatted(Date.FormatStyle(date: .omitted, time: .shortened).locale(Locale(identifier: "ar"))) }.joined(separator: "، "))
+            if !scheduleText.isEmpty {
+                Text(scheduleText)
                     .font(.caption)
-                    .foregroundStyle(JorahColor.textSecondary)
+                    .foregroundStyle(ReportPalette.inkSoft)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             if medication.due > 0 {
-                Text("أُخذت \(medication.taken) من \(medication.due) · تُخطّيت \(medication.skipped) · فائتة \(medication.missed)"
-                     + (medication.averageDelayMinutes > 0 ? " · متوسط التأخر \(medication.averageDelayMinutes) د" : "")
-                     + (medication.snoozes > 0 ? " · تأجيلات \(medication.snoozes)" : ""))
-                    .font(.caption)
-                    .foregroundStyle(JorahColor.textPrimary)
-                    .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 12) {
+                    ProgressBar(fraction: Double(medication.adherencePercent) / 100, tint: tint)
+                    CountLabel(title: "فائتة", value: medication.missed + medication.skipped, tint: medication.missed + medication.skipped > 0 ? ReportPalette.red : ReportPalette.ink)
+                    CountLabel(title: "متأخرة", value: medication.late, tint: ReportPalette.ink)
+                }
+                let extras = [
+                    medication.averageDelayMinutes > 0 ? "متوسط التأخر \(medication.averageDelayMinutes) د" : nil,
+                    medication.snoozes > 0 ? "تأجيلات \(medication.snoozes)" : nil,
+                ].compactMap { $0 }
+                if !extras.isEmpty {
+                    Text(extras.joined(separator: " · "))
+                        .font(.caption2)
+                        .foregroundStyle(ReportPalette.muted)
+                }
             } else {
                 Text("لا جرعات مستحقة في الفترة.")
                     .font(.caption)
-                    .foregroundStyle(JorahColor.textSecondary)
+                    .foregroundStyle(ReportPalette.muted)
             }
             if !medication.negativeFeelings.isEmpty {
                 Text("بعد الجرعة: " + medication.negativeFeelings.map { "\($0.feeling.title) ×\($0.count)" }.joined(separator: "، "))
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(JorahColor.warning)
+                    .foregroundStyle(ReportPalette.amber)
                     .fixedSize(horizontal: false, vertical: true)
             }
             if let end = medication.courseEndDate {
-                Text("كورس ينتهي \(end.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted).locale(Locale(identifier: "ar"))))")
+                Text("كورس ينتهي \(end.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted).locale(Locale(identifier: "ar@numbers=latn"))))")
                     .font(.caption2)
-                    .foregroundStyle(JorahColor.textSecondary)
+                    .foregroundStyle(ReportPalette.muted)
             }
         }
-        .padding(.vertical, 6)
+        .padding(.vertical, 9)
     }
 }
 
-private extension View {
-    /// بطاقة زجاجية في الشاشة، أو إطار رمادي بسيط عند الطباعة.
-    @ViewBuilder
-    func reportCard(forPrint: Bool) -> some View {
-        if forPrint {
-            self
-                .background(Color.white, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color(hex: 0xE2E8F0), lineWidth: 1))
-        } else {
-            glassCard()
+/// نقاط مقترحة للمراجعة مع مربعات تأشير يستخدمها الطبيب أثناء الموعد (لا تُحفظ).
+private struct ReviewPointsCard: View {
+    let points: [String]
+    let forPrint: Bool
+
+    @State private var checked: Set<Int> = []
+
+    var body: some View {
+        ReportCard {
+            ReportHeading(title: "نقاط مقترحة للمراجعة")
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(Array(points.enumerated()), id: \.offset) { index, point in
+                    let isChecked = checked.contains(index)
+                    Button {
+                        if isChecked { checked.remove(index) } else { checked.insert(index) }
+                    } label: {
+                        HStack(alignment: .top, spacing: 10) {
+                            RoundedRectangle(cornerRadius: 3, style: .continuous)
+                                .strokeBorder(isChecked ? ReportPalette.accent : ReportPalette.muted, lineWidth: 1.5)
+                                .background(RoundedRectangle(cornerRadius: 3, style: .continuous).fill(isChecked ? ReportPalette.accent : .clear))
+                                .overlay {
+                                    if isChecked {
+                                        Image(systemName: "checkmark")
+                                            .font(.system(size: 10, weight: .bold))
+                                            .foregroundStyle(.white)
+                                    }
+                                }
+                                .frame(width: 16, height: 16)
+                                .padding(.top, 2)
+                            Text(point)
+                                .font(.footnote)
+                                .foregroundStyle(ReportPalette.ink)
+                                .lineSpacing(2)
+                                .multilineTextAlignment(.leading)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Spacer(minLength: 0)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(forPrint)
+                    .accessibilityAddTraits(isChecked ? .isSelected : [])
+                }
+            }
+            Text("هذه النقاط مولّدة آلياً من بيانات التطبيق لتسهيل المراجعة، والقرار العلاجي للطبيب المعالج.")
+                .font(.caption)
+                .foregroundStyle(ReportPalette.muted)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
+/// شبكة ثابتة الأعمدة من صفوف HStack (لا تعتمد على الحاويات الكسولة كي تُرسم كاملة في ملف PDF).
+private struct ColumnGrid<Item, ID: Hashable, Cell: View>: View {
+    let items: [Item]
+    let id: KeyPath<Item, ID>
+    let columns: Int
+    let spacing: CGFloat
+    @ViewBuilder let cell: (Item) -> Cell
+
+    var body: some View {
+        VStack(spacing: spacing) {
+            ForEach(Array(stride(from: 0, to: items.count, by: columns)), id: \.self) { start in
+                HStack(alignment: .top, spacing: spacing) {
+                    ForEach(Array(items[start..<min(start + columns, items.count)]), id: id) { item in
+                        cell(item)
+                    }
+                    ForEach(0..<max(0, start + columns - items.count), id: \.self) { _ in
+                        Color.clear.frame(maxWidth: .infinity).frame(height: 0)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// صف يلتفّ عناصره على أسطر جديدة عند الحاجة (للشرائح).
+private struct FlowRow: Layout {
+    var spacing: CGFloat = 8
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width ?? .infinity
+        var x: CGFloat = 0
+        var y: CGFloat = 0
+        var rowHeight: CGFloat = 0
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if x + size.width > width, x > 0 {
+                x = 0
+                y += rowHeight + spacing
+                rowHeight = 0
+            }
+            x += size.width + spacing
+            rowHeight = max(rowHeight, size.height)
+        }
+        return CGSize(width: width == .infinity ? x : width, height: y + rowHeight)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x: CGFloat = 0
+        var y: CGFloat = 0
+        var rowHeight: CGFloat = 0
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if x + size.width > bounds.width, x > 0 {
+                x = 0
+                y += rowHeight + spacing
+                rowHeight = 0
+            }
+            subview.place(at: CGPoint(x: bounds.minX + x, y: bounds.minY + y + (rowHeight > 0 ? (rowHeight - size.height) / 2 : 0)), anchor: .topLeading, proposal: ProposedViewSize(size))
+            x += size.width + spacing
+            rowHeight = max(rowHeight, size.height)
         }
     }
 }
