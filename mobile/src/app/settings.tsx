@@ -8,7 +8,9 @@ import { Alert, Image, Linking, Platform, Pressable, ScrollView, Share, View } f
 import { CenteredModal, confirm, FormRow, LinkRow, ProfileAvatar, SettingToggle } from '@/components/profile/ProfileForms';
 import { ScreenHeader } from '@/components/ScreenHeader';
 import { Card, CardHeader, Divider, Field, Ionicons, PrimaryButton, T, type IconName } from '@/components/ui';
+import { DELETE_CONFIRMATION_WORD, deleteAccount, deletionErrorMessage, usesPasswordProvider } from '@/lib/accountDeletion';
 import { useAppLock } from '@/lib/appLock';
+import { auth as firebaseAuth, isFirebaseConfigured } from '@/lib/firebase';
 import { HYDRATION_INTERVAL_OPTIONS, hydrationReminderMinutes, hydrationTipOfTheDay, syncHydrationReminders } from '@/lib/hydration';
 import { availableProviders, getMapsPreference, preferenceTitles, setMapsPreference, type MapsPreference } from '@/lib/maps';
 import { appearanceTitles, minutesLabel, normalizeSnapshot, standardRoutine, toArabicDigits, toneTitles, type AppAppearance, type NotificationTone } from '@/lib/model';
@@ -33,6 +35,7 @@ export default function SettingsScreen() {
   const [pickingTone, setPickingTone] = useState(false);
   const [showingAbout, setShowingAbout] = useState(false);
   const [showingWhatsNew, setShowingWhatsNew] = useState(false);
+  const [deletingAccount, setDeletingAccount] = useState(false);
   const [mapsPreference, setMapsPref] = useState<MapsPreference>(getMapsPreference());
   const alzheimer = Boolean(profile?.isAlzheimerModeEnabled);
   const routine = profile?.routine ?? standardRoutine;
@@ -269,6 +272,25 @@ export default function SettingsScreen() {
               <PrimaryButton title="استعادة نسخة" icon="download-outline" tint={colors.primary} height={44} style={{ flex: 1 }} onPress={importBackup} />
             </View>
           </View>
+          {account && !account.isGuest && (
+            <>
+              <Divider />
+              <Pressable accessibilityRole="button" onPress={() => setDeletingAccount(true)} style={({ pressed }) => ({ opacity: pressed ? 0.7 : 1 })}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: metrics.minTouch }}>
+                  <Ionicons name="person-remove-outline" size={20} color={colors.alert} style={{ width: 24, textAlign: 'center' }} />
+                  <View style={{ flex: 1, gap: 2 }}>
+                    <T size={15} weight="semibold" color={colors.alert}>
+                      حذف الحساب
+                    </T>
+                    <T size={12} color={colors.textSecondary}>
+                      يحذف حسابك وكل بياناتك السحابية نهائياً
+                    </T>
+                  </View>
+                  <Ionicons name="chevron-back" size={16} color={colors.textSecondary} />
+                </View>
+              </Pressable>
+            </>
+          )}
         </Card>
 
         <Card>
@@ -329,6 +351,16 @@ export default function SettingsScreen() {
         </View>
       </CenteredModal>
 
+      <DeleteAccountModal
+        visible={deletingAccount}
+        onDismiss={() => setDeletingAccount(false)}
+        onDeleted={async () => {
+          setDeletingAccount(false);
+          await signOut();
+          inform('تم حذف حسابك وكل بياناتك. نأسف لرحيلك، ويمكنك إنشاء حساب جديد في أي وقت.');
+        }}
+      />
+
       <CenteredModal visible={showingAbout} title="حول جرعة" onDismiss={() => setShowingAbout(false)}>
         <View style={{ alignItems: 'center', gap: 14 }}>
           <Image source={require('../../assets/icon.png')} style={{ width: 72, height: 72, borderRadius: 18 }} accessibilityIgnoresInvertColors />
@@ -374,5 +406,85 @@ export default function SettingsScreen() {
         <PrimaryButton title="رائع" icon="checkmark" tint={colors.primary} height={50} onPress={() => setShowingWhatsNew(false)} />
       </CenteredModal>
     </View>
+  );
+}
+
+/** نافذة تأكيد حذف الحساب (DeleteAccountWindow في iOS): شرح ما سيُحذف، كتابة كلمة «حذف»، وكلمة المرور لحسابات البريد. */
+function DeleteAccountModal({ visible, onDismiss, onDeleted }: { visible: boolean; onDismiss: () => void; onDeleted: () => Promise<void> }) {
+  const colors = useColors();
+  const [typedWord, setTypedWord] = useState('');
+  const [password, setPassword] = useState('');
+  const [deleting, setDeleting] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  const needsPassword = usesPasswordProvider(firebaseAuth?.currentUser);
+  const cloudAvailable = isFirebaseConfigured && Boolean(firebaseAuth?.currentUser);
+  const canDelete = typedWord.trim() === DELETE_CONFIRMATION_WORD && (!needsPassword || password.length > 0) && !deleting && cloudAvailable;
+
+  // تُفرَّغ الحقول عند الإغلاق حتى لا يبقى تأكيد سابق أو كلمة مرور في الذاكرة.
+  const dismiss = () => {
+    if (deleting) return;
+    setTypedWord('');
+    setPassword('');
+    setErrorMessage(null);
+    onDismiss();
+  };
+
+  const performDeletion = async () => {
+    setDeleting(true);
+    setErrorMessage(null);
+    try {
+      await deleteAccount(needsPassword ? password : null);
+      await onDeleted();
+    } catch (error) {
+      setErrorMessage(deletionErrorMessage(error));
+      setDeleting(false);
+    }
+  };
+
+  const bullets = ['أدويتك وتذكيراتك ومواعيدك وملفك الطبي من السحاب', 'موقعك وتنبيهاتك وسجل الرعاية المشترك', 'ربطك مع شركاء الرعاية وربطهم بك', 'حساب الدخول نفسه؛ يمكنك إنشاء حساب جديد لاحقاً'];
+
+  return (
+    <CenteredModal visible={visible} title="حذف الحساب" onDismiss={dismiss}>
+      <View style={{ gap: 14 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          <Ionicons name="warning" size={18} color={colors.alert} />
+          <T size={14} weight="semibold" color={colors.alert} style={{ flex: 1 }}>
+            هذا الإجراء نهائي ولا يمكن التراجع عنه.
+          </T>
+        </View>
+        <View style={{ gap: 6 }}>
+          {bullets.map((text) => (
+            <View key={text} style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 8 }}>
+              <Ionicons name="remove-circle" size={14} color={colors.alert} style={{ marginTop: 3 }} />
+              <T size={14} style={{ flex: 1 }}>
+                {text}
+              </T>
+            </View>
+          ))}
+        </View>
+        <T size={13} color={colors.textSecondary}>
+          النسخ على هذا الجهاز تُمسح أيضاً. ملفات التصدير التي حفظتها بنفسك تبقى تحت سيطرتك.
+        </T>
+        {!cloudAvailable && (
+          <T size={13} weight="semibold" color={colors.warning}>
+            لا توجد جلسة سحابية لهذا الحساب. سجّل الدخول مجدداً ثم عد إلى هنا.
+          </T>
+        )}
+        <View style={{ gap: 8 }}>
+          <T size={13} weight="semibold" color={colors.textSecondary}>
+            {`اكتب «${DELETE_CONFIRMATION_WORD}» للتأكيد`}
+          </T>
+          <Field icon="create-outline" placeholder={DELETE_CONFIRMATION_WORD} value={typedWord} onChangeText={setTypedWord} autoCapitalize="none" autoCorrect={false} editable={!deleting} />
+          {needsPassword && <Field icon="lock-closed-outline" placeholder="كلمة المرور لتأكيد هويتك" value={password} onChangeText={setPassword} secureTextEntry autoCapitalize="none" autoCorrect={false} textContentType="password" editable={!deleting} />}
+        </View>
+        {errorMessage && (
+          <T size={13} weight="semibold" color={colors.alert}>
+            {errorMessage}
+          </T>
+        )}
+        <PrimaryButton title={deleting ? 'جارٍ حذف الحساب…' : 'حذف الحساب نهائياً'} icon="trash" tint={colors.alert} disabled={!canDelete} loading={deleting} onPress={performDeletion} />
+      </View>
+    </CenteredModal>
   );
 }

@@ -657,6 +657,9 @@ service cloud.firestore {
 
     match /users/{uid} {
       // The user document itself is never written or read directly.
+      // Account deletion (Settings → Privacy → «حذف الحساب», both apps) relies on the owner being able to
+      // list and delete every subcollection below, and on a follower being able to delete their own
+      // followers/{uid} and companions/{uid} documents under the patient they follow.
       allow read, write: if false;
 
       // Private health data: owner only.
