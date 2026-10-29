@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="ar" dir="rtl"><head><meta charset="utf-8">
+<title>جرعة — شاشات التطبيق</title>
+<style>
+@page { size: A4; margin: 14mm 14mm 16mm 14mm; }
+:root { --navy:#0E3A5A; --green:#2D8A6B; --ivory:#F7F9FA; --ink:#1B2730; --muted:#5B6B78; }
+* { box-sizing:border-box; }
+body { font-family:"Cairo","IBM Plex Sans Arabic",sans-serif; color:var(--ink); font-size:11pt; line-height:1.7; margin:0; }
+h1,h2,h3 { color:var(--navy); margin:0; line-height:1.4; }
+.cover { height:255mm; display:flex; flex-direction:column; justify-content:center; align-items:center; text-align:center; background:linear-gradient(160deg,var(--navy),#163F62 60%,var(--green)); color:#fff; border-radius:22px; padding:40px; page-break-after:always; }
+.cover h1 { color:#fff; font-size:30pt; } .cover h2 { color:#fff; font-size:16pt; font-weight:500; margin-top:8px; }
+.cover .logo { width:110px;height:110px;border-radius:30px;background:rgba(255,255,255,.14);display:flex;align-items:center;justify-content:center;font-size:52pt;margin-bottom:24px; }
+.cover .meta { margin-top:40px; font-size:10.5pt; opacity:.85; max-width:520px; }
+.intro { page-break-after:always; }
+.intro h2 { font-size:18pt; border-right:6px solid var(--green); padding-right:12px; margin-bottom:10px; }
+.intro p { text-align:justify; }
+.toc { columns:2; column-gap:24px; font-size:10.5pt; }
+.toc div { break-inside:avoid; padding:3px 0; border-bottom:1px dotted #D6DEE5; }
+.toc span { color:var(--green); font-weight:700; margin-left:8px; }
+.grid { display:grid; grid-template-columns:1fr 1fr; gap:14px 18px; }
+.shot { break-inside:avoid; page-break-inside:avoid; background:var(--ivory); border:1px solid #E2E8F0; border-radius:16px; padding:12px; display:flex; flex-direction:column; height:128mm; }
+.img { flex:1; display:flex; align-items:center; justify-content:center; min-height:0; }
+.img img { max-height:88mm; max-width:100%; border-radius:14px; border:1px solid #D6DEE5; box-shadow:0 4px 14px rgba(14,58,90,.12); }
+.txt { margin-top:8px; }
+.num { display:inline-block; background:var(--green); color:#fff; border-radius:999px; padding:0 10px; font-size:9pt; margin-left:6px; }
+.shot h3 { display:inline; font-size:12pt; }
+.shot p { margin:4px 0 0; font-size:9.6pt; line-height:1.55; color:#34444F; text-align:right; }
+.footer { color:var(--muted); font-size:9pt; text-align:center; margin-top:10px; }
+</style></head><body>
+<section class="cover">
+  <div class="logo">📱</div>
+  <h1>جرعة | Jor'ah</h1>
+  <h2>دليل شاشات التطبيق</h2>
+  <div class="meta">لقطات حقيقية من تطبيق iOS على iPhone 18 Pro (محاكي Xcode) مع شرح لكل شاشة ووظائفها · ١٨ شاشة · أكتوبر 2026</div>
+</section>
+<section class="intro">
+  <h2>عن هذا الدليل</h2>
+  <p>يعرض هذا الملف الشاشات الرئيسية لتطبيق «جرعة» كما تظهر فعلياً في النسخة الحالية، مرتبة حسب تدفق الاستخدام: من الشاشة الرئيسية والتنقل السفلي (الرئيسية، التقويم، الأدوية، ملفي)، إلى أقسام الملف الشخصي والرعاية والصحة، ثم شاشات الإضافة والتفاصيل. نسخة أندرويد تطابق هذه الشاشات في الخصائص والتصميم وتعمل على الحساب نفسه.</p>
+  <p>كل بطاقة تحمل رقم الشاشة واسمها وشرحاً موجزاً لما تقدمه للمستفيد. اللقطات التُقطت ببيانات حساب المالك التجريبية.</p>
+  <h2 style="margin-top:18px">فهرس الشاشات</h2>
+  <div class="toc"><div><span>01</span>الشاشة الرئيسية — المتابعة اليومية</div><div><span>02</span>الأدوية</div><div><span>03</span>التقويم الشهري</div><div><span>04</span>ملفي</div><div><span>05</span>شركاء الرعاية</div><div><span>06</span>ملفي الطبي</div><div><span>07</span>بطاقة التعريف الطبية</div><div><span>08</span>تقرير الطبيب</div><div><span>09</span>صحتي وApple Watch</div><div><span>10</span>التقييمات الصحية</div><div><span>11</span>مساعد الرعاية الذكي</div><div><span>12</span>الإعدادات</div><div><span>13</span>موقعي الآن</div><div><span>14</span>التنبيهات والإشعارات</div><div><span>15</span>تفاصيل الموعد</div><div><span>16</span>قائمة الإضافة (+)</div><div><span>17</span>جدولة دواء — الخطوة ١</div><div><span>18</span>إضافة موعد</div></div>
+</section>
+<div class="grid">
+<div class="shot">
+  <div class="img"><img src="screens/01-home.png" alt=""></div>
+  <div class="txt"><div class="num">01</div><h3>الشاشة الرئيسية — المتابعة اليومية</h3><p>الترحيب بالاسم والتاريخ الهجري والميلادي، حلقة تقدم الجرعات، شريط الأسبوع، بطاقة الوضع المبسّط لكبار السن، الحملات التوعوية، بطاقة شرب الماء، وأدوية اليوم. الجرس للتنبيهات والأيقونة اليسرى للملف.</p></div>
+</div>
+
+<div class="shot">
+  <div class="img"><img src="screens/02-medications.png" alt=""></div>
+  <div class="txt"><div class="num">02</div><h3>الأدوية</h3><p>ملخص الأدوية النشطة والمخزون، لصق رسائل «وصفتي» للتعرف التلقائي على الأدوية، استيراد وصفة من نص أو صورة شاشة، وقائمة الأدوية مع حالة فارغة توجّه المستخدم إلى زر (+).</p></div>
+</div>
+
+<div class="shot">
+  <div class="img"><img src="screens/03-calendar.png" alt=""></div>
+  <div class="txt"><div class="num">03</div><h3>التقويم الشهري</h3><p>شبكة شهرية بالتاريخين الهجري والميلادي، نقاط لونية للأيام التي فيها أدوية أو مواعيد، فلتر (الكل / الأدوية / المواعيد)، بطاقة الالتزام الشهري، وجدول اليوم المختار.</p></div>
+</div>
+
+<div class="shot">
+  <div class="img"><img src="screens/04-profile.png" alt=""></div>
+  <div class="txt"><div class="num">04</div><h3>ملفي</h3><p>بطاقة المستخدم مع استعراض البيانات وتعديلها، ثم قائمة الأقسام: شركاء الرعاية، موقعي الآن، ملفي الطبي، بطاقة التعريف الطبية، تقرير الطبيب، صحتي وApple Watch، التقييمات الصحية، مساعد الرعاية الذكي، والإعدادات.</p></div>
+</div>
+
+<div class="shot">
+  <div class="img"><img src="screens/05-caregivers.png" alt=""></div>
+  <div class="txt"><div class="num">05</div><h3>شركاء الرعاية</h3><p>دعوة قريب برمز QR أو رابط صالح لعشر دقائق، مشاركة الموقع تلقائياً مع الشركاء وعند الخروج من النطاق الآمن، والانضمام كمقدم رعاية لمتابعة مريض برمز الربط.</p></div>
+</div>
+
+<div class="shot">
+  <div class="img"><img src="screens/06-medical-profile.png" alt=""></div>
+  <div class="txt"><div class="num">06</div><h3>ملفي الطبي</h3><p>الاسم وتاريخ الميلاد وفصيلة الدم، الحالات المزمنة كشرائح ملونة، الملاحظات الصحية، أرقام الملفات الطبية في المستشفيات، والأرقام الهامة (الطبيب المعالج).</p></div>
+</div>
+
+<div class="shot">
+  <div class="img"><img src="screens/07-medical-id.png" alt=""></div>
+  <div class="txt"><div class="num">07</div><h3>بطاقة التعريف الطبية</h3><p>بطاقة جاهزة للطباعة والمشاركة: فصيلة الدم، الأمراض المزمنة، جهة اتصال الطوارئ، ورمز QR يُقرأ بأي كاميرا لعرض بيانات الطوارئ. مع إرشاد لنقلها إلى الهوية الطبية في تطبيق صحتي.</p></div>
+</div>
+
+<div class="shot">
+  <div class="img"><img src="screens/08-doctor-report.png" alt=""></div>
+  <div class="txt"><div class="num">08</div><h3>تقرير الطبيب</h3><p>اختيار الفترة (أسبوعان / شهر / ٣ أشهر)، بيانات المريض، نسبة الالتزام بالدواء مع عدد الجرعات المأخوذة والمتخطاة والفائتة، رسم أسبوعي، وزر إنشاء ملف PDF للطبيب.</p></div>
+</div>
+
+<div class="shot">
+  <div class="img"><img src="screens/09-health.png" alt=""></div>
+  <div class="txt"><div class="num">09</div><h3>صحتي وApple Watch</h3><p>طلب إذن القراءة من تطبيق صحتي (نبض، أكسجين، تخطيط، ضغط، سكر، نوم، انتباه ذهني)، وتسجيل قياس يدوي لضغط الدم أو السكر أو الوزن مع ملاحظة.</p></div>
+</div>
+
+<div class="shot">
+  <div class="img"><img src="screens/10-assessments.png" alt=""></div>
+  <div class="txt"><div class="num">10</div><h3>التقييمات الصحية</h3><p>اختبارات قصيرة بنقاط منقولة من أدوات وزارة الصحة، مثل اختبار خطر الإصابة بمرحلة ما قبل السكري (٧ أسئلة، نحو دقيقتين، من ١١ نقطة).</p></div>
+</div>
+
+<div class="shot">
+  <div class="img"><img src="screens/11-insights.png" alt=""></div>
+  <div class="txt"><div class="num">11</div><h3>مساعد الرعاية الذكي</h3><p>تحليل آخر ١٤ يوماً، مقارنة الالتزام بين هذا الأسبوع والماضي، الأنماط المكتشفة (تأخر متكرر أو خروج غير معتاد)، ونصائح اليوم لمقدم الرعاية حسب فترة اليوم.</p></div>
+</div>
+
+<div class="shot">
+  <div class="img"><img src="screens/12-settings.png" alt=""></div>
+  <div class="txt"><div class="num">12</div><h3>الإعدادات</h3><p>حالة الحساب والمزامنة، مفاتيح إشعارات الأدوية والمواعيد وإعادة التعبئة والتنبيهات الحساسة للوقت ومساعد الرعاية ومناسبات التوعية، صوت التنبيهات، وتذكيرات شرب الماء بفاصل قابل للاختيار.</p></div>
+</div>
+
+<div class="shot">
+  <div class="img"><img src="screens/13-location.png" alt=""></div>
+  <div class="txt"><div class="num">13</div><h3>موقعي الآن</h3><p>خريطة Apple بموقع المريض الحالي، الإحداثيات والدقة وآخر تحديد، رسالة واضحة عند تعذر التحديد، وأزرار تحديث الموقع والتمركز على الخريطة.</p></div>
+</div>
+
+<div class="shot">
+  <div class="img"><img src="screens/14-alerts.png" alt=""></div>
+  <div class="txt"><div class="num">14</div><h3>التنبيهات والإشعارات</h3><p>بطاقة طمأنة «أنت على المسار الصحيح» حين لا توجد تنبيهات عاجلة، ثم مواعيد الأسبوع القادم مع وقت كل موعد وتنبيهه المسبق.</p></div>
+</div>
+
+<div class="shot">
+  <div class="img"><img src="screens/15-appointment.png" alt=""></div>
+  <div class="txt"><div class="num">15</div><h3>تفاصيل الموعد</h3><p>نوع الموعد والطبيب والتاريخ والوقت والعد التنازلي، موقع المستشفى مع زر بدء التوجيه (خرائط Apple أو Google)، التعليمات ورمز الموعد، التنبيه المسبق، وشريط إجراءات: تعديل، تنبيه، مشاركة، إلغاء.</p></div>
+</div>
+
+<div class="shot">
+  <div class="img"><img src="screens/16-add-sheet.png" alt=""></div>
+  <div class="txt"><div class="num">16</div><h3>قائمة الإضافة (+)</h3><p>نافذة اختيار نوع التذكير الجديد: دواء / جرعة أو موعد عيادة / طبيب، مع اختصار لتفعيل الوضع المبسّط.</p></div>
+</div>
+
+<div class="shot">
+  <div class="img"><img src="screens/17-add-medication.png" alt=""></div>
+  <div class="txt"><div class="num">17</div><h3>جدولة دواء — الخطوة ١</h3><p>مسار من خمس خطوات بمؤشر تقدم: هوية الدواء بالكتابة أو تصوير العبوة أو الإملاء الصوتي، مع التركيز الاختياري. التعرف التلقائي على المادة الفعالة والفئة.</p></div>
+</div>
+
+<div class="shot">
+  <div class="img"><img src="screens/18-add-appointment.png" alt=""></div>
+  <div class="txt"><div class="num">18</div><h3>إضافة موعد</h3><p>لصق رسالة «موعدي» من وزارة الصحة لتعبئة الحقول تلقائياً، أو الإدخال اليدوي: نوع الموعد، الطبيب والتخصص، ربط رقم الملف الطبي، الموقع، التاريخ والوقت.</p></div>
+</div></div>
+<div class="footer">جرعة | Jor'ah — دليل شاشات التطبيق</div>
+</body></html>
