@@ -621,11 +621,16 @@ extension HomeModel {
     /// عدد الأيام المتتالية التي أُخذت فيها كل جرعات الأدوية المستحقة دون تخطٍّ أو تفويت، للرسائل التحفيزية.
     /// اليوم الجاري لا يكسر السلسلة إن كانت فيه جرعة لم يحن وقتها بعد أو لم تُحسم، بل يُستثنى والعدّ يبدأ من الأمس.
     func currentStreakDays(now: Date = .now) -> Int {
-        func isDayClean(_ day: Date) -> Bool {
-            let dayDoses = items.filter { $0.type == .medication && calendar.isDate($0.time, inSameDayAs: day) && $0.time <= now }
-            guard !dayDoses.isEmpty else { return true }
-            return dayDoses.allSatisfy { $0.status == .taken }
+        // تجميع الجرعات المستحقة حسب اليوم مرة واحدة (O(n))، بدل تصفية كل العناصر لكل يوم من أيام السلسلة
+        // (كانت O(400 × n) وتُستدعى من جذر التطبيق مع كل إعادة رسم).
+        var takenAll: [Date: Bool] = [:]
+        for item in items where item.type == .medication && item.time <= now {
+            let day = calendar.startOfDay(for: item.time)
+            takenAll[day] = (takenAll[day] ?? true) && item.status == .taken
         }
+        /// يوم بلا جرعات مستحقة يُعدّ نظيفاً؛ ويوم فيه جرعة غير مأخوذة يكسر السلسلة.
+        func isDayClean(_ day: Date) -> Bool { takenAll[day] ?? true }
+
         var day = calendar.startOfDay(for: now)
         if !isDayClean(day) {
             guard let yesterday = calendar.date(byAdding: .day, value: -1, to: day) else { return 0 }
@@ -633,9 +638,8 @@ extension HomeModel {
         }
         var streak = 0
         while isDayClean(day), streak < 400 {
-            let dayDoses = items.filter { $0.type == .medication && calendar.isDate($0.time, inSameDayAs: day) && $0.time <= now }
             // يوم بلا أي جرعة مسجّلة (قبل إضافة أول دواء مثلاً) يوقف العدّ بدل التوغّل إلى ما لا نهاية.
-            guard !dayDoses.isEmpty else { break }
+            guard takenAll[day] != nil else { break }
             streak += 1
             guard let previous = calendar.date(byAdding: .day, value: -1, to: day) else { break }
             day = previous

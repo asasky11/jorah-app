@@ -279,8 +279,7 @@ struct AlzheimerHomeView: View {
             }
             .padding(.horizontal, JorahMetrics.screenMargin)
             .padding(.vertical, 12)
-            .frame(maxWidth: 560)
-            .frame(maxWidth: .infinity)
+            .readableWidth()
             }
             .scrollBounceBehavior(.basedOnSize)
         }

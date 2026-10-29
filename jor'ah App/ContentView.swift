@@ -167,9 +167,12 @@ struct ContentView: View {
             ?? "مقدم الرعاية"
     }
 
-    /// خطة الإشعارات الحالية: العناصر والإعدادات ووضع الزهايمر.
-    private var reminderPlan: ReminderScheduler.Plan {
-        ReminderScheduler.Plan(
+    /// ما تعتمد عليه خطة الإشعارات؛ مقارنته رخيصة وتجري مع كل إعادة رسم للجذر.
+    ///
+    /// سلسلة الالتزام والمنبه العاطفي لا يدخلان هنا عمداً: حسابهما (قراءة ملفات الصوت والصور من القرص)
+    /// كان يجري داخل `body` مع كل تحديث، فيؤخّر كل الشاشات. يُحسبان في `reminderPlan` عند التغيير فقط.
+    private var reminderPlanKey: ReminderPlanKey {
+        ReminderPlanKey(
             items: homeModel.items,
             medications: homeModel.medications,
             medicationsEnabled: settingsModel.settings.medicationNotifications,
@@ -178,9 +181,25 @@ struct ContentView: View {
             isAlzheimerMode: profileModel.profile?.isAlzheimerModeEnabled ?? false,
             caregiverName: caregiverDisplayName,
             tone: settingsModel.settings.tone,
+            familiarVoiceVersion: familiarVoice.version
+        )
+    }
+
+    /// خطة الإشعارات الكاملة: تُبنى عند الحاجة (تغيير المفتاح أو العودة للمقدمة) لا مع كل إعادة رسم.
+    private var reminderPlan: ReminderScheduler.Plan {
+        let key = reminderPlanKey
+        return ReminderScheduler.Plan(
+            items: key.items,
+            medications: key.medications,
+            medicationsEnabled: key.medicationsEnabled,
+            appointmentsEnabled: key.appointmentsEnabled,
+            timeSensitive: key.timeSensitive,
+            isAlzheimerMode: key.isAlzheimerMode,
+            caregiverName: key.caregiverName,
+            tone: key.tone,
             streakDays: homeModel.currentStreakDays(),
-            familiarAssets: profileModel.profile?.isAlzheimerModeEnabled == true
-                ? familiarVoice.assets(for: homeModel.medications.map(\.name))
+            familiarAssets: key.isAlzheimerMode
+                ? familiarVoice.assets(for: key.medications.map(\.name))
                 : [:]
         )
     }
@@ -960,9 +979,9 @@ struct ContentView: View {
         .onChange(of: safeZoneMonitor.zone) { scheduleCloudUpload() }
         .onChange(of: settingsModel.settings) { scheduleCloudUpload() }
         // أي تغيير في الجدول أو الإعدادات أو وضع الزهايمر يعيد بناء إشعارات التذكير.
-        .onChange(of: reminderPlan) { _, plan in
+        .onChange(of: reminderPlanKey) {
             guard auth.isSignedIn else { return }
-            reminderScheduler.scheduleSync(plan)
+            reminderScheduler.scheduleSync(reminderPlan)
         }
         // أزرار الإشعار (أخذت الدواء، تأجيل، تخطّي، طريقي إلى العيادة) تُنفَّذ هنا على البيانات.
         .onAppear {
@@ -1430,6 +1449,20 @@ struct ContentView: View {
             )
         }
     }
+}
+
+/// ما تعتمد عليه خطة إشعارات التذكير؛ يُقارن لإعادة الجدولة عند أي تغيير فقط.
+private struct ReminderPlanKey: Equatable {
+    var items: [ReminderItem]
+    var medications: [MedicationInfo]
+    var medicationsEnabled: Bool
+    var appointmentsEnabled: Bool
+    var timeSensitive: Bool
+    var isAlzheimerMode: Bool
+    var caregiverName: String
+    var tone: NotificationTone
+    /// يرتفع مع كل تسجيل صوت أو صورة في المنبه العاطفي، فيُعاد بناء الإشعارات بالأصول الجديدة.
+    var familiarVoiceVersion: Int
 }
 
 /// ما تعتمد عليه مزامنة التقويم؛ يُقارن لإعادة المزامنة عند أي تغيير فقط.

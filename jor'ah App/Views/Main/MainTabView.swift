@@ -70,41 +70,25 @@ struct MainTabView: View {
     /// المناسبة المعروضة حالياً في نافذة الإعلان الوسطية.
     @State private var announcingCampaign: AwarenessCampaign?
 
+    /// التبويبات التي فُتحت مرة واحدة على الأقل؛ تبقى حية بعد ذلك بدل إعادة بنائها مع كل انتقال.
+    @State private var visitedTabs: Set<MainTab> = [.home]
+
     var body: some View {
-        Group {
-            switch selectedTab {
-            case .home:
-                HomeView(
-                    model: model,
-                    agent: insightsAgent,
-                    userName: userName,
-                    isDetailPresented: $isDetailPresented,
-                    onOpenProfile: { withAnimation(.spring(duration: 0.25)) { selectedTab = .profile } },
-                    onAddCheckup: { addSelection = .appointment },
-                    suggestsSimplifiedMode: (profileModel.profile?.needsSimplifiedMode ?? false) && !(profileModel.profile?.isAlzheimerModeEnabled ?? false),
-                    onEnableSimplifiedMode: { profileModel.update { $0.isAlzheimerModeEnabled = true } }
-                )
-
-            case .calendar:
-                CalendarView(model: model, isDetailPresented: $isDetailPresented)
-            case .medications:
-                MedicationsView(model: model, profile: profileModel.profile, caregiverNames: caregiverModel.caregivers.map(\.name), isDetailPresented: $isDetailPresented)
-
-
-            case .profile:
-                ProfileHubView(
-                    userName: userName,
-                    caregiverModel: caregiverModel,
-                    profileModel: profileModel,
-                    settingsModel: settingsModel,
-                    auth: auth,
-                    home: model,
-                    safeZoneMonitor: safeZoneMonitor,
-                    returnHomeMedia: returnHomeMedia,
-                    insightsAgent: insightsAgent,
-                    isDetailPresented: $isDetailPresented
-                )
+        // كل تبويب يُبنى مرة واحدة عند أول زيارة ثم يبقى في الشجرة مخفياً: الانتقال بين التبويبات يصبح
+        // تبديل شفافية فقط، بلا إعادة إنشاء NavigationStack والخلفية والقوائم، ومع الاحتفاظ بموضع التمرير.
+        ZStack {
+            ForEach(MainTab.allCases) { tab in
+                if visitedTabs.contains(tab) {
+                    tabContent(tab)
+                        .opacity(tab == selectedTab ? 1 : 0)
+                        .allowsHitTesting(tab == selectedTab)
+                        .accessibilityHidden(tab != selectedTab)
+                        .zIndex(tab == selectedTab ? 1 : 0)
+                }
             }
+        }
+        .onChange(of: selectedTab, initial: true) { _, tab in
+            visitedTabs.insert(tab)
         }
         // الشريط طبقة علوية؛ أما حجز مساحته فيتم داخل قوائم كل تبويب عبر `tabBarInset()`
         // لأن الهامش الآمن لا يصل إلى محتوى NavigationStack.
@@ -166,6 +150,40 @@ struct MainTabView: View {
             announcingCampaign = campaign
         }
         .tint(JorahColor.tint)
+    }
+
+    @ViewBuilder
+    private func tabContent(_ tab: MainTab) -> some View {
+        switch tab {
+        case .home:
+            HomeView(
+                model: model,
+                agent: insightsAgent,
+                userName: userName,
+                isDetailPresented: $isDetailPresented,
+                onOpenProfile: { withAnimation(.spring(duration: 0.25)) { selectedTab = .profile } },
+                onAddCheckup: { addSelection = .appointment },
+                suggestsSimplifiedMode: (profileModel.profile?.needsSimplifiedMode ?? false) && !(profileModel.profile?.isAlzheimerModeEnabled ?? false),
+                onEnableSimplifiedMode: { profileModel.update { $0.isAlzheimerModeEnabled = true } }
+            )
+        case .calendar:
+            CalendarView(model: model, isDetailPresented: $isDetailPresented)
+        case .medications:
+            MedicationsView(model: model, profile: profileModel.profile, caregiverNames: caregiverModel.caregivers.map(\.name), isDetailPresented: $isDetailPresented)
+        case .profile:
+            ProfileHubView(
+                userName: userName,
+                caregiverModel: caregiverModel,
+                profileModel: profileModel,
+                settingsModel: settingsModel,
+                auth: auth,
+                home: model,
+                safeZoneMonitor: safeZoneMonitor,
+                returnHomeMedia: returnHomeMedia,
+                insightsAgent: insightsAgent,
+                isDetailPresented: $isDetailPresented
+            )
+        }
     }
 
     private func dismissAnnouncement(_ campaign: AwarenessCampaign) {

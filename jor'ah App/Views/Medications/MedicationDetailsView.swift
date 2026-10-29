@@ -54,8 +54,7 @@ struct MedicationDetailsView: View {
                     .padding(.horizontal, JorahMetrics.screenMargin)
                     .padding(.top, 8)
                     .padding(.bottom, 16)
-                    .frame(maxWidth: 560)
-                    .frame(maxWidth: .infinity)
+                    .readableWidth()
                 }
                 .scrollIndicators(.hidden)
                 .scrollBounceBehavior(.basedOnSize)

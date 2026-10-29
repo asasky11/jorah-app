@@ -132,18 +132,20 @@ struct AmbientBackground: View {
     @Environment(\.activeCampaign) private var campaign
 
     var body: some View {
+        // التوهجان تدرّجان شعاعيان لا دوائر مموّهة: `blur` بنصف قطر ٩٠ كان يُرسم خارج الشاشة في كل إطار
+        // أثناء أي انتقال أو تمرير، وهذه الخلفية موجودة في كل شاشة تقريباً.
         ZStack(alignment: .topLeading) {
             JorahColor.background
-            Circle()
-                .fill((campaign?.accent ?? JorahColor.primary).opacity(campaign == nil ? 0.18 : 0.26))
-                .frame(width: 320, height: 320)
-                .blur(radius: 90)
-                .offset(x: -120, y: -220)
-            Circle()
-                .fill((campaign?.secondary ?? JorahColor.success).opacity(campaign == nil ? 0.14 : 0.22))
-                .frame(width: 280, height: 280)
-                .blur(radius: 90)
-                .offset(x: 140, y: 260)
+            Self.glow(
+                color: (campaign?.accent ?? JorahColor.primary).opacity(campaign == nil ? 0.18 : 0.26),
+                size: 500
+            )
+            .offset(x: -210, y: -310)
+            Self.glow(
+                color: (campaign?.secondary ?? JorahColor.success).opacity(campaign == nil ? 0.14 : 0.22),
+                size: 460
+            )
+            .offset(x: 50, y: 170)
             if let campaign {
                 Image(systemName: campaign.symbolName)
                     .font(.system(size: 160, weight: .light))
@@ -155,6 +157,24 @@ struct AmbientBackground: View {
         }
         .ignoresSafeArea()
         .animation(.easeInOut(duration: 0.6), value: campaign?.id)
+    }
+
+    /// توهج ناعم يتلاشى من المركز إلى الشفافية؛ رخيص على المعالج الرسومي بخلاف التمويه.
+    private static func glow(color: Color, size: CGFloat) -> some View {
+        Circle()
+            .fill(
+                RadialGradient(
+                    stops: [
+                        .init(color: color, location: 0),
+                        .init(color: color.opacity(0.55), location: 0.35),
+                        .init(color: color.opacity(0), location: 1)
+                    ],
+                    center: .center,
+                    startRadius: 0,
+                    endRadius: size / 2
+                )
+            )
+            .frame(width: size, height: size)
     }
 }
 
@@ -172,4 +192,17 @@ struct PressableButtonStyle: ButtonStyle {
 
 extension ButtonStyle where Self == PressableButtonStyle {
     static var pressable: PressableButtonStyle { PressableButtonStyle() }
+}
+
+// MARK: - عرض المحتوى
+
+extension View {
+    /// عرض محتوى القوائم: يملأ عرض الحاوية على iPhone ولا يتجاوز ٥٦٠ نقطة على iPad.
+    ///
+    /// بديل عن `.frame(maxWidth: 560).frame(maxWidth: .infinity)` الذي كان يسمح للمحتوى بالتمدد خارج
+    /// الشاشة إلى ٥٦٠ نقطة حين يطلب أحد العناصر عرضاً أكبر من الشاشة (نصوص طويلة بلا التفاف)، فتُقصّ
+    /// البطاقات من الجانبين في التقويم والأدوية.
+    func readableWidth() -> some View {
+        containerRelativeFrame(.horizontal) { length, _ in min(length, 560) }
+    }
 }

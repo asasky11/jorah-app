@@ -433,8 +433,7 @@ struct MedicalIDCardScreen: View {
                 MedicalIDCardContent(data: data)
                     .padding(.horizontal, JorahMetrics.screenMargin)
                     .padding(.vertical, 8)
-                    .frame(maxWidth: 560)
-                    .frame(maxWidth: .infinity)
+                    .readableWidth()
             }
             .scrollIndicators(.hidden)
         }
