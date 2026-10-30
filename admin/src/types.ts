@@ -112,7 +112,7 @@ export interface UserQuery {
 }
 
 export interface DataSource {
-  readonly mode: 'mock' | 'firebase';
+  readonly mode: 'mock' | 'firebase' | 'api';
   // auth
   onAuthChange(cb: (user: SessionUser | null) => void): () => void;
   signInWithGoogle(): Promise<void>;

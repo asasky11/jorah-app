@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { useAuth } from '../auth/AuthContext';
 import { MOCK_ACCOUNTS } from '../data/mock';
+import { fallbackReason } from '../data';
 import { IcActivity, IcEye, IcEyeOff, IcGoogle, IcLock, IcMail, IcPill, IcShield, IcUsers } from '../components/Icons';
 
 const ERRORS: Record<string, string> = {
@@ -58,6 +59,7 @@ export function Login() {
             </div>
           )}
           {err && <div className="alert alert-danger">{err}</div>}
+          {mock && fallbackReason && <div className="alert alert-warn">{fallbackReason}</div>}
 
           <button className="btn btn-ghost btn-lg btn-block" disabled={busy || loading || !ds} onClick={() => ds && run(() => ds.signInWithGoogle())}><IcGoogle /> المتابعة بحساب Google</button>
           <div className="divider">أو بالبريد وكلمة المرور</div>
@@ -80,7 +82,7 @@ export function Login() {
               <div className="demo-accounts">
                 {MOCK_ACCOUNTS.map((a) => <button key={a.email} className="btn btn-ghost btn-sm" disabled={busy} onClick={() => ds && run(() => ds.signInWithEmail(a.email, 'demo'))}>{a.label}</button>)}
               </div>
-              <p className="hint" style={{ textAlign: 'center', marginTop: 10, fontSize: 12, color: 'var(--text-3)' }}>لا توجد مفاتيح Firebase للويب؛ أي كلمة مرور تُقبل مع الحسابات أعلاه.</p>
+              <p className="hint" style={{ textAlign: 'center', marginTop: 10, fontSize: 12, color: 'var(--text-3)' }}>لا خادم ولا مفاتيح Firebase؛ أي كلمة مرور تُقبل مع الحسابات أعلاه.</p>
             </>
           )}
           <p className="privacy">🔒 كل إجراء في اللوحة يُسجَّل باسم منفّذه ووقته.</p>

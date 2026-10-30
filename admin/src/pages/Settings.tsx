@@ -47,11 +47,13 @@ export function Settings() {
           </div>
           <div className="card">
             <div className="card-head"><div><h3>الاتصال</h3></div></div>
-            <div className={`alert ${ds.mode === 'firebase' ? 'alert-info' : 'alert-warn'}`} style={{ margin: 0 }}>
+            <div className={`alert ${ds.mode !== 'mock' ? 'alert-info' : 'alert-warn'}`} style={{ margin: 0 }}>
               <IcInfo />
-              <div>{ds.mode === 'firebase'
+              <div>{ds.mode === 'api'
+                ? <>متصل بخادم اللوحة <b dir="ltr">{import.meta.env.VITE_API_URL}</b> (Laravel + Sanctum).</>
+                : ds.mode === 'firebase'
                 ? <>متصل بمشروع Firebase <b dir="ltr">{import.meta.env.VITE_FIREBASE_PROJECT_ID}</b>.</>
-                : <>وضع المحاكاة: لا توجد مفاتيح Firebase للويب. أضف القيم في <span className="mono">admin/.env.local</span> (انظر README) للاتصال بالمشروع الحقيقي. البيانات المعروضة تجريبية ومجهولة وتُحفظ في متصفحك فقط.</>}</div>
+                : <>وضع المحاكاة: لا خادم Laravel ولا مفاتيح Firebase. اضبط <span className="mono">VITE_API_URL</span> في <span className="mono">admin/.env.local</span> وشغّل <span className="mono">admin-api</span> (انظر README). البيانات المعروضة تجريبية ومجهولة وتُحفظ في متصفحك فقط.</>}</div>
             </div>
             {ds.mode === 'mock' && <button className="btn btn-ghost btn-block" style={{ marginTop: 12 }} onClick={() => setReset(true)}><IcRefresh /> إعادة توليد البيانات التجريبية</button>}
           </div>

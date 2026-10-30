@@ -50,7 +50,7 @@ export function PageHeader({ title, subtitle, actions, onMenu }: { title: string
       </div>
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
         {actions}
-        <span className={`mode-pill ${ds?.mode === 'firebase' ? 'live' : ''}`}><i className="dot" />{ds?.mode === 'firebase' ? 'متصل بـ Firebase' : 'وضع المحاكاة — بيانات تجريبية'}</span>
+        <span className={`mode-pill ${ds?.mode !== 'mock' ? 'live' : ''}`}><i className="dot" />{ds?.mode === 'api' ? 'متصل بخادم اللوحة' : ds?.mode === 'firebase' ? 'متصل بـ Firebase' : 'وضع المحاكاة — بيانات تجريبية'}</span>
       </div>
     </div>
   );
