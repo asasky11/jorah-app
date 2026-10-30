@@ -22,6 +22,7 @@ class SettingsController extends Controller
         $v['maintenanceBanner'] = $v['maintenanceBanner'] ?? '';
         Setting::put($v);
         Audit::log($request->user(), 'settings.update', null, null, 'مهلة الجلسة: '.$v['sessionTimeoutMinutes'].' دقيقة');
+
         return response()->json(Setting::all_());
     }
 }

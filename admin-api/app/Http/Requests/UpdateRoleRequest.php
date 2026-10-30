@@ -8,7 +8,10 @@ use Illuminate\Validation\Rule;
 
 class UpdateRoleRequest extends FormRequest
 {
-    public function authorize(): bool { return $this->user()->can('update', $this->route('member')); }
+    public function authorize(): bool
+    {
+        return $this->user()->can('update', $this->route('member'));
+    }
 
     public function rules(): array
     {

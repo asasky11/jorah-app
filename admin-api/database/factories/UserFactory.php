@@ -21,8 +21,23 @@ class UserFactory extends Factory
         ];
     }
 
-    public function owner(): static { return $this->state(['role' => Role::Owner]); }
-    public function staff(): static { return $this->state(['role' => Role::Staff]); }
-    public function collaborator(): static { return $this->state(['role' => Role::Collaborator]); }
-    public function revoked(): static { return $this->state(['status' => 'revoked']); }
+    public function owner(): static
+    {
+        return $this->state(['role' => Role::Owner]);
+    }
+
+    public function staff(): static
+    {
+        return $this->state(['role' => Role::Staff]);
+    }
+
+    public function collaborator(): static
+    {
+        return $this->state(['role' => Role::Collaborator]);
+    }
+
+    public function revoked(): static
+    {
+        return $this->state(['status' => 'revoked']);
+    }
 }

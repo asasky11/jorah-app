@@ -21,6 +21,7 @@ class TeamController extends Controller
         $this->authorize('viewAny', User::class);
         $invites = Invite::with('inviter:id,name')->whereNull('accepted_at')->orderByDesc('created_at')->get()
             ->map(fn (Invite $i) => ['id' => (string) $i->id, 'email' => $i->email, 'role' => $i->role->value, 'invitedBy' => (string) $i->invited_by, 'invitedByName' => $i->inviter?->name ?? '', 'createdAt' => $i->created_at->toIso8601String(), 'expiresAt' => $i->expires_at->toIso8601String()]);
+
         return response()->json(['members' => MemberResource::collection(User::orderBy('created_at')->get()), 'invites' => $invites]);
     }
 
@@ -33,6 +34,7 @@ class TeamController extends Controller
             'expires_at' => now()->addDays(7), 'accepted_at' => null,
         ]);
         Audit::log($request->user(), 'team.invite', 'invite', $invite->email, $v['role']);
+
         // إرسال البريد غير مفعّل بعد؛ الدعوة تُقبل تلقائياً عند أول دخول Google بهذا البريد.
         return response()->json(['ok' => true, 'id' => (string) $invite->id], 201);
     }
@@ -42,6 +44,7 @@ class TeamController extends Controller
         $this->authorize('invite', User::class);
         $invite->delete();
         Audit::log($request->user(), 'team.invite.cancel', 'invite', $invite->email);
+
         return response()->json(['ok' => true]);
     }
 
@@ -50,6 +53,7 @@ class TeamController extends Controller
         $role = $request->validated('role');
         $member->forceFill(['role' => $role])->save();
         Audit::log($request->user(), 'team.role', 'user', (string) $member->id, "{$member->name} → {$role}");
+
         return new MemberResource($member->refresh());
     }
 
@@ -60,6 +64,7 @@ class TeamController extends Controller
         $member->tokens()->delete();
         DB::table('sessions')->where('user_id', $member->id)->delete();
         Audit::log($request->user(), 'team.revoke', 'user', (string) $member->id, $member->name);
+
         return response()->json(['ok' => true]);
     }
 }

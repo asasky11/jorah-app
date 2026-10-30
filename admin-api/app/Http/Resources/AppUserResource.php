@@ -28,8 +28,11 @@ class AppUserResource extends JsonResource
 
     private function maskEmail(?string $email): string
     {
-        if (! $email || ! str_contains($email, '@')) return '';
+        if (! $email || ! str_contains($email, '@')) {
+            return '';
+        }
         [$local, $domain] = explode('@', $email, 2);
+
         return mb_substr($local, 0, 1).'•••@'.$domain;
     }
 }

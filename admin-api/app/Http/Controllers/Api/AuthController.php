@@ -51,11 +51,16 @@ class AuthController extends Controller
         $user = DB::transaction(function () use ($email, $claims) {
             $user = User::where('email', $email)->first();
             if ($user) {
-                if (! $user->firebase_uid) $user->forceFill(['firebase_uid' => $claims['sub']])->save();
+                if (! $user->firebase_uid) {
+                    $user->forceFill(['firebase_uid' => $claims['sub']])->save();
+                }
+
                 return $user;
             }
             $invite = Invite::where('email', $email)->lockForUpdate()->first();
-            if (! $invite || ! $invite->isUsable()) return null;
+            if (! $invite || ! $invite->isUsable()) {
+                return null;
+            }
             $user = User::create([
                 'name' => mb_substr($claims['name'] ?? $email, 0, 80),
                 'email' => $email,
@@ -68,6 +73,7 @@ class AuthController extends Controller
             ]);
             $invite->forceFill(['accepted_at' => now()])->save();
             Audit::log($user, 'auth.login', 'invite', $email, 'قبول دعوة');
+
             return $user;
         });
 
@@ -87,7 +93,10 @@ class AuthController extends Controller
     public function me(Request $request): JsonResponse
     {
         $user = $request->user();
-        if (! $user->isActive()) return response()->json(['message' => 'غير مصرح'], 403);
+        if (! $user->isActive()) {
+            return response()->json(['message' => 'غير مصرح'], 403);
+        }
+
         return response()->json(['member' => new MemberResource($user)]);
     }
 
@@ -96,6 +105,7 @@ class AuthController extends Controller
         Auth::guard('web')->logout();
         $request->session()->invalidate();
         $request->session()->regenerateToken();
+
         return response()->json(['ok' => true]);
     }
 }

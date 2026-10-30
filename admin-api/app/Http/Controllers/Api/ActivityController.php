@@ -14,6 +14,7 @@ class ActivityController extends Controller
     {
         $this->authorize('view-audit');
         $v = $request->validate(['limit' => ['nullable', 'integer', 'min:1', 'max:500']]);
+
         return AuditLogResource::collection(AuditLog::orderByDesc('created_at')->orderByDesc('id')->limit($v['limit'] ?? 200)->get());
     }
 }

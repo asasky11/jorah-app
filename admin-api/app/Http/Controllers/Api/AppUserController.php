@@ -26,14 +26,18 @@ class AppUserController extends Controller
             });
         }
         foreach (['status', 'kind', 'platform'] as $f) {
-            if (! empty($v[$f]) && $v[$f] !== 'all') $q->where($f, $v[$f]);
+            if (! empty($v[$f]) && $v[$f] !== 'all') {
+                $q->where($f, $v[$f]);
+            }
         }
+
         return AppUserResource::collection($q->paginate($v['perPage'] ?? 50));
     }
 
     public function show(Request $request, AppUser $appUser): AppUserResource
     {
         $this->authorize('view', $appUser);
+
         return new AppUserResource($appUser);
     }
 
@@ -42,6 +46,7 @@ class AppUserController extends Controller
     {
         $this->authorize('viewMedical', $appUser);
         Audit::log($request->user(), 'user.view', 'app_user', $appUser->uid, $appUser->display_name);
+
         return response()->json(['medical' => $appUser->medical]);
     }
 
@@ -50,6 +55,7 @@ class AppUserController extends Controller
         $status = $request->validated('status');
         $appUser->forceFill(['status' => $status])->save();
         Audit::log($request->user(), $status === 'disabled' ? 'user.disable' : 'user.enable', 'app_user', $appUser->uid, $appUser->display_name);
+
         return new AppUserResource($appUser->refresh());
     }
 
@@ -62,6 +68,7 @@ class AppUserController extends Controller
         $appUser->forceFill(['medical' => null, 'email' => null, 'status' => 'disabled'])->save(); // محو البيانات الحساسة
         $appUser->delete(); // soft delete
         Audit::log($request->user(), 'user.delete', 'app_user', $appUser->uid, $name);
+
         return response()->json(['ok' => true]);
     }
 }

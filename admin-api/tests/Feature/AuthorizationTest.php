@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\AppUser;
+use App\Models\AuditLog;
 use App\Models\Invite;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -13,8 +14,11 @@ class AuthorizationTest extends TestCase
     use RefreshDatabase;
 
     private User $owner;
+
     private User $staff;
+
     private User $collab;
+
     private AppUser $patient;
 
     protected function setUp(): void
@@ -153,7 +157,7 @@ class AuthorizationTest extends TestCase
     public function test_audit_log_is_append_only(): void
     {
         $this->actingAs($this->staff)->patchJson('/api/users/'.$this->patient->uid.'/status', ['status' => 'disabled']);
-        $log = \App\Models\AuditLog::first();
+        $log = AuditLog::first();
         $this->assertFalse($log->update(['details' => 'tampered']));
         $this->assertFalse($log->delete());
         $this->assertDatabaseCount('audit_logs', 1);

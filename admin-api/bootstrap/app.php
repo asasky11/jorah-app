@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Middleware\EnsureActiveMember;
 use App\Http\Middleware\SecurityHeaders;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
@@ -17,7 +18,7 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->append(SecurityHeaders::class);
         // جلسات SPA عبر Sanctum (كوكي + CSRF) لواجهة admin/
         $middleware->statefulApi();
-        $middleware->alias(['active' => \App\Http\Middleware\EnsureActiveMember::class]);
+        $middleware->alias(['active' => EnsureActiveMember::class]);
         $middleware->trustProxies(at: env('TRUSTED_PROXIES') ? explode(',', env('TRUSTED_PROXIES')) : []);
     })
     ->withExceptions(function (Exceptions $exceptions): void {

@@ -7,8 +7,11 @@ use Illuminate\Database\Eloquent\Model;
 class Setting extends Model
 {
     protected $primaryKey = 'key';
+
     public $incrementing = false;
+
     protected $keyType = 'string';
+
     protected $fillable = ['key', 'value'];
 
     public const DEFAULTS = [
@@ -22,6 +25,7 @@ class Setting extends Model
     public static function all_(): array
     {
         $stored = static::query()->pluck('value', 'key')->map(fn ($v) => json_decode($v, true))->all();
+
         return array_merge(self::DEFAULTS, $stored);
     }
 

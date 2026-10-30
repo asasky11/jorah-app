@@ -2,12 +2,16 @@
 
 namespace App\Http\Requests;
 
+use App\Models\AppUser;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 
 class ListUsersRequest extends FormRequest
 {
-    public function authorize(): bool { return $this->user()->can('viewAny', \App\Models\AppUser::class); }
+    public function authorize(): bool
+    {
+        return $this->user()->can('viewAny', AppUser::class);
+    }
 
     public function rules(): array
     {

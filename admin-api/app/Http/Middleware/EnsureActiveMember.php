@@ -15,11 +15,15 @@ class EnsureActiveMember
         if (! $user || ! $user->isActive()) {
             if ($user) {
                 auth()->guard('web')->logout();
-                if ($request->hasSession()) $request->session()->invalidate();
+                if ($request->hasSession()) {
+                    $request->session()->invalidate();
+                }
             }
+
             return response()->json(['message' => 'غير مصرح لك بالوصول إلى اللوحة.'], 403);
         }
         $user->forceFill(['last_seen_at' => now()])->saveQuietly();
+
         return $next($request);
     }
 }

@@ -9,7 +9,10 @@ use Illuminate\Validation\Rule;
 
 class InviteRequest extends FormRequest
 {
-    public function authorize(): bool { return $this->user()->can('invite', User::class); }
+    public function authorize(): bool
+    {
+        return $this->user()->can('invite', User::class);
+    }
 
     protected function prepareForValidation(): void
     {

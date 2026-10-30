@@ -23,6 +23,7 @@ class SecurityHeaders
             $h->set('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
         }
         $h->remove('X-Powered-By');
+
         return $response;
     }
 }

@@ -6,7 +6,10 @@ use Illuminate\Foundation\Http\FormRequest;
 
 class UpdateSettingsRequest extends FormRequest
 {
-    public function authorize(): bool { return $this->user()->can('edit-settings'); }
+    public function authorize(): bool
+    {
+        return $this->user()->can('edit-settings');
+    }
 
     public function rules(): array
     {
