@@ -4,6 +4,7 @@ import { useAuth, useMember } from '../auth/AuthContext';
 import { PageHeader } from '../components/Layout';
 import { Avatar, ConfirmModal, RoleBadge, Spinner, useToast } from '../components/ui';
 import { IcCheck, IcInfo, IcRefresh } from '../components/Icons';
+import { TwoFactorCard } from '../components/TwoFactorCard';
 import { MockDataSource } from '../data/mock';
 import { can, type Settings as S } from '../types';
 
@@ -45,6 +46,7 @@ export function Settings() {
             <p style={{ marginBottom: 14 }}>الدور: <RoleBadge role={member.role} /></p>
             <button className="btn btn-ghost btn-block" onClick={signOut}>تسجيل الخروج</button>
           </div>
+          {ds.twoFactor && <TwoFactorCard api={ds.twoFactor} />}
           <div className="card">
             <div className="card-head"><div><h3>الاتصال</h3></div></div>
             <div className={`alert ${ds.mode !== 'mock' ? 'alert-info' : 'alert-warn'}`} style={{ margin: 0 }}>

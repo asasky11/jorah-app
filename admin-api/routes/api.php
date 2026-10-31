@@ -6,14 +6,20 @@ use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\SettingsController;
 use App\Http\Controllers\Api\StatsController;
 use App\Http\Controllers\Api\TeamController;
+use App\Http\Controllers\Api\TwoFactorController;
 use Illuminate\Support\Facades\Route;
 
 Route::prefix('auth')->group(function () {
     Route::post('login', [AuthController::class, 'login'])->middleware('throttle:login');
     Route::post('firebase', [AuthController::class, 'firebase'])->middleware('throttle:login');
+    Route::post('two-factor/challenge', [TwoFactorController::class, 'challenge'])->middleware('throttle:login');
     Route::middleware(['auth:sanctum'])->group(function () {
         Route::post('logout', [AuthController::class, 'logout']);
         Route::get('me', [AuthController::class, 'me']);
+        Route::get('two-factor', [TwoFactorController::class, 'status']);
+        Route::post('two-factor/setup', [TwoFactorController::class, 'setup']);
+        Route::post('two-factor/confirm', [TwoFactorController::class, 'confirm'])->middleware('throttle:login');
+        Route::delete('two-factor', [TwoFactorController::class, 'disable'])->middleware('throttle:login');
     });
 });
 

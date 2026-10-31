@@ -20,6 +20,26 @@ export interface AdminMember {
   status: 'active' | 'revoked';
   createdAt: string; // ISO
   lastSeenAt?: string;
+  /** التحقق بخطوتين مفعّل لهذا العضو (API فقط). */
+  twoFactorEnabled?: boolean;
+}
+
+/** التحقق بخطوتين (TOTP) لعضو اللوحة؛ يتوفر في وضع API فقط. */
+export interface TwoFactorApi {
+  status(): Promise<{ enabled: boolean; pendingSetup: boolean; recoveryCodesLeft: number }>;
+  /** يولّد سراً جديداً ويعيد رابط otpauth لرمز QR. */
+  setup(): Promise<{ secret: string; otpauthUri: string }>;
+  /** يؤكد الإعداد ويعيد رموز الاسترداد (تُعرض مرة واحدة). */
+  confirm(code: string): Promise<string[]>;
+  disable(code: string): Promise<void>;
+  /** الخطوة الثانية بعد كلمة المرور أو Google. */
+  challenge(code: string): Promise<void>;
+}
+
+/** يُرمى من signIn* عندما يطلب الخادم رمز التحقق بخطوتين. */
+export class TwoFactorRequired extends Error {
+  readonly code = 'auth/two-factor-required';
+  constructor() { super('أدخل رمز التحقق من تطبيق المصادقة.'); }
 }
 
 export interface AdminInvite {
@@ -120,6 +140,8 @@ export interface DataSource {
   signOut(): Promise<void>;
   /** يعيد عضوية الفريق لمستخدم مسجّل الدخول، أو null إن لم يكن مصرحاً له. */
   resolveMembership(user: SessionUser): Promise<AdminMember | null>;
+  /** التحقق بخطوتين؛ غير متوفر في وضع المحاكاة أو Firebase المباشر. */
+  readonly twoFactor?: TwoFactorApi;
   // stats
   getStats(): Promise<Stats>;
   // users

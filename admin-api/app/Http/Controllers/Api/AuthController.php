@@ -32,6 +32,9 @@ class AuthController extends Controller
         if (! $user->isActive()) {
             return response()->json(['message' => 'تم إلغاء وصولك إلى اللوحة.'], 403);
         }
+        if ($user->hasTwoFactorEnabled()) {
+            return TwoFactorController::beginChallenge($request, $user);
+        }
         Auth::guard('web')->login($user);
         $request->session()->regenerate();
         Audit::log($user, 'auth.login');
@@ -82,6 +85,9 @@ class AuthController extends Controller
         }
         if (! $user->isActive()) {
             return response()->json(['message' => 'تم إلغاء وصولك إلى اللوحة.'], 403);
+        }
+        if ($user->hasTwoFactorEnabled()) {
+            return TwoFactorController::beginChallenge($request, $user);
         }
         Auth::guard('web')->login($user);
         $request->session()->regenerate();

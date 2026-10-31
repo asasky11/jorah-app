@@ -17,7 +17,7 @@ class User extends Authenticatable
 
     protected $fillable = ['name', 'email', 'password', 'role', 'status', 'firebase_uid', 'invited_by', 'last_seen_at'];
 
-    protected $hidden = ['password', 'remember_token', 'firebase_uid'];
+    protected $hidden = ['password', 'remember_token', 'firebase_uid', 'two_factor_secret', 'two_factor_recovery_codes'];
 
     protected function casts(): array
     {
@@ -26,7 +26,15 @@ class User extends Authenticatable
             'last_seen_at' => 'datetime',
             'password' => 'hashed',
             'role' => Role::class,
+            'two_factor_secret' => 'encrypted',
+            'two_factor_recovery_codes' => 'encrypted:array',
+            'two_factor_confirmed_at' => 'datetime',
         ];
+    }
+
+    public function hasTwoFactorEnabled(): bool
+    {
+        return (bool) $this->two_factor_secret && $this->two_factor_confirmed_at !== null;
     }
 
     public function isActive(): bool

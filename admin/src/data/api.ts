@@ -1,6 +1,7 @@
-import type {
-  AdminInvite, AdminMember, AppUser, AuditEntry, DataSource, Role, SessionUser, Settings, Stats,
-  UserMedicalDetail, UserQuery, UserStatus,
+import {
+  TwoFactorRequired,
+  type AdminInvite, type AdminMember, type AppUser, type AuditEntry, type DataSource, type Role, type SessionUser, type Settings, type Stats,
+  type TwoFactorApi, type UserMedicalDetail, type UserQuery, type UserStatus,
 } from '../types';
 
 /**
@@ -37,6 +38,8 @@ export class ApiDataSource implements DataSource {
       body: body === undefined ? undefined : JSON.stringify(body),
     });
     const data = res.status === 204 ? null : await res.json().catch(() => null);
+    // 202: نجحت كلمة المرور أو Google، والخادم ينتظر رمز التحقق بخطوتين.
+    if (res.status === 202 && data?.twoFactor) throw new TwoFactorRequired();
     if (!res.ok) {
       if (res.status === 401 && this.session) this.setSession(null);
       const msg = res.status === 429 ? 'محاولات كثيرة، انتظر دقيقة ثم أعد المحاولة.'
@@ -83,6 +86,24 @@ export class ApiDataSource implements DataSource {
   }
 
   async signOut() { await this.req('POST', '/auth/logout').catch(() => {}); this.setSession(null); }
+
+  readonly twoFactor: TwoFactorApi = {
+    status: () => this.req('GET', '/auth/two-factor'),
+    setup: () => this.req('POST', '/auth/two-factor/setup'),
+    confirm: async (code) => {
+      const r = await this.req<{ recoveryCodes: string[] }>('POST', '/auth/two-factor/confirm', { code });
+      if (this.member) this.member = { ...this.member, twoFactorEnabled: true };
+      return r.recoveryCodes;
+    },
+    disable: async (code) => {
+      await this.req('DELETE', '/auth/two-factor', { code });
+      if (this.member) this.member = { ...this.member, twoFactorEnabled: false };
+    },
+    challenge: async (code) => {
+      const r = await this.req<{ member: AdminMember }>('POST', '/auth/two-factor/challenge', { code });
+      this.setSession(this.toSession(r.member), r.member);
+    },
+  };
 
   async resolveMembership(user: SessionUser) {
     if (this.member && this.member.uid === user.uid) return this.member;

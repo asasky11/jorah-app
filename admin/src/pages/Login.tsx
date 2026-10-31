@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react';
 import { useAuth } from '../auth/AuthContext';
 import { MOCK_ACCOUNTS } from '../data/mock';
 import { fallbackReason } from '../data';
+import { TwoFactorRequired } from '../types';
 import { IcActivity, IcEye, IcEyeOff, IcGoogle, IcLock, IcMail, IcPill, IcShield, IcUsers } from '../components/Icons';
 
 const ERRORS: Record<string, string> = {
@@ -20,14 +21,41 @@ export function Login() {
   const [show, setShow] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
+  /** الخطوة الثانية: الخادم قبل كلمة المرور وينتظر رمز تطبيق المصادقة. */
+  const [twoFactor, setTwoFactor] = useState(false);
+  const [code, setCode] = useState('');
   const mock = ds?.mode === 'mock';
 
   const run = async (fn: () => Promise<void>) => {
     setErr(''); setBusy(true);
-    try { await fn(); } catch (e) { const code = (e as { code?: string }).code ?? ''; setErr(ERRORS[code] ?? (e as Error).message ?? 'تعذّر تسجيل الدخول'); }
-    finally { setBusy(false); }
+    try { await fn(); } catch (e) {
+      if (e instanceof TwoFactorRequired) { setTwoFactor(true); setCode(''); return; }
+      const code = (e as { code?: string }).code ?? ''; setErr(ERRORS[code] ?? (e as Error).message ?? 'تعذّر تسجيل الدخول');
+    } finally { setBusy(false); }
   };
   const submit = (e: FormEvent) => { e.preventDefault(); if (!ds) return; run(() => ds.signInWithEmail(email, pw)); };
+  const submitCode = (e: FormEvent) => { e.preventDefault(); if (!ds?.twoFactor) return; run(() => ds.twoFactor!.challenge(code.trim())); };
+
+  if (twoFactor) {
+    return (
+      <div className="login">
+        <section className="login-form" style={{ gridColumn: '1 / -1' }}>
+          <form className="card" onSubmit={submitCode} style={{ maxWidth: 420, margin: '0 auto' }}>
+            <div className="brand" style={{ marginBottom: 18 }}><div className="brand-logo"><IcShield style={{ width: 22, height: 22 }} /></div><div><h3 style={{ margin: 0 }}>التحقق بخطوتين</h3><small>الخطوة الثانية لحماية حساب الفريق</small></div></div>
+            <p className="sub">أدخل الرمز المكوّن من 6 أرقام من تطبيق المصادقة على هاتفك، أو أحد رموز الاسترداد.</p>
+            {err && <div className="alert alert-danger">{err}</div>}
+            <div className="field">
+              <label htmlFor="code">رمز التحقق</label>
+              <div className="input-wrap"><IcLock /><input id="code" className="input" dir="ltr" inputMode="numeric" autoComplete="one-time-code" autoFocus required value={code} onChange={(e) => setCode(e.target.value)} placeholder="123456" /></div>
+              <span className="hint">تنتهي مهلة هذه الخطوة بعد 5 دقائق.</span>
+            </div>
+            <button className="btn btn-success btn-lg btn-block" type="submit" disabled={busy || code.trim().length < 6}>{busy ? 'جارٍ التحقق…' : 'تأكيد الدخول'}</button>
+            <button type="button" className="btn btn-text btn-block" style={{ marginTop: 8 }} onClick={() => { setTwoFactor(false); setErr(''); }}>العودة إلى تسجيل الدخول</button>
+          </form>
+        </section>
+      </div>
+    );
+  }
 
   return (
     <div className="login">

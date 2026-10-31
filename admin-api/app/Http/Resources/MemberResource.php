@@ -15,6 +15,7 @@ class MemberResource extends JsonResource
             'displayName' => $this->name,
             'role' => $this->role->value,
             'status' => $this->status,
+            'twoFactorEnabled' => $this->hasTwoFactorEnabled(),
             'createdAt' => $this->created_at?->toIso8601String(),
             'lastSeenAt' => $this->last_seen_at?->toIso8601String(),
         ];

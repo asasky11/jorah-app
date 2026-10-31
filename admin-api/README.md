@@ -44,6 +44,11 @@ php artisan test
 |---|---|---|
 | POST | `/api/auth/login` | — (5 محاولات/دقيقة) |
 | POST | `/api/auth/firebase` | — (Firebase ID token من Google) |
+| POST | `/api/auth/two-factor/challenge` | — (الخطوة الثانية بعد 202 من login/firebase) |
+| GET | `/api/auth/two-factor` | عضو مسجّل: حالة التحقق بخطوتين |
+| POST | `/api/auth/two-factor/setup` | عضو مسجّل: سر جديد + رابط otpauth لرمز QR |
+| POST | `/api/auth/two-factor/confirm` | عضو مسجّل: تأكيد برمز TOTP، يعيد 8 رموز استرداد |
+| DELETE | `/api/auth/two-factor` | عضو مسجّل: تعطيل برمز TOTP أو رمز استرداد |
 | GET / POST | `/api/auth/me` / `/api/auth/logout` | عضو |
 | GET | `/api/stats` | متعاون |
 | GET | `/api/users`, `/api/users/{uid}` | متعاون (البريد مقنّع للمتعاون) |
@@ -59,6 +64,8 @@ php artisan test
 | GET / PUT | `/api/settings` | عضو / المالك |
 
 ## التصلب الأمني
+
+- **التحقق بخطوتين (TOTP)** لكل عضو: RFC 6238 بلا حزم خارجية (`App\Services\Totp`)، متوافق مع Google Authenticator وAuthy و1Password. عند تفعيله يعيد `login`/`firebase` الحالة `202 {twoFactor:true}` ويضع المستخدم في الجلسة بانتظار الرمز لخمس دقائق، ثم `two-factor/challenge` يكمل الدخول. السر ورموز الاسترداد (8، تُستهلك مرة واحدة) مشفّران في `users`، والتفعيل والتعطيل يُسجَّلان في سجل النشاط (`auth.2fa.enable` / `auth.2fa.disable`). مسارات الرمز خاضعة لمحدد `login` (5 محاولات/دقيقة).
 
 - **المصادقة:** جلسات Sanctum SPA بكوكي HttpOnly مشفّر + حماية CSRF (`/sanctum/csrf-cookie` ثم `X-XSRF-TOKEN`). النطاقات المسموحة في `SANCTUM_STATEFUL_DOMAINS` و`CORS_ALLOWED_ORIGINS`.
 - **Google:** يُتحقق من Firebase ID token محلياً (توقيع RS256 بمفاتيح Google، `aud`/`iss` = `FIREBASE_PROJECT_ID`، البريد موثّق). لا يُنشأ حساب إلا بدعوة صالحة.
