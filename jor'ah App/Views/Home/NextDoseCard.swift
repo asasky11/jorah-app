@@ -2,8 +2,8 @@ import SwiftUI
 
 /// بطاقة الجرعة التالية: أبرز عنصر في الشاشة، تحمل الإطار المتدرج المتحرك فقط عند حلول وقتها.
 ///
-/// تميّز ثلاث حالات: لم يحن الوقت بعد (عدّ تنازلي)، حان الآن (سؤال مباشر)، ومتأخرة (منذ كم، وزر تخطٍ
-/// مع تنبيه عدم مضاعفة الجرعة). الجرعات المتزامنة تُعرض معها وتُؤكَّد كلها بلمسة واحدة، والتأجيل بخيارات.
+/// تميّز ثلاث حالات: لم يحن الوقت بعد (قادمة للعلم فقط بلا أزرار)، حان الآن (سؤال مباشر)، ومتأخرة (منذ كم،
+/// وزر تخطٍ مع تنبيه عدم مضاعفة الجرعة). الجرعات المتزامنة التي حان وقتها تُؤكَّد كلها بلمسة واحدة، والتأجيل بخيارات.
 struct NextDoseCard: View {
     let item: ReminderItem
     let model: HomeModel
@@ -16,7 +16,10 @@ struct NextDoseCard: View {
                 companions: model.nextDueCompanions,
                 now: context.date,
                 onTaken: { model.markTaken(item.id) },
-                onTakenAll: { model.markTakenAll([item.id] + model.nextDueCompanions.map(\.id)) },
+                onTakenAll: {
+                    let due = model.nextDueCompanions.filter { $0.isActionable(at: .now) }
+                    model.markTakenAll([item.id] + due.map(\.id))
+                },
                 onSnooze: { minutes in model.snooze(item.id, minutes: minutes) },
                 onSkip: { model.skip(item.id) }
             )
@@ -36,14 +39,16 @@ private struct NextDoseCardContent: View {
     /// بعد ربع ساعة من الموعد تُعدّ الجرعة متأخرة.
     private static let overdueGrace: TimeInterval = 15 * 60
 
-    private var isDue: Bool { item.time <= now }
+    private var isDue: Bool { item.isActionable(at: now) }
     private var isOverdue: Bool { item.time.addingTimeInterval(Self.overdueGrace) < now }
     private var lateMinutes: Int { max(0, Int(now.timeIntervalSince(item.time) / 60)) }
+    /// الجرعات المتزامنة التي حان وقتها أيضاً؛ القادمة منها تُعرض للعلم ولا تدخل في «تناول الكل».
+    private var dueCompanions: [ReminderItem] { companions.filter { $0.isActionable(at: now) } }
 
     private var headline: (text: String, tint: Color) {
         if isOverdue { return ("جرعة متأخرة", JorahColor.alert) }
         if isDue { return ("حان وقت الجرعة", JorahColor.alert) }
-        return ("الجرعة التالية", JorahColor.textSecondary)
+        return ("الجرعة القادمة", JorahColor.textSecondary)
     }
 
     var body: some View {
@@ -88,19 +93,25 @@ private struct NextDoseCardContent: View {
                 CompanionDosesRow(companions: companions)
             }
 
-            HStack(spacing: 10) {
-                ActionButton(
-                    title: companions.isEmpty ? "تم التناول" : "تم تناول هذه فقط",
-                    symbolName: "checkmark",
-                    style: isDue ? .prominentGradient : .prominent,
-                    action: onTaken
-                )
-                SnoozeMenuButton(onSnooze: onSnooze)
+            if isDue {
+                HStack(spacing: 10) {
+                    ActionButton(
+                        title: dueCompanions.isEmpty ? "تم التناول" : "تم تناول هذه فقط",
+                        symbolName: "checkmark",
+                        style: .prominentGradient,
+                        action: onTaken
+                    )
+                    SnoozeMenuButton(onSnooze: onSnooze)
+                }
+                .transition(.opacity.combined(with: .move(edge: .top)))
+            } else {
+                UpcomingDoseNotice(time: item.time)
+                    .transition(.opacity)
             }
 
-            if !companions.isEmpty {
+            if isDue && !dueCompanions.isEmpty {
                 ActionButton(
-                    title: "تم تناول الكل (\(companions.count + 1))",
+                    title: "تم تناول الكل (\(dueCompanions.count + 1))",
                     symbolName: "checkmark.circle.fill",
                     style: .prominentGradient,
                     action: onTakenAll
@@ -122,7 +133,7 @@ private struct NextDoseCardContent: View {
         }
         .animation(.spring(duration: 0.4), value: isDue)
         .animation(.spring(duration: 0.4), value: isOverdue)
-        .animation(.spring(duration: 0.3), value: companions.count)
+        .animation(.spring(duration: 0.3), value: dueCompanions.count)
     }
 }
 
@@ -160,6 +171,32 @@ private struct CompanionDosesRow: View {
         }
         .padding(10)
         .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+}
+
+/// تنويه الجرعة القادمة مكان الأزرار: للعلم فقط، والأزرار تظهر عند حلول موعدها.
+struct UpcomingDoseNotice: View {
+    let time: Date
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "clock.badge")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(JorahColor.primary)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("القادمة • \(Text(time, format: .dateTime.hour().minute()))")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(JorahColor.textPrimary)
+                Text("يمكنك تأكيدها عند حلول موعدها.")
+                    .font(.caption)
+                    .foregroundStyle(JorahColor.textSecondary)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 12)
+        .frame(minHeight: JorahMetrics.buttonHeight)
+        .background(JorahColor.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: JorahMetrics.innerCornerRadius, style: .continuous))
+        .accessibilityElement(children: .combine)
     }
 }
 

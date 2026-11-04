@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// بطاقة دواء في جدول اليوم: أيقونة الحالة، الاسم والجرعة، الوقت وحالته النسبية،
-/// وأزرار سريعة (تم/تأجيل) تظهر فقط للجرعة المعلّقة التي حان وقتها أو اقترب.
+/// وأزرار سريعة (تم/تأجيل) تظهر فقط للجرعة المعلّقة التي حان وقتها أو فات؛ القادمة تُعرض للعلم فقط.
 struct MedicationCard: View {
     let item: ReminderItem
     let model: HomeModel
@@ -22,11 +22,9 @@ private struct MedicationCardContent: View {
     let showsQuickActions: Bool
 
     private static let overdueGrace: TimeInterval = 15 * 60
-    /// تظهر الأزرار السريعة قبل الموعد بنصف ساعة.
-    private static let earlyWindow: TimeInterval = 30 * 60
 
     private var isActionable: Bool {
-        showsQuickActions && item.status == .pending && item.time.addingTimeInterval(-Self.earlyWindow) <= now
+        showsQuickActions && item.isActionable(at: now)
     }
 
     private var statusLine: (text: String, tint: Color)? {
@@ -46,9 +44,9 @@ private struct MedicationCardContent: View {
                 let minutes = Int(-delta / 60)
                 return (minutes < 60 ? "متأخرة \(minutes) د" : "متأخرة \(minutes / 60) س", JorahColor.alert)
             }
-            if delta <= 0 { return ("حان وقتها الآن", JorahColor.success) }
-            if delta < 60 * 60 { return ("بعد \(Int(delta / 60)) د", JorahColor.warning) }
-            return nil
+            if item.isActionable(at: now) { return ("حان وقتها الآن", JorahColor.success) }
+            if delta < 60 * 60 { return ("القادمة • بعد \(max(1, Int(delta / 60))) د", JorahColor.warning) }
+            return ("القادمة", JorahColor.textSecondary)
         }
     }
 
@@ -127,7 +125,10 @@ private struct MedicationCardContent: View {
         .opacity(item.status == .pending ? 1 : 0.75)
         .animation(.spring(duration: 0.3), value: isActionable)
         .contextMenu {
-            if item.status == .pending {
+            if item.isUpcoming(at: now) {
+                Button("القادمة • \(item.time.formatted(date: .omitted, time: .shortened))", systemImage: "clock.badge") {}
+                    .disabled(true)
+            } else if item.status == .pending {
                 Button("تم التناول", systemImage: "checkmark.circle") {
                     model.markTaken(item.id)
                 }

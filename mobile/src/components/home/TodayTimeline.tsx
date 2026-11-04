@@ -4,7 +4,7 @@ import type { ReactNode } from 'react';
 import { ActionSheetIOS, Alert, Platform, Pressable, ScrollView, View } from 'react-native';
 
 import { Card, Ionicons, T, type IconName } from '@/components/ui';
-import { dayPeriod, formatTime, isSameDay, periodTitles, toArabicDigits, type DayPeriod, type DoseStatus, type ReminderItem } from '@/lib/model';
+import { dayPeriod, formatTime, isDoseUpcoming, isSameDay, periodTitles, toArabicDigits, type DayPeriod, type DoseStatus, type ReminderItem } from '@/lib/model';
 import { useStore } from '@/lib/store';
 import { metrics, useColors } from '@/theme';
 
@@ -95,7 +95,10 @@ function StatusBadge({ status, isCritical }: { status: DoseStatus; isCritical: b
   );
 }
 
-/** بطاقة دواء في جدول اليوم (MedicationCard): ضغطة تفتح تفاصيل الدواء، وضغطة مطوّلة تعرض الإجراءات. */
+/**
+ * بطاقة دواء في جدول اليوم (MedicationCard): ضغطة تفتح تفاصيل الدواء، وضغطة مطوّلة تعرض الإجراءات
+ * إن حان وقت الجرعة أو فات؛ الجرعة القادمة تعرض تنويهاً بموعدها فقط.
+ */
 function MedicationCard({ item }: { item: ReminderItem }) {
   const colors = useColors();
   const { markTaken, snooze, skip } = useStore();
@@ -104,6 +107,10 @@ function MedicationCard({ item }: { item: ReminderItem }) {
 
   const showActions = () => {
     if (item.status !== 'pending') return;
+    if (isDoseUpcoming(item)) {
+      Alert.alert(item.title, `القادمة • ${formatTime(time)}\nيمكنك تأكيدها عند حلول موعدها.`);
+      return;
+    }
     const actions = [
       { title: 'تم التناول', run: () => markTaken(item.id) },
       { title: 'تأجيل ١٥ دقيقة', run: () => snooze(item.id) },

@@ -36,7 +36,7 @@ struct AlertsView: View {
                         if !feed.overdue.isEmpty {
                             AlertSection(title: "جرعات فائتة", symbolName: "exclamationmark.triangle.fill", tint: JorahColor.alert, count: feed.overdue.count) {
                                 ForEach(feed.overdue) { item in
-                                    DoseAlertRow(item: item, model: model, tint: JorahColor.alert, badge: "فائتة")
+                                    DoseAlertRow(item: item, model: model, tint: JorahColor.alert, badge: "فائتة", now: context.date)
                                 }
                             }
                         }
@@ -44,7 +44,7 @@ struct AlertsView: View {
                         if !feed.dueNow.isEmpty {
                             AlertSection(title: "مستحقة الآن", symbolName: "alarm.fill", tint: JorahColor.warning, count: feed.dueNow.count) {
                                 ForEach(feed.dueNow) { item in
-                                    DoseAlertRow(item: item, model: model, tint: JorahColor.warning, badge: "الآن")
+                                    DoseAlertRow(item: item, model: model, tint: JorahColor.warning, badge: item.isUpcoming(at: context.date) ? "القادمة" : "الآن", now: context.date)
                                 }
                             }
                         }
@@ -204,12 +204,13 @@ private struct AlertSection<Content: View>: View {
 
 // MARK: - الصفوف
 
-/// جرعة فائتة أو مستحقة الآن مع أزرار: تم، تأجيل، تخطي.
+/// جرعة فائتة أو مستحقة الآن مع أزرار: تم، تأجيل، تخطي؛ وإن لم يحن وقتها بعد فتنويه «القادمة» بلا أزرار.
 private struct DoseAlertRow: View {
     let item: ReminderItem
     let model: HomeModel
     let tint: Color
     let badge: LocalizedStringKey
+    let now: Date
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -246,23 +247,27 @@ private struct DoseAlertRow: View {
                 }
             }
 
-            HStack(spacing: 8) {
-                QuickAction(title: "تم التناول", symbolName: "checkmark", tint: JorahColor.success, prominent: true) {
-                    model.markTaken(item.id)
-                }
-                Menu {
-                    ForEach(SnoozeOption.allCases) { option in
-                        Button("تأجيل \(option.title)", systemImage: "clock.arrow.circlepath") {
-                            model.snooze(item.id, minutes: option.minutes)
-                        }
+            if item.isUpcoming(at: now) {
+                UpcomingDoseNotice(time: item.time)
+            } else {
+                HStack(spacing: 8) {
+                    QuickAction(title: "تم التناول", symbolName: "checkmark", tint: JorahColor.success, prominent: true) {
+                        model.markTaken(item.id)
                     }
-                } label: {
-                    QuickActionLabel(title: "تأجيل", symbolName: "clock.arrow.circlepath", tint: JorahColor.warning, prominent: false)
-                }
-                .buttonStyle(.pressable)
+                    Menu {
+                        ForEach(SnoozeOption.allCases) { option in
+                            Button("تأجيل \(option.title)", systemImage: "clock.arrow.circlepath") {
+                                model.snooze(item.id, minutes: option.minutes)
+                            }
+                        }
+                    } label: {
+                        QuickActionLabel(title: "تأجيل", symbolName: "clock.arrow.circlepath", tint: JorahColor.warning, prominent: false)
+                    }
+                    .buttonStyle(.pressable)
 
-                QuickAction(title: "تخطي", symbolName: "xmark", tint: JorahColor.textSecondary, prominent: false) {
-                    model.skip(item.id)
+                    QuickAction(title: "تخطي", symbolName: "xmark", tint: JorahColor.textSecondary, prominent: false) {
+                        model.skip(item.id)
+                    }
                 }
             }
         }

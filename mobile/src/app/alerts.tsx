@@ -3,9 +3,10 @@ import { useEffect, useMemo, type ReactNode } from 'react';
 import { Pressable, ScrollView, View } from 'react-native';
 
 import { ScreenHeader } from '@/components/ScreenHeader';
+import { UpcomingDoseNotice } from '@/components/home/NextDoseCard';
 import { Card, Ionicons, PillIcon, T, type IconName } from '@/components/ui';
 import { agentMessageIcon, useInsights, type AgentMessage } from '@/lib/insights';
-import { alertFeed, alertFeedIsEmpty, alertUrgentCount, formatDate, formatTime, type AlertFeed, type MedicationInfo, type ReminderItem } from '@/lib/model';
+import { alertFeed, alertFeedIsEmpty, alertUrgentCount, formatDate, formatTime, isDoseUpcoming, type AlertFeed, type MedicationInfo, type ReminderItem } from '@/lib/model';
 import { useStore } from '@/lib/store';
 import { useNow } from '@/lib/useNow';
 import { metrics, useColors } from '@/theme';
@@ -59,7 +60,7 @@ export default function AlertsScreen() {
         {feed.overdue.length > 0 && (
           <AlertSection title="جرعات فائتة" icon="warning" tint={colors.alert} count={feed.overdue.length}>
             {feed.overdue.map((item) => (
-              <DoseAlertRow key={item.id} item={item} tint={colors.alert} badge="فائتة" onOpen={() => openMedication(item.title)} />
+              <DoseAlertRow key={item.id} item={item} tint={colors.alert} badge="فائتة" now={now} onOpen={() => openMedication(item.title)} />
             ))}
           </AlertSection>
         )}
@@ -67,7 +68,7 @@ export default function AlertsScreen() {
         {feed.dueNow.length > 0 && (
           <AlertSection title="مستحقة الآن" icon="alarm" tint={colors.warning} count={feed.dueNow.length}>
             {feed.dueNow.map((item) => (
-              <DoseAlertRow key={item.id} item={item} tint={colors.warning} badge="الآن" onOpen={() => openMedication(item.title)} />
+              <DoseAlertRow key={item.id} item={item} tint={colors.warning} badge={isDoseUpcoming(item, now) ? 'القادمة' : 'الآن'} now={now} onOpen={() => openMedication(item.title)} />
             ))}
           </AlertSection>
         )}
@@ -180,8 +181,8 @@ function Badge({ text, tint }: { text: string; tint: string }) {
 
 // MARK: - الصفوف
 
-/** جرعة فائتة أو مستحقة الآن مع أزرار: تم، تأجيل، تخطي. */
-function DoseAlertRow({ item, tint, badge, onOpen }: { item: ReminderItem; tint: string; badge: string; onOpen: () => void }) {
+/** جرعة فائتة أو مستحقة الآن مع أزرار: تم، تأجيل، تخطي؛ وإن لم يحن وقتها بعد فتنويه «القادمة» بلا أزرار. */
+function DoseAlertRow({ item, tint, badge, now, onOpen }: { item: ReminderItem; tint: string; badge: string; now: number; onOpen: () => void }) {
   const colors = useColors();
   const { snapshot, markTaken, snooze, skip } = useStore();
   const medication = snapshot.medications.find((m) => m.name === item.title);
@@ -209,11 +210,15 @@ function DoseAlertRow({ item, tint, badge, onOpen }: { item: ReminderItem; tint:
           <Badge text={badge} tint={tint} />
         </View>
       </Pressable>
-      <View style={{ flexDirection: 'row', gap: 8 }}>
-        <QuickAction title="تم التناول" icon="checkmark" tint={colors.success} prominent onPress={() => markTaken(item.id)} />
-        <QuickAction title="تأجيل ١٥ د" icon="alarm-outline" tint={colors.warning} onPress={() => snooze(item.id)} />
-        <QuickAction title="تخطي" icon="close" tint={colors.textSecondary} onPress={() => skip(item.id)} />
-      </View>
+      {isDoseUpcoming(item, now) ? (
+        <UpcomingDoseNotice time={new Date(item.time)} />
+      ) : (
+        <View style={{ flexDirection: 'row', gap: 8 }}>
+          <QuickAction title="تم التناول" icon="checkmark" tint={colors.success} prominent onPress={() => markTaken(item.id)} />
+          <QuickAction title="تأجيل ١٥ د" icon="alarm-outline" tint={colors.warning} onPress={() => snooze(item.id)} />
+          <QuickAction title="تخطي" icon="close" tint={colors.textSecondary} onPress={() => skip(item.id)} />
+        </View>
+      )}
     </View>
   );
 }

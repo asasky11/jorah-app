@@ -13,6 +13,7 @@ import {
   dosesOf,
   formatTime,
   instructionTitles,
+  isDoseActionable,
   isLowStock,
   minutesLabel,
   toArabicDigits,
@@ -266,7 +267,7 @@ function DoseLogCard({ doses, now, onTaken, onSnooze, onSkip }: { doses: Reminde
       {recent.length === 0 ? <T size={13} color={colors.textSecondary}>لا جرعات مسجّلة.</T> : null}
       {recent.map((dose, index) => {
         const time = new Date(dose.time);
-        const due = dose.status === 'pending' && time.getTime() <= now;
+        const due = isDoseActionable(dose, now);
         return (
           <View key={dose.id}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: metrics.minTouch }}>
