@@ -1,4 +1,7 @@
 import SwiftUI
+#if canImport(FirebaseAuth)
+import FirebaseAuth
+#endif
 
 /// شاشة الإعدادات العامة والتخصيص: الحساب، التنبيهات والأدوية، المظهر ووضع الزهايمر،
 /// التقويم والمزامنة، الخصوصية والنسخ الاحتياطي، الدعم، وتسجيل الخروج.
@@ -17,8 +20,11 @@ struct SettingsView: View {
     /// حالة ربط التقويم لعرضها تحت مفتاحي Apple وGoogle.
     @Environment(CalendarSyncService.self) private var calendarSync: CalendarSyncService?
     @Environment(ICloudBackupService.self) private var iCloudBackup: ICloudBackupService?
+    /// المرضى الذين يتابعهم هذا الحساب؛ يُفك ربطه لديهم عند حذف الحساب.
+    @Environment(PatientLinkModel.self) private var patientLink: PatientLinkModel?
 
     @State private var isPickingTone = false
+    @State private var isDeletingAccount = false
     @State private var isShowingAbout = false
     @State private var isShowingWhatsNew = false
     @State private var isConfirmingSignOut = false
@@ -105,6 +111,10 @@ struct SettingsView: View {
                         if settingsModel.settings.iCloudBackup, let iCloudBackup {
                             ICloudStatusRow(service: iCloudBackup)
                         }
+                        if auth.account?.provider != .guest {
+                            FormDivider()
+                            DeleteAccountRow { isDeletingAccount = true }
+                        }
                     }
 
                     FormCard(title: "الدعم وعن التطبيق", symbolName: "questionmark.circle.fill", tint: JorahColor.tint) {
@@ -153,7 +163,15 @@ struct SettingsView: View {
         }
         .navigationTitle("الإعدادات")
         .toolbarTitleDisplayMode(.inline)
-        .toolbar((isPickingTone || isShowingAbout || isShowingWhatsNew) ? .hidden : .visible, for: .navigationBar)
+        .toolbar((isPickingTone || isShowingAbout || isShowingWhatsNew || isDeletingAccount) ? .hidden : .visible, for: .navigationBar)
+        .centeredModal(isPresented: $isDeletingAccount) {
+            DeleteAccountWindow(
+                account: auth.account,
+                sessionState: auth.sessionState,
+                onDelete: { password in try await deleteAccount(password: password) },
+                onDismiss: { isDeletingAccount = false }
+            )
+        }
         .centeredModal(isPresented: $isShowingWhatsNew) {
             WhatsNewWindow(note: ReleaseNotes.current, onDismiss: { isShowingWhatsNew = false })
         }
@@ -180,7 +198,29 @@ struct SettingsView: View {
         .tint(JorahColor.tint)
     }
 
-    /// رفع فوري للقطة الحالية من زر «مزامنة الآن».
+    /// حذف الحساب نهائياً: السحاب أولاً (وإلا تتوقف العملية بخطأ يُعرض في النافذة)، ثم البيانات المحلية، ثم الخروج.
+    private func deleteAccount(password: String?) async throws {
+        let linkedPatients = patientLink?.patients.map(\.uid) ?? []
+        #if canImport(FirebaseAuth) && canImport(FirebaseFirestore)
+        try await AccountDeletionService.deleteAccount(linkedPatientUIDs: linkedPatients, password: password)
+        #endif
+        isDeletingAccount = false
+        auth.signOut()
+        wipeLocalData()
+    }
+
+    /// يمسح كل ما حُفظ على الجهاز لهذا الحساب: ملف التذكيرات ومرفقاته، والملف الطبي، والشركاء، والمفاتيح المحلية.
+    private func wipeLocalData() {
+        home.replaceAll(items: [], medications: [])
+        profileModel.reset()
+        caregivers.replaceAll([])
+        for patient in patientLink?.patients ?? [] { patientLink?.unlink(uid: patient.uid) }
+        let defaults = UserDefaults.standard
+        for key in defaults.dictionaryRepresentation().keys where key.hasPrefix("jorah.") {
+            defaults.removeObject(forKey: key)
+        }
+    }
+
     /// تفعيل القفل يتطلب نجاح تحقق واحد أولاً حتى لا يُقفل المستخدم على نفسه بجهاز بلا Face ID أو رمز.
     private func toggleAppLock(_ isOn: Bool) {
         guard isOn else {
@@ -700,6 +740,175 @@ private struct TonePickerWindow: View {
             }
             .padding(JorahMetrics.screenMargin)
         }
+    }
+}
+
+/// صف «حذف الحساب» بلون التحذير داخل بطاقة الخصوصية (نفس التصميم في أندرويد).
+private struct DeleteAccountRow: View {
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                Image(systemName: "person.crop.circle.badge.xmark")
+                    .font(.body)
+                    .foregroundStyle(JorahColor.alert)
+                    .frame(width: 24)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("حذف الحساب")
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(JorahColor.alert)
+                    Text("يحذف حسابك وكل بياناتك السحابية نهائياً")
+                        .font(.caption)
+                        .foregroundStyle(JorahColor.textSecondary)
+                }
+                Spacer()
+                Image(systemName: "chevron.backward")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(JorahColor.textSecondary)
+            }
+            .frame(minHeight: JorahMetrics.minTouchTarget)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.pressable)
+    }
+}
+
+/// نافذة تأكيد حذف الحساب: شرح ما سيُحذف، كتابة كلمة «حذف»، وكلمة المرور لحسابات البريد.
+private struct DeleteAccountWindow: View {
+    let account: AuthModel.Account?
+    let sessionState: AuthModel.SessionState
+    let onDelete: (String?) async throws -> Void
+    let onDismiss: () -> Void
+
+    /// الكلمة التي يجب كتابتها حرفياً لتفعيل زر الحذف.
+    static let confirmationWord = "حذف"
+
+    @State private var typedWord = ""
+    @State private var password = ""
+    @State private var isDeleting = false
+    @State private var errorMessage: String?
+
+    private var needsPassword: Bool { account?.provider == .email }
+    private var canDelete: Bool {
+        typedWord.trimmingCharacters(in: .whitespaces) == Self.confirmationWord
+            && (!needsPassword || !password.isEmpty)
+            && !isDeleting
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ModalHeader(title: "حذف الحساب", onCancel: onDismiss)
+            VStack(alignment: .leading, spacing: 14) {
+                Label {
+                    Text("هذا الإجراء نهائي ولا يمكن التراجع عنه.")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(JorahColor.alert)
+                } icon: {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(JorahColor.alert)
+                }
+                VStack(alignment: .leading, spacing: 6) {
+                    bullet("أدويتك وتذكيراتك ومواعيدك وملفك الطبي من السحاب")
+                    bullet("موقعك وتنبيهاتك وسجل الرعاية المشترك")
+                    bullet("ربطك مع شركاء الرعاية وربطهم بك")
+                    bullet("حساب الدخول نفسه؛ يمكنك إنشاء حساب جديد لاحقاً")
+                }
+                Text("النسخ على هذا الجهاز تُمسح أيضاً. نسخ iCloud وملفات التصدير التي حفظتها بنفسك تبقى تحت سيطرتك.")
+                    .font(.footnote)
+                    .foregroundStyle(JorahColor.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                if sessionState == .expired {
+                    Text("انتهت جلسة الحساب السحابي. أعد تسجيل الدخول من بطاقة الحساب ثم عد إلى هنا.")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(JorahColor.warning)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("اكتب «\(Self.confirmationWord)» للتأكيد")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(JorahColor.textSecondary)
+                    AuthTextField(symbolName: "keyboard", placeholder: "حذف", text: $typedWord)
+                    if needsPassword {
+                        AuthSecureField(placeholder: "كلمة المرور لتأكيد هويتك", text: $password)
+                    }
+                }
+
+                if let errorMessage {
+                    Text(errorMessage)
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(JorahColor.alert)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                Button {
+                    Task { await performDeletion() }
+                } label: {
+                    HStack(spacing: 8) {
+                        if isDeleting {
+                            ProgressView().tint(.white)
+                        } else {
+                            Image(systemName: "trash.fill")
+                        }
+                        Text(isDeleting ? "جارٍ حذف الحساب…" : "حذف الحساب نهائياً")
+                    }
+                    .font(.headline)
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 52)
+                    .background(JorahColor.alert.opacity(canDelete ? 1 : 0.45), in: RoundedRectangle(cornerRadius: JorahMetrics.innerCornerRadius, style: .continuous))
+                }
+                .buttonStyle(.pressable)
+                .disabled(!canDelete || sessionState == .expired)
+            }
+            .padding(JorahMetrics.screenMargin)
+        }
+        .interactiveDismissDisabled(isDeleting)
+    }
+
+    private func bullet(_ text: LocalizedStringKey) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            Image(systemName: "minus.circle.fill")
+                .font(.caption)
+                .foregroundStyle(JorahColor.alert)
+                .padding(.top, 3)
+            Text(text)
+                .font(.subheadline)
+                .foregroundStyle(JorahColor.textPrimary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func performDeletion() async {
+        isDeleting = true
+        errorMessage = nil
+        do {
+            try await onDelete(needsPassword ? password : nil)
+        } catch {
+            errorMessage = Self.arabicMessage(for: error)
+        }
+        isDeleting = false
+    }
+
+    private static func arabicMessage(for error: any Error) -> String {
+        if let known = error as? AccountDeletionService.DeletionError { return known.localizedDescription }
+        #if canImport(FirebaseAuth)
+        switch (error as NSError).code {
+        case AuthErrorCode.wrongPassword.rawValue, AuthErrorCode.invalidCredential.rawValue:
+            return "كلمة المرور غير صحيحة."
+        case AuthErrorCode.networkError.rawValue:
+            return "لا يوجد اتصال بالإنترنت."
+        case AuthErrorCode.tooManyRequests.rawValue:
+            return "محاولات كثيرة، انتظر قليلاً ثم أعد المحاولة."
+        case AuthErrorCode.userMismatch.rawValue:
+            return "الحساب الذي أكّدت هويته يختلف عن الحساب الحالي."
+        default:
+            break
+        }
+        #endif
+        return "تعذّر حذف الحساب: \(error.localizedDescription)"
     }
 }
 
