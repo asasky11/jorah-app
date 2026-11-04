@@ -146,8 +146,7 @@ struct SettingsView: View {
                 }
                 .padding(.horizontal, JorahMetrics.screenMargin)
                 .padding(.vertical, 8)
-                .frame(maxWidth: 560)
-                .frame(maxWidth: .infinity)
+                .readableWidth()
             }
             .scrollIndicators(.hidden)
         }

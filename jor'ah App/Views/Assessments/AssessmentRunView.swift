@@ -103,8 +103,7 @@ struct AssessmentRunView: View {
                 }
                 .padding(.horizontal, JorahMetrics.screenMargin)
                 .padding(.vertical, 8)
-                .frame(maxWidth: 560)
-                .frame(maxWidth: .infinity)
+                .readableWidth()
             }
             .scrollIndicators(.hidden)
             .scrollDismissesKeyboard(.interactively)
@@ -475,8 +474,7 @@ private struct AssessmentResultScreen: View {
             }
             .padding(.horizontal, JorahMetrics.screenMargin)
             .padding(.vertical, 8)
-            .frame(maxWidth: 560)
-            .frame(maxWidth: .infinity)
+            .readableWidth()
         }
         .scrollIndicators(.hidden)
     }

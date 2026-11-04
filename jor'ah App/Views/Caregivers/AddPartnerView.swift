@@ -80,8 +80,7 @@ struct AddPartnerView: View {
                 }
                 .padding(.horizontal, JorahMetrics.screenMargin)
                 .padding(.vertical, 8)
-                .frame(maxWidth: 560)
-                .frame(maxWidth: .infinity)
+                .readableWidth()
                 .animation(.spring(duration: 0.3), value: hasSelection)
             }
             .scrollDismissesKeyboard(.interactively)

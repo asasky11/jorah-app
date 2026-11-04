@@ -60,8 +60,7 @@ struct AppointmentDetailsView: View {
                     .padding(.horizontal, JorahMetrics.screenMargin)
                     .padding(.top, 8)
                     .padding(.bottom, 120)
-                    .frame(maxWidth: 560)
-                    .frame(maxWidth: .infinity)
+                    .readableWidth()
                 }
                 .scrollIndicators(.hidden)
                 .safeAreaInset(edge: .bottom) {
