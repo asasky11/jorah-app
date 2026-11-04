@@ -29,22 +29,32 @@ struct FormCard<Content: View>: View {
 }
 
 /// حقل نصي بأيقونة دلالية ومساحة لمس لا تقل عن 44 نقطة.
+/// النمط البارز (`isProminent`) حقل أطول بخط أكبر وخلفية مستقلة، للحقول الأساسية التي يكثر فيها الخطأ المطبعي.
 struct IconTextField: View {
     let symbolName: String
     let placeholder: LocalizedStringKey
     @Binding var text: String
+    var isProminent = false
 
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: isProminent ? 12 : 10) {
             Image(systemName: symbolName)
-                .font(.body)
+                .font(isProminent ? .title3 : .body)
                 .foregroundStyle(JorahColor.textSecondary)
-                .frame(width: 24)
+                .frame(width: isProminent ? 28 : 24)
             TextField(placeholder, text: $text)
-                .font(.body)
+                .font(isProminent ? .title3 : .body)
                 .foregroundStyle(JorahColor.textPrimary)
+                .frame(maxWidth: .infinity, minHeight: isProminent ? 56 : JorahMetrics.minTouchTarget)
         }
-        .frame(minHeight: JorahMetrics.minTouchTarget)
+        .padding(.horizontal, isProminent ? 14 : 0)
+        .frame(minHeight: isProminent ? 56 : JorahMetrics.minTouchTarget)
+        .background {
+            if isProminent {
+                RoundedRectangle(cornerRadius: JorahMetrics.innerCornerRadius, style: .continuous)
+                    .fill(Color.primary.opacity(0.06))
+            }
+        }
     }
 }
 

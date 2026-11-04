@@ -6,10 +6,11 @@ import { Alert, KeyboardAvoidingView, Platform, Pressable, ScrollView, View } fr
 import { openLocationInMaps } from '@/components/appointments/AppointmentRow';
 import { DateTimeRows, FormRow } from '@/components/appointments/DateTimeRows';
 import { leadTimeOptions, leadTimeSeconds, leadTimeTitles, matchingLeadTime, type ReminderLeadTime } from '@/components/appointments/leadTime';
+import { ImageTextButtons, imageTextFailureMessage } from '@/components/ImageTextButtons';
 import { ScreenHeader } from '@/components/ScreenHeader';
 import { Card, CardHeader, Chip, Divider, Field, Ionicons, PrimaryButton, SecondaryButton, T } from '@/components/ui';
-import { parseAppointmentSMS } from '@/lib/appointmentSMS';
-import { hospitalRecordSummary, isoDate, type ReminderItem } from '@/lib/model';
+import { fallbackSpecialty, parseAppointmentSMS } from '@/lib/appointmentSMS';
+import { findDuplicateAppointment, hospitalRecordSummary, isoDate, type ReminderItem } from '@/lib/model';
 import { useStore } from '@/lib/store';
 import { metrics, useColors } from '@/theme';
 
@@ -30,6 +31,8 @@ export default function AddAppointmentScreen() {
   const [leadTime, setLeadTime] = useState<ReminderLeadTime>(existing ? matchingLeadTime(existing.reminderLeadTime) : 'twoHours');
   const [recordID, setRecordID] = useState<string | undefined>(existing?.hospitalRecordID);
   const [sms, setSms] = useState('');
+  /** ملخص ما تمت تعبئته بعد آخر تحليل ناجح لرسالة الموعد. */
+  const [filledSummary, setFilledSummary] = useState<string>();
 
   const canSave = title.trim().length > 0;
   // عند التعديل نسمح بتاريخ الموعد الأصلي حتى لو كان في الماضي.
@@ -41,26 +44,59 @@ export default function AddAppointmentScreen() {
     return original < today ? original : today;
   }, [existing]);
 
-  const applySMS = (text: string) => {
-    const parsed = parseAppointmentSMS(text);
+  /**
+   * يملأ الحقول من رسالة موعد معروفة؛ إن لم تذكر الرسالة وقتاً يبقى الوقت المختار حالياً كما هو.
+   * `fromImage`: النص مقروء من صورة شاشة، وقد لا تُقرأ فيه كلمة «موعد» العربية؛ وبما أن المستخدم اختار
+   * استيراد موعد فنفترضها إن لم يُفهم النص كما هو.
+   */
+  const applySMS = (text: string, { silent = false, fromImage = false } = {}) => {
+    const parsed = parseAppointmentSMS(text) ?? (fromImage ? parseAppointmentSMS(`موعد\n${text}`) : null);
     if (!parsed) {
-      Alert.alert('لم يتم التعرّف على الرسالة', 'تأكد أن النص المنسوخ هو رسالة تذكير بموعد من منظومة «موعدي» التابعة لوزارة الصحة.');
+      setFilledSummary(undefined);
+      if (!silent) {
+        Alert.alert(
+          'لم يتم التعرّف على الموعد',
+          fromImage
+            ? 'قرأنا نص الصورة لكن لم نجد فيه تاريخ موعد واضحاً. راجع النص في الحقل وعدّله إن لزم.'
+            : 'النص لا يحوي تاريخ موعد واضحاً. تأكد أنك نسخت رسالة الموعد كاملة، أو عدّل النص في الحقل.',
+        );
+      }
       return;
     }
     setTitle(`موعد ${parsed.specialty}`);
+    if (parsed.doctor) setDoctor(parsed.doctor);
     if (parsed.location) setLocation(parsed.location);
-    setDate(parsed.date);
-    if (parsed.attachedURL && !notes.trim()) setNotes(`رابط من الرسالة: ${parsed.attachedURL}`);
+    if (parsed.hasTime) setDate(parsed.date);
+    else {
+      const next = new Date(parsed.date);
+      next.setHours(date.getHours(), date.getMinutes(), 0, 0);
+      setDate(next);
+    }
+    if (parsed.notes && !notes.trim()) setNotes(parsed.notes);
+
+    const filled: string[] = [];
+    if (parsed.specialty !== fallbackSpecialty) filled.push('التخصص');
+    if (parsed.doctor) filled.push('الطبيب');
+    if (parsed.location) filled.push('الموقع');
+    filled.push(parsed.hasTime ? 'التاريخ والوقت' : 'التاريخ');
+    if (parsed.notes) filled.push('الملاحظات');
+    setFilledSummary(`تمت تعبئة: ${filled.join('، ')}${parsed.hasTime ? '' : '. لم تذكر الرسالة وقتاً، اضبطه يدوياً.'}`);
   };
 
   const pasteFromClipboard = async () => {
     const text = await Clipboard.getStringAsync();
     if (!text.trim()) {
-      Alert.alert('الحافظة فارغة', 'انسخ رسالة الموعد أولاً ثم اضغط «لصق».');
+      Alert.alert('الحافظة فارغة', 'افتح رسالة الموعد، اضغط عليها مطولاً واختر «نسخ»، ثم عُد واضغط «لصق الرسالة».');
       return;
     }
     setSms(text);
     applySMS(text);
+  };
+
+  /** نص صورة شاشة الرسالة يوضع في الحقل ليراجعه المستخدم، ثم يُحلَّل كالرسالة الملصقة. */
+  const applyImageText = (text: string) => {
+    setSms(text);
+    applySMS(text, { fromImage: true });
   };
 
   /** عند اختيار ملف طبي والموقع فارغ أو يساوي مستشفى الملف السابق، يُملأ الموقع باسم المستشفى. */
@@ -78,6 +114,12 @@ export default function AddAppointmentScreen() {
     const trimmedLocation = location.trim();
     const trimmedNotes = notes.trim();
     const seconds = leadTimeSeconds(leadTime);
+    const duplicate = findDuplicateAppointment(snapshot.items, { title, location: trimmedLocation, time: date, excludingID: existing?.id });
+    if (duplicate) {
+      const when = new Date(duplicate.time).toLocaleString('ar', { day: 'numeric', month: 'long', hour: 'numeric', minute: '2-digit' });
+      Alert.alert('هذا الموعد مضاف مسبقاً', `يوجد موعد «${duplicate.title}» في الوقت نفسه (${when}). لن يُضاف مرة أخرى.`);
+      return;
+    }
     if (existing) {
       const updated: ReminderItem = { ...existing, title: title.trim(), detail: doctor.trim(), time: isoDate(date) };
       if (trimmedLocation) updated.location = trimmedLocation;
@@ -110,9 +152,9 @@ export default function AddAppointmentScreen() {
         <ScrollView contentContainerStyle={{ padding: metrics.screenMargin, gap: metrics.cardSpacing }} keyboardShouldPersistTaps="handled">
           {!isEditing && (
             <Card>
-              <CardHeader title="رسالة موعد من موعدي" icon="mail-unread-outline" tint={colors.appointment} />
+              <CardHeader title="تعبئة تلقائية من رسالة الموعد" icon="mail-unread-outline" tint={colors.appointment} />
               <T size={13} color={colors.textSecondary} style={{ marginBottom: 10 }}>
-                وصلتك رسالة تذكير بموعد من وزارة الصحة؟ انسخها ثم الصقها هنا لتعبئة الحقول تلقائياً.
+                الصق رسالة تذكير الموعد (موعدي، صحتي، أو التجمع الصحي) أو صوّرها أو اختر صورة شاشة لها، وستُعبّأ الحقول تلقائياً لتراجعها قبل الحفظ.
               </T>
               <Field
                 icon="chatbox-ellipses-outline"
@@ -120,11 +162,29 @@ export default function AddAppointmentScreen() {
                 value={sms}
                 onChangeText={(text) => {
                   setSms(text);
-                  if (text.trim().length > 20 && parseAppointmentSMS(text)) applySMS(text);
+                  if (text.trim().length > 20) applySMS(text, { silent: true });
                 }}
                 multiline
               />
-              <SecondaryButton title="لصق من الحافظة" icon="clipboard-outline" color={colors.appointment} onPress={pasteFromClipboard} style={{ marginTop: 10 }} />
+              {filledSummary ? (
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 8 }}>
+                  <Ionicons name="checkmark-circle" size={16} color={colors.success} />
+                  <T size={13} weight="semibold" color={colors.success} style={{ flex: 1 }}>
+                    {filledSummary}
+                  </T>
+                </View>
+              ) : null}
+              <SecondaryButton title="لصق الرسالة" icon="clipboard-outline" color={colors.appointment} onPress={pasteFromClipboard} style={{ marginTop: 10 }} />
+              <View style={{ marginTop: 10 }}>
+                <ImageTextButtons
+                  cameraTitle="تصوير الرسالة"
+                  libraryTitle="صورة شاشة"
+                  busyText="جارٍ قراءة الرسالة من الصورة…"
+                  tint={colors.appointment}
+                  onText={applyImageText}
+                  onFailure={(reason) => Alert.alert('لم يتم التعرّف على الموعد', imageTextFailureMessage(reason, 'لم نتمكن من قراءة نص في الصورة. جرّب صورة شاشة أوضح لرسالة الموعد.'))}
+                />
+              </View>
             </Card>
           )}
 

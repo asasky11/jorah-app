@@ -193,12 +193,13 @@ export function SecondaryButton({
   );
 }
 
-export function Field({ icon, style, ...props }: TextInputProps & { icon: IconName; style?: StyleProp<TextStyle> }) {
+/** حقل نصي بأيقونة؛ `prominent` حقل أطول بخط أكبر للحقول الأساسية التي يكثر فيها الخطأ المطبعي. */
+export function Field({ icon, style, prominent, ...props }: TextInputProps & { icon: IconName; style?: StyleProp<TextStyle>; prominent?: boolean }) {
   const colors = useColors();
   return (
     <View
       style={{
-        height: 50,
+        height: prominent ? 58 : 50,
         borderRadius: metrics.innerRadius,
         backgroundColor: colors.field,
         flexDirection: 'row',
@@ -207,12 +208,12 @@ export function Field({ icon, style, ...props }: TextInputProps & { icon: IconNa
         gap: 10,
       }}
     >
-      <Ionicons name={icon} size={20} color={colors.textSecondary} />
+      <Ionicons name={icon} size={prominent ? 22 : 20} color={colors.textSecondary} />
       <TextInput
         placeholderTextColor={colors.textSecondary}
         {...props}
         style={[
-          { flex: 1, height: '100%', fontFamily: fonts.regular, fontSize: 15, color: colors.textPrimary },
+          { flex: 1, height: '100%', fontFamily: fonts.regular, fontSize: prominent ? 18 : 15, color: colors.textPrimary },
           style,
         ]}
       />

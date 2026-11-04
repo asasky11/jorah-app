@@ -1,7 +1,8 @@
 import { router, useLocalSearchParams } from 'expo-router';
-import { useMemo, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import { Alert, KeyboardAvoidingView, Linking, Platform, Pressable, ScrollView, Switch, View } from 'react-native';
 
+import { ImageTextButtons, imageTextFailureMessage } from '@/components/ImageTextButtons';
 import { ScreenHeader } from '@/components/ScreenHeader';
 import { DrugLookupRow, FormRow, InteractionsList, useCatalogVersion } from '@/components/medications/ClinicalProfileCard';
 import { PillPicker } from '@/components/medications/PillVisual';
@@ -22,11 +23,15 @@ import {
   type PillShape,
   type RepeatRule,
 } from '@/lib/model';
+import { drugFromRecognizedText } from '@/lib/prescriptionImport';
 import { analyze, criticalIssues, type ScheduleAnalysis } from '@/lib/scheduleAdvisor';
 import { useStore } from '@/lib/store';
 import { metrics, useColors } from '@/theme';
 
 type RepeatKind = RepeatRule['kind'];
+
+// البطاقات التي لا تتأثر بحقل الاسم لا يُعاد رسمها مع كل حرف.
+const MemoPillPicker = memo(PillPicker);
 
 /** الأيام من السبت إلى الجمعة بترقيم Swift (الأحد = 1 … السبت = 7). */
 const weekdays = [
@@ -87,32 +92,54 @@ export default function AddMedication() {
   const [remaining, setRemaining] = useState(initial?.info.remainingCount ?? 30);
   const [threshold, setThreshold] = useState(initial?.info.lowStockThreshold ?? 5);
   const [editingTime, setEditingTime] = useState<number | null>(null);
+  /** نتيجة آخر قراءة لصورة العبوة، تُعرض تحت زرّي التصوير. */
+  const [photoStatus, setPhotoStatus] = useState<{ text: string; isError: boolean } | null>(null);
   const catalogVersion = useCatalogVersion();
 
   const trimmedName = name.trim();
   const canSave = trimmedName.length > 0 && times.length > 0 && (repeat !== 'weekdays' || days.length > 0);
   const rule: RepeatRule = repeat === 'weekdays' ? { kind: 'weekdays', weekdays: days } : { kind: repeat };
 
+  // المطابقة مع الكتالوج والتحليل الذكي ثقيلان، وكانا يُعادان مع كل حرف فيتأخر ظهور الكتابة؛
+  // يُبنيان على الاسم بعد توقف الكتابة قليلاً (كما في iOS)، والحقل الفارغ يُفرَّغ فوراً.
+  const [debouncedName, setDebouncedName] = useState(trimmedName);
+  useEffect(() => {
+    const timer = setTimeout(() => setDebouncedName(trimmedName), 250);
+    return () => clearTimeout(timer);
+  }, [trimmedName]);
+  const analyzedName = trimmedName ? debouncedName : '';
+
   const nameMatches = useMemo<DrugMatch[]>(() => {
     void catalogVersion;
-    return [...trimmedName].length >= 2 ? catalogMatches(trimmedName, 4) : [];
-  }, [trimmedName, catalogVersion]);
+    return [...analyzedName].length >= 2 ? catalogMatches(analyzedName, 4) : [];
+  }, [analyzedName, catalogVersion]);
   const isRecognized = nameMatches.some(isConfident);
 
-  const analysis = useMemo<ScheduleAnalysis | null>(() => {
-    void catalogVersion;
-    if ([...trimmedName].length < 2) return null;
+  const analyzeName = (target: string): ScheduleAnalysis | null => {
+    if ([...target].length < 2) return null;
     const existing = medicationOverviews(snapshot)
       .filter((o) => o.info.name !== existingInfo?.name)
       .map((o) => ({ name: o.info.name, dailyMinutes: o.dailyMinutes }));
-    return analyze({ name: trimmedName, instruction, dosesPerDay: times.length, profile: snapshot.profile, existing });
-  }, [trimmedName, instruction, times.length, snapshot, existingInfo?.name, catalogVersion]);
+    return analyze({ name: target, instruction, dosesPerDay: times.length, profile: snapshot.profile, existing });
+  };
+  const analysisForName = useMemo<ScheduleAnalysis | null>(
+    () => {
+      void catalogVersion;
+      return analyzeName(analyzedName);
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [analyzedName, instruction, times.length, snapshot, existingInfo?.name, catalogVersion]
+  );
 
   const scheduledCount = useMemo(
     () => medicationOccurrences({ title: '', detail: '', times, rule, isCritical: false }).length,
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [times, repeat, days]
   );
+
+  const applySuggestedTimes = useCallback(() => {
+    if (analysisForName) setTimes(analysisForName.suggestedTimes.map((s) => s.minutes));
+  }, [analysisForName]);
 
   const performSave = () => {
     if (existingInfo) {
@@ -139,6 +166,8 @@ export default function AddMedication() {
 
   /** الحفظ يمر أولاً على فحص السلامة: التعارض الحرج يوقفه ويعرض نافذة التجميد. */
   const save = () => {
+    // قد يُضغط الحفظ قبل انتهاء مهلة التحليل؛ فحص السلامة يجري دائماً على الاسم الحالي.
+    const analysis = analyzedName === trimmedName ? analysisForName : analyzeName(trimmedName);
     if (analysis && analysis.verdict === 'frozen') {
       const issues = criticalIssues(analysis);
       const message = `لا يمكن جدولة ${trimmedName} تلقائياً:\n${issues.map((i) => `• مع ${i.otherName}: ${i.note}`).join('\n')}\n\nراجع الطبيب أو الصيدلي قبل البدء.`;
@@ -177,6 +206,21 @@ export default function AddMedication() {
     setName([match.matchedBrand, strength].filter(Boolean).join(' '));
   };
 
+  /** قراءة اسم الدواء وتركيزه من صورة العبوة (recognizePhoto في iOS): أول سطر يطابق الكتالوج، وإلا أول سطر مقروء. */
+  const applyPhotoText = (text: string) => {
+    const drug = drugFromRecognizedText(text);
+    if (!drug) {
+      setPhotoStatus({ text: 'لم نقرأ اسم دواء في الصورة. قرّب الكاميرا من الاسم على العبوة وحاول مجدداً.', isError: true });
+      return;
+    }
+    const hasStrength = drug.strength ? normalizedKeyIncludes(drug.name, drug.strength) : true;
+    setName(hasStrength ? drug.name : `${drug.name} ${drug.strength}`);
+    setPhotoStatus({
+      text: drug.isFromCatalog ? `تعرّفنا على «${drug.name}» من الكتالوج وعبّأنا الاسم.` : `قرأنا «${drug.name}»؛ تحقق من مطابقته لما على العبوة.`,
+      isError: false,
+    });
+  };
+
   const addCustomTime = () => {
     setTimes((current) => {
       const last = current.length ? Math.max(...current) : null;
@@ -200,11 +244,11 @@ export default function AddMedication() {
         <ScrollView contentContainerStyle={{ padding: metrics.screenMargin, paddingTop: 4, gap: metrics.cardSpacing }} keyboardShouldPersistTaps="handled">
           <Card>
             <CardHeader title="معلومات الدواء" icon="medical" tint={colors.success} />
-            <View style={{ gap: 10 }}>
-              <Field icon="text-outline" placeholder="الاسم التجاري كما على العبوة (مثال: بنادول ٥٠٠)" value={name} onChangeText={setName} />
+            <View style={{ gap: 12 }}>
+              <Field prominent icon="text-outline" placeholder="الاسم التجاري كما على العبوة (مثال: بنادول ٥٠٠)" value={name} onChangeText={setName} />
               <DrugRecognitionRow matches={nameMatches} onPick={pickMatch} />
-              {!isRecognized && [...trimmedName].length >= 3 ? <DrugLookupRow key={trimmedName} name={trimmedName} /> : null}
-              <Field icon="information-circle-outline" placeholder="الجرعة (مثال: قرص واحد بعد الأكل)" value={dosage} onChangeText={setDosage} />
+              {!isRecognized && [...analyzedName].length >= 3 ? <DrugLookupRow key={analyzedName} name={analyzedName} /> : null}
+              <Field prominent icon="information-circle-outline" placeholder="الجرعة (مثال: قرص واحد بعد الأكل)" value={dosage} onChangeText={setDosage} />
             </View>
             <Divider />
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 8 }}>
@@ -218,9 +262,33 @@ export default function AddMedication() {
             </View>
           </Card>
 
+          {/* التصوير في بطاقة مستقلة بعيدة عن حقل الاسم، حتى لا تفتح لمسةٌ مقصودها الحقلُ الكاميرا (كما في iOS). */}
+          <Card>
+            <CardHeader title="أو صوّر العبوة" icon="scan-outline" tint={colors.appointment} />
+            <T size={13} color={colors.textSecondary} style={{ marginBottom: 10 }}>
+              نقرأ اسم الدواء وتركيزه من الصورة ونملأ الحقول بدلاً منك.
+            </T>
+            <ImageTextButtons
+              cameraTitle="تصوير العبوة"
+              libraryTitle="من الصور"
+              busyText="جارٍ قراءة اسم الدواء من الصورة…"
+              tint={colors.appointment}
+              onText={applyPhotoText}
+              onFailure={(reason) => setPhotoStatus({ text: imageTextFailureMessage(reason, 'لم نتمكن من قراءة أي نص من الصورة. جرّب صورة أوضح وأقرب إلى اسم الدواء.'), isError: true })}
+            />
+            {photoStatus ? (
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 8 }}>
+                <Ionicons name={photoStatus.isError ? 'alert-circle' : 'checkmark-circle'} size={16} color={photoStatus.isError ? colors.alert : colors.success} />
+                <T size={13} weight="semibold" color={photoStatus.isError ? colors.alert : colors.success} style={{ flex: 1 }}>
+                  {photoStatus.text}
+                </T>
+              </View>
+            ) : null}
+          </Card>
+
           <Card>
             <CardHeader title="شكل الحبة ولونها" icon="color-palette" tint={colors.appointment} />
-            <PillPicker shape={shape} color={color} onShape={setShape} onColor={setColor} />
+            <MemoPillPicker shape={shape} color={color} onShape={setShape} onColor={setColor} />
           </Card>
 
           <Card>
@@ -309,7 +377,7 @@ export default function AddMedication() {
             </T>
           </Card>
 
-          {analysis ? <SmartScheduleCard analysis={analysis} onApplyTimes={() => setTimes(analysis.suggestedTimes.map((s) => s.minutes))} /> : null}
+          {analysisForName ? <SmartScheduleCard analysis={analysisForName} onApplyTimes={applySuggestedTimes} /> : null}
 
           <Card>
             <CardHeader title="مخزون العلبة" icon="cube" tint={colors.success} />
@@ -353,6 +421,9 @@ export default function AddMedication() {
   );
 }
 
+/** هل يحوي الاسم التركيز المقروء أصلاً (مثل «Panadol 500 mg» مع «500 mg»)؟ */
+const normalizedKeyIncludes = (name: string, strength: string) => name.replace(/\s+/g, '').toLowerCase().includes(strength.replace(/\s+/g, '').toLowerCase());
+
 /** صف التعرف التلقائي تحت حقل الاسم: شارة «تم التعرف» عند المطابقة المؤكدة، وإلا رقائق «هل تقصد؟». */
 function DrugRecognitionRow({ matches, onPick }: { matches: DrugMatch[]; onPick: (match: DrugMatch) => void }) {
   const colors = useColors();
@@ -394,7 +465,7 @@ function DrugRecognitionRow({ matches, onPick }: { matches: DrugMatch[]; onPick:
 }
 
 /** بطاقة الجدولة الذكية: القرار، المادة الفعالة، الأوقات المقترحة بأسبابها، التعارضات، ونصيحة المريض. */
-function SmartScheduleCard({ analysis, onApplyTimes }: { analysis: ScheduleAnalysis; onApplyTimes: () => void }) {
+const SmartScheduleCard = memo(function SmartScheduleCard({ analysis, onApplyTimes }: { analysis: ScheduleAnalysis; onApplyTimes: () => void }) {
   const colors = useColors();
   const verdict =
     analysis.verdict === 'safe'
@@ -454,7 +525,7 @@ function SmartScheduleCard({ analysis, onApplyTimes }: { analysis: ScheduleAnaly
       </View>
     </Card>
   );
-}
+});
 
 /** عدّاد بأزرار ± كما في Stepper في iOS. */
 function Stepper({ icon, title, value, min, max, onChange }: { icon: React.ComponentProps<typeof Ionicons>['name']; title: string; value: number; min: number; max: number; onChange: (value: number) => void }) {
