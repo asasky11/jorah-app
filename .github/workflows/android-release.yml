@@ -1,0 +1,75 @@
+name: Android APK release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+
+      - name: Set up Expo and EAS CLI
+        uses: expo/expo-github-action@v8
+        with:
+          eas-version: latest
+          token: ${{ secrets.EXPO_TOKEN }}
+
+      - name: Install dependencies
+        working-directory: mobile
+        run: npm ci
+
+      - name: Build Android APK
+        working-directory: mobile
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+        run: eas build --platform android --profile preview --non-interactive --wait
+
+      - name: Download APK
+        working-directory: mobile
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+        run: |
+          set -euo pipefail
+
+          eas build:list \
+            --platform android \
+            --build-profile preview \
+            --status finished \
+            --git-commit-hash "$GITHUB_SHA" \
+            --limit 1 \
+            --json > "$RUNNER_TEMP/eas-builds.json"
+
+          build_id="$(jq -er '.[0].id' "$RUNNER_TEMP/eas-builds.json")"
+          eas build:download --build-id "$build_id" --json > "$RUNNER_TEMP/eas-download.json"
+
+          apk_path="$(jq -er '.path' "$RUNNER_TEMP/eas-download.json")"
+          if [[ "$apk_path" != *.apk || ! -f "$apk_path" ]]; then
+            echo "EAS did not provide an APK at the expected path." >&2
+            exit 1
+          fi
+
+          cp "$apk_path" jorah-android.apk
+
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          gh release create "$GITHUB_REF_NAME"
+          --verify-tag
+          --title "جرعة $GITHUB_REF_NAME"
+          --generate-notes
+          mobile/jorah-android.apk
