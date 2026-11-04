@@ -99,8 +99,6 @@ struct SettingsView: View {
                         FormDivider()
                         SettingToggle(symbolName: "location.fill.viewfinder", title: "مشاركة موقعي مع شركاء الرعاية", subtitle: "يُرسل تلقائياً عبر السحاب لمن ربط حسابه بك، وفوراً عند الخروج من النطاق الآمن", isOn: $settingsModel.settings.shareLocationWithCaregivers)
                         FormDivider()
-                        SettingToggle(symbolName: "chart.bar.xaxis", title: "مشاركة إحصائيات مجهولة الهوية", subtitle: "لتحسين التطبيق دون أي بيانات شخصية", isOn: $settingsModel.settings.shareAnonymousAnalytics)
-                        FormDivider()
                         SettingToggle(symbolName: "icloud", title: "النسخ الاحتياطي على iCloud", subtitle: "تُحفظ نسخة من بياناتك في iCloud الخاص بك وتُستعاد تلقائياً على أجهزتك الأخرى، دون الحاجة إلى حساب", isOn: $settingsModel.settings.iCloudBackup)
                         if settingsModel.settings.iCloudBackup, let iCloudBackup {
                             ICloudStatusRow(service: iCloudBackup)
@@ -108,16 +106,14 @@ struct SettingsView: View {
                     }
 
                     FormCard(title: "الدعم وعن التطبيق", symbolName: "questionmark.circle.fill", tint: JorahColor.tint) {
-                        Link(destination: URL(string: "mailto:support@jorah.app")!) {
-                            SettingRowLabel(symbolName: "envelope", title: "تواصل معنا", value: nil)
+                        // يظهر «تواصل معنا» فقط بعد ضبط بريد دعم على نطاق يملكه المطوّر (SupportContact.email).
+                        if let supportURL = SupportContact.mailURL {
+                            Link(destination: supportURL) {
+                                SettingRowLabel(symbolName: "envelope", title: "تواصل معنا", value: nil)
+                            }
+                            .buttonStyle(.pressable)
+                            FormDivider()
                         }
-                        .buttonStyle(.pressable)
-                        FormDivider()
-                        Link(destination: URL(string: "https://jorah.app/faq")!) {
-                            SettingRowLabel(symbolName: "questionmark.bubble", title: "الأسئلة الشائعة", value: nil)
-                        }
-                        .buttonStyle(.pressable)
-                        FormDivider()
                         SettingLinkRow(symbolName: "info.circle", title: "حول جرعة", value: nil) { isShowingAbout = true }
                         FormDivider()
                         SettingLinkRow(symbolName: "sparkles", title: "ما الجديد في هذا الإصدار", value: ReleaseNotes.currentBuildKey) { isShowingWhatsNew = true }
@@ -727,7 +723,7 @@ private struct AboutWindow: View {
                 Text("جرعة | Jor'ah")
                     .font(.title3.weight(.bold))
                     .foregroundStyle(JorahColor.textPrimary)
-                Text("منظّم الأدوية والمواعيد الطبية، مع رعاية مشتركة للعائلة ووضع مبسّط لكبار السن ومرضى الزهايمر وأصحاب الأمراض المزمنة. بياناتك الصحية تُحفظ مشفّرة ولا تُشارك مع أي طرف إعلاني.")
+                Text("منظّم الأدوية والمواعيد الطبية، مع رعاية مشتركة للعائلة ووضع مبسّط لكبار السن ومرضى الزهايمر وأصحاب الأمراض المزمنة. بياناتك الصحية محمية أثناء النقل والتخزين السحابي، ولا تُشارك مع أي جهة إعلانية.")
                     .font(.footnote)
                     .foregroundStyle(JorahColor.textSecondary)
                     .multilineTextAlignment(.center)
@@ -753,4 +749,14 @@ private struct AboutWindow: View {
     .environment(\.layoutDirection, .rightToLeft)
     .environment(\.locale, Locale(identifier: "ar"))
     .preferredColorScheme(.dark)
+}
+
+/// بريد الدعم لصف «تواصل معنا». فارغ حتى يُضبط على نطاق يملكه المطوّر، فلا تذهب رسائل المستخدمين
+/// (وقد تحوي تفاصيل صحية) إلى جهة أخرى. يقابله SUPPORT_EMAIL في تطبيق أندرويد.
+enum SupportContact {
+    static let email: String? = nil
+
+    static var mailURL: URL? {
+        email.flatMap { URL(string: "mailto:\($0)") }
+    }
 }

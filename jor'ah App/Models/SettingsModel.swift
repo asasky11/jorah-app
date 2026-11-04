@@ -85,7 +85,6 @@ struct AppSettings: Codable, Equatable {
     var autoSync = true
     var travelTimeZoneAlerts = true
     var appLockWithBiometrics = false
-    var shareAnonymousAnalytics = true
     var iCloudBackup = false
     /// عنوان المنزل لزر «طريقي إلى البيت» في وضع الزهايمر.
     var homeAddress = ""
@@ -119,7 +118,6 @@ struct AppSettings: Codable, Equatable {
         autoSync = try container.decodeIfPresent(Bool.self, forKey: .autoSync) ?? defaults.autoSync
         travelTimeZoneAlerts = try container.decodeIfPresent(Bool.self, forKey: .travelTimeZoneAlerts) ?? defaults.travelTimeZoneAlerts
         appLockWithBiometrics = try container.decodeIfPresent(Bool.self, forKey: .appLockWithBiometrics) ?? defaults.appLockWithBiometrics
-        shareAnonymousAnalytics = try container.decodeIfPresent(Bool.self, forKey: .shareAnonymousAnalytics) ?? defaults.shareAnonymousAnalytics
         iCloudBackup = try container.decodeIfPresent(Bool.self, forKey: .iCloudBackup) ?? defaults.iCloudBackup
         homeAddress = try container.decodeIfPresent(String.self, forKey: .homeAddress) ?? defaults.homeAddress
         assistantNotifications = try container.decodeIfPresent(Bool.self, forKey: .assistantNotifications) ?? defaults.assistantNotifications

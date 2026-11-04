@@ -349,7 +349,7 @@ private struct AuthFooter: View {
             .font(.footnote)
             .frame(minHeight: JorahMetrics.minTouchTarget)
 
-            Label("بياناتك مشفرة بالكامل وتخضع لسياسة الخصوصية الطبية", systemImage: "lock.fill")
+            Label("بياناتك الصحية محمية أثناء النقل والتخزين السحابي، ولا تُشارك مع أي جهة إعلانية.", systemImage: "lock.fill")
                 .font(.system(size: 11))
                 .foregroundStyle(JorahColor.textSecondary)
                 .multilineTextAlignment(.center)

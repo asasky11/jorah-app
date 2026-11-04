@@ -22,6 +22,12 @@ const mapsIcons: Record<MapsPreference, IconName> = { askEveryTime: 'help-circle
 const tones: NotificationTone[] = ['system', 'gentleBell', 'waterDrops', 'softChime', 'familiarVoice'];
 const appearances: AppAppearance[] = ['system', 'dark', 'light'];
 
+/**
+ * بريد الدعم لصفوف «تواصل معنا» و«اقتراح ميزة» و«الإبلاغ عن مشكلة». فارغ حتى يُضبط على نطاق يملكه المطوّر،
+ * فلا تذهب رسائل المستخدمين (وقد تحوي تفاصيل صحية) إلى جهة أخرى. يقابله SupportContact.email في iOS.
+ */
+const SUPPORT_EMAIL: string | null = null;
+
 const inform = (message: string) => (Platform.OS === 'web' ? window.alert(message) : Alert.alert('معلومة', message, [{ text: 'حسناً' }]));
 
 /** شاشة الإعدادات (SettingsView في iOS). */
@@ -104,7 +110,8 @@ export default function SettingsScreen() {
     setPickingTone(false);
   };
 
-  const feedbackMail = (subject: string, body: string) => Linking.openURL(`mailto:support@jorah.app?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`).catch(() => inform('لا يوجد تطبيق بريد على هذا الجهاز. راسلنا على support@jorah.app'));
+  const feedbackMail = (email: string, subject: string, body: string) =>
+    Linking.openURL(`mailto:${email}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`).catch(() => inform(`لا يوجد تطبيق بريد على هذا الجهاز. راسلنا على ${email}`));
 
   const providerText = account?.isGuest ? 'ضيف • بيانات تجريبية' : account?.email ?? 'البريد الإلكتروني';
 
@@ -257,7 +264,6 @@ export default function SettingsScreen() {
           <Divider />
           <SettingToggle icon="heart-circle-outline" title="مشاركة بيانات الصحة مع شركاء الرعاية" subtitle="النبض والنوم والأكسجين من الساعة الذكية" value={settings.shareHealthWithCaregivers} onChange={(v) => updateSettings({ shareHealthWithCaregivers: v })} />
           <Divider />
-          <SettingToggle icon="bar-chart-outline" title="مشاركة إحصائيات مجهولة الهوية" subtitle="لتحسين التطبيق دون أي بيانات شخصية" value={settings.shareAnonymousAnalytics} onChange={(v) => updateSettings({ shareAnonymousAnalytics: v })} />
           <Divider />
           <View style={{ gap: 8, paddingVertical: 6 }}>
             <FormRow icon="cloud-upload-outline" title="النسخ الاحتياطي" />
@@ -273,16 +279,17 @@ export default function SettingsScreen() {
 
         <Card>
           <CardHeader title="الدعم وعن التطبيق" icon="help-circle" tint={colors.tint} />
-          <LinkRow icon="mail-outline" title="تواصل معنا" onPress={() => feedbackMail('تواصل من تطبيق جرعة', '')} />
-          <Divider />
-          <LinkRow icon="chatbubble-ellipses-outline" title="اقتراح ميزة" onPress={() => feedbackMail('اقتراح ميزة لجرعة', 'أقترح:\n\n')} />
-          <Divider />
-          <LinkRow icon="bug-outline" title="الإبلاغ عن مشكلة" onPress={() => feedbackMail('مشكلة في تطبيق جرعة', `الإصدار: ${currentBuildKey()}\nالجهاز: ${Platform.OS}\n\nوصف المشكلة:\n`)} />
-          <Divider />
-          <LinkRow icon="help-buoy-outline" title="الأسئلة الشائعة" onPress={() => Linking.openURL('https://jorah.app/faq').catch(() => inform('تعذّر فتح الرابط.'))} />
-          <Divider />
-          <LinkRow icon="lock-closed-outline" title="سياسة الخصوصية" onPress={() => Linking.openURL('https://jorah.app/privacy').catch(() => inform('تعذّر فتح الرابط.'))} />
-          <Divider />
+          {/* صفوف المراسلة تظهر فقط بعد ضبط بريد دعم على نطاق يملكه المطوّر (SUPPORT_EMAIL). */}
+          {SUPPORT_EMAIL ? (
+            <>
+              <LinkRow icon="mail-outline" title="تواصل معنا" onPress={() => feedbackMail(SUPPORT_EMAIL, 'تواصل من تطبيق جرعة', '')} />
+              <Divider />
+              <LinkRow icon="chatbubble-ellipses-outline" title="اقتراح ميزة" onPress={() => feedbackMail(SUPPORT_EMAIL, 'اقتراح ميزة لجرعة', 'أقترح:\n\n')} />
+              <Divider />
+              <LinkRow icon="bug-outline" title="الإبلاغ عن مشكلة" onPress={() => feedbackMail(SUPPORT_EMAIL, 'مشكلة في تطبيق جرعة', `الإصدار: ${currentBuildKey()}\nالجهاز: ${Platform.OS}\n\nوصف المشكلة:\n`)} />
+              <Divider />
+            </>
+          ) : null}
           <LinkRow icon="information-circle-outline" title="حول جرعة" onPress={() => setShowingAbout(true)} />
           <Divider />
           <LinkRow icon="sparkles-outline" title="ما الجديد في هذا الإصدار" value={currentBuildKey()} onPress={() => setShowingWhatsNew(true)} />
@@ -336,7 +343,7 @@ export default function SettingsScreen() {
             جرعة | Jor&apos;ah
           </T>
           <T size={13} color={colors.textSecondary} center>
-            منظّم الأدوية والمواعيد الطبية، مع رعاية مشتركة للعائلة ووضع ميسّر لكبار السن ومرضى الزهايمر. بياناتك الصحية تُحفظ مشفّرة ولا تُشارك مع أي طرف إعلاني.
+            منظّم الأدوية والمواعيد الطبية، مع رعاية مشتركة للعائلة ووضع ميسّر لكبار السن ومرضى الزهايمر. بياناتك الصحية محمية أثناء النقل والتخزين السحابي، ولا تُشارك مع أي جهة إعلانية.
           </T>
           <T size={12} weight="semibold" color={colors.textSecondary}>
             {versionText()}

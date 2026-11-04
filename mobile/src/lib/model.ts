@@ -246,7 +246,6 @@ export interface AppSettings {
   autoSync: boolean;
   travelTimeZoneAlerts: boolean;
   appLockWithBiometrics: boolean;
-  shareAnonymousAnalytics: boolean;
   iCloudBackup: boolean;
   homeAddress: string;
   assistantNotifications: boolean;
@@ -270,7 +269,6 @@ export const defaultSettings = (): AppSettings => ({
   autoSync: true,
   travelTimeZoneAlerts: true,
   appLockWithBiometrics: false,
-  shareAnonymousAnalytics: true,
   iCloudBackup: false,
   homeAddress: '',
   assistantNotifications: true,

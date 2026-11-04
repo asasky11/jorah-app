@@ -144,7 +144,8 @@ final class SpeechTranscriber: NSObject, AVAudioRecorderDelegate {
         let request = SFSpeechURLRecognitionRequest(url: fileURL)
         request.shouldReportPartialResults = false
         request.taskHint = .dictation
-        if recognizer.supportsOnDeviceRecognition { request.requiresOnDeviceRecognition = false }
+        // يبقى صوت المريض على الجهاز متى دعم الجهاز ذلك؛ لا يُرسل إلى خوادم Apple إلا على الأجهزة التي لا تدعم المعالجة المحلية.
+        request.requiresOnDeviceRecognition = recognizer.supportsOnDeviceRecognition
         task = recognizer.recognitionTask(with: request) { [weak self] result, error in
             DispatchQueue.main.async {
                 guard let self else { return }
