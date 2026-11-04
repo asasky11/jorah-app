@@ -3,6 +3,7 @@ import { useEffect, useMemo, type ReactNode } from 'react';
 import { Pressable, ScrollView, View } from 'react-native';
 
 import { ScreenHeader } from '@/components/ScreenHeader';
+import { confirmFinishCourse, StockChoiceRow } from '@/components/medications/StockChoiceRow';
 import { Card, Ionicons, PillIcon, T, type IconName } from '@/components/ui';
 import { agentMessageIcon, useInsights, type AgentMessage } from '@/lib/insights';
 import { alertFeed, alertFeedIsEmpty, alertUrgentCount, formatDate, formatTime, type AlertFeed, type MedicationInfo, type ReminderItem } from '@/lib/model';
@@ -16,7 +17,7 @@ import { metrics, useColors } from '@/theme';
  */
 export default function AlertsScreen() {
   const colors = useColors();
-  const { snapshot } = useStore();
+  const { snapshot, refillMedication, finishCourse } = useStore();
   const { messages, markMessagesViewed } = useInsights();
   // يُعاد التصنيف كل دقيقة لأن «فائت» و«مستحق الآن» يعتمدان على الوقت.
   const now = useNow();
@@ -75,7 +76,13 @@ export default function AlertsScreen() {
         {feed.lowStock.length > 0 && (
           <AlertSection title="المخزون" icon="cube" tint={colors.alert} count={feed.lowStock.length}>
             {feed.lowStock.map((info) => (
-              <LowStockRow key={info.name} info={info} onOpen={() => openMedication(info.name)} />
+              <LowStockRow
+                key={info.name}
+                info={info}
+                onOpen={() => openMedication(info.name)}
+                onRefill={() => refillMedication(info.name)}
+                onFinish={() => confirmFinishCourse(info.name, () => finishCourse(info.name))}
+              />
             ))}
           </AlertSection>
         )}
@@ -268,30 +275,33 @@ function AgentMessageRow({ message }: { message: AgentMessage }) {
   );
 }
 
-/** تنبيه نفاد مخزون دواء. */
-function LowStockRow({ info, onOpen }: { info: MedicationInfo; onOpen: () => void }) {
+/** تنبيه نفاد مخزون دواء، مع خيارَي «إعادة الصرف» و«انتهى العلاج». */
+function LowStockRow({ info, onOpen, onRefill, onFinish }: { info: MedicationInfo; onOpen: () => void; onRefill: () => void; onFinish: () => void }) {
   const colors = useColors();
   const out = info.remainingCount <= 0;
   return (
-    <Pressable
-      onPress={onOpen}
-      accessibilityRole="button"
-      accessibilityHint="يفتح تفاصيل الدواء لإعادة التعبئة"
-      style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 12, borderRadius: 16, backgroundColor: colors.field, opacity: pressed ? 0.8 : 1 })}
-    >
-      <View style={{ width: 44, height: 44, borderRadius: 12, backgroundColor: colors.field, alignItems: 'center', justifyContent: 'center' }}>
-        <PillIcon shape={info.shape} color={info.color} size={34} />
-      </View>
-      <View style={{ flex: 1, gap: 2 }}>
-        <T weight="semibold" size={15}>
-          {info.name}
-        </T>
-        <T size={12} color={colors.alert}>
-          {out ? 'نفدت العلبة، أعد التعبئة الآن' : `تبقّى ${info.remainingCount} حبات فقط`}
-        </T>
-      </View>
-      <Ionicons name="chevron-back" size={16} color={colors.textSecondary} />
-    </Pressable>
+    <View style={{ gap: 10, padding: 12, borderRadius: 16, backgroundColor: colors.field }}>
+      <Pressable
+        onPress={onOpen}
+        accessibilityRole="button"
+        accessibilityHint="يفتح تفاصيل الدواء"
+        style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 12, opacity: pressed ? 0.8 : 1 })}
+      >
+        <View style={{ width: 44, height: 44, borderRadius: 12, backgroundColor: colors.field, alignItems: 'center', justifyContent: 'center' }}>
+          <PillIcon shape={info.shape} color={info.color} size={34} />
+        </View>
+        <View style={{ flex: 1, gap: 2 }}>
+          <T weight="semibold" size={15}>
+            {info.name}
+          </T>
+          <T size={12} color={colors.alert}>
+            {out ? 'نفدت العلبة: أعد الصرف أو أعلن انتهاء العلاج' : `تبقّى ${info.remainingCount} حبات فقط`}
+          </T>
+        </View>
+        <Ionicons name="chevron-back" size={16} color={colors.textSecondary} />
+      </Pressable>
+      <StockChoiceRow onRefill={onRefill} onFinish={onFinish} />
+    </View>
   );
 }
 

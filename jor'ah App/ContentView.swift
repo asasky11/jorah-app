@@ -1288,6 +1288,16 @@ struct ContentView: View {
             }
             return
         }
+        // إشعار إعادة الصرف: إعادة الصرف تعبّئ العلبة وتمدّد الجدول، و«انتهى العلاج» يوقف الجرعات والتذكير.
+        if let refill = ReminderScheduler.refillAction(for: info) {
+            switch refill {
+            case .refill(let name):
+                homeModel.refillMedication(named: name)
+            case .courseFinished(let name):
+                homeModel.finishCourse(named: name)
+            }
+            return
+        }
         if let (doseID, feeling) = ReminderScheduler.checkInAction(for: info) {
             handleDoseCheckIn(doseID: doseID, feeling: feeling)
         }
