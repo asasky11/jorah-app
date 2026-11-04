@@ -12,3 +12,7 @@ client_*.apps.googleusercontent.com*.plist
 
 # Firebase CLI deploy cache
 .firebase/
+
+# Firebase / Google config files carry API keys and OAuth client IDs: keep them local only.
+GoogleService-Info.plist
+**/GoogleService-Info.plist

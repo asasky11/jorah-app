@@ -10,7 +10,7 @@ import { Platform } from 'react-native';
  */
 
 /** معرّف عميل الويب (OAuth client_type 3 في google-services.json) الذي يصدر idToken لـ Firebase. */
-export const GOOGLE_WEB_CLIENT_ID = process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID ?? '971411962242-gf39md791i98fa4edpndsnginp32n6ne.apps.googleusercontent.com';
+export const GOOGLE_WEB_CLIENT_ID = process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID ?? '';
 
 type GoogleSigninModule = typeof import('@react-native-google-signin/google-signin');
 
