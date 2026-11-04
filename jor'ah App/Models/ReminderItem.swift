@@ -30,6 +30,44 @@ enum DoseStatus: String, Equatable, Codable {
     case skipped
 }
 
+/// سبب تخطّي الجرعة. يُحفظ مع الحالة `skipped` نفسها حتى تبقى مفهومة للإصدارات الأقدم من التطبيقين،
+/// ويميّز العرض بين «تخطّيتها» و«نفد المخزون» و«أوقفه الطبيب». يُحفظ في Firestore باسم `skipReason`.
+enum SkipReason: String, Equatable, Codable, CaseIterable, Identifiable {
+    case forgot
+    case sideEffects
+    case notNeeded
+    case outOfStock
+    case stoppedByDoctor
+    case other
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .forgot: "نسيت"
+        case .sideEffects: "أعراض جانبية"
+        case .notNeeded: "لم أحتج إليها"
+        case .outOfStock: "نفد المخزون"
+        case .stoppedByDoctor: "أوقفه الطبيب"
+        case .other: "سبب آخر"
+        }
+    }
+
+    var symbolName: String {
+        switch self {
+        case .outOfStock: "shippingbox"
+        case .stoppedByDoctor: "hand.raised.fill"
+        default: "xmark"
+        }
+    }
+
+    /// الأسباب التي يختارها المريض بنفسه في ورقة الإجراءات؛ الباقي تُسجَّل من إجراءات مخصصة.
+    static let patientChoices: [SkipReason] = [.forgot, .sideEffects, .notNeeded, .other]
+
+    /// هل يُعرض هذا السبب كعنوان حالة بدل «تم التخطي»؟
+    var replacesStatusTitle: Bool { self == .outOfStock || self == .stoppedByDoctor || self == .sideEffects }
+}
+
 /// فترة اليوم المشتقة من وقت التذكير، تُستخدم للأيقونة الدلالية في البطاقات.
 enum DayPeriod: Equatable {
     case morning
@@ -97,6 +135,8 @@ struct ReminderItem: Identifiable, Equatable {
     var attachments: [Attachment]
     /// وقت تأكيد التناول أو التخطي فعلياً، لدراسة التأخر عن الموعد.
     var completedAt: Date?
+    /// سبب التخطّي عند الحالة `skipped`؛ لا شيء يعني تخطّياً عادياً.
+    var skipReason: SkipReason?
     /// عدد مرات تأجيل هذه الجرعة.
     var snoozeCount: Int
     /// الملف الطبي (المستشفى ورقم الملف) المرتبط بهذا الموعد؛ انظر `MedicalProfile.hospitalRecords`.
@@ -124,6 +164,7 @@ struct ReminderItem: Identifiable, Equatable {
         reminderLeadTime: TimeInterval? = nil,
         attachments: [Attachment] = [],
         completedAt: Date? = nil,
+        skipReason: SkipReason? = nil,
         snoozeCount: Int = 0,
         hospitalRecordID: UUID? = nil,
         confirmedBy: String? = nil,
@@ -145,6 +186,7 @@ struct ReminderItem: Identifiable, Equatable {
         self.reminderLeadTime = reminderLeadTime
         self.attachments = attachments
         self.completedAt = completedAt
+        self.skipReason = skipReason
         self.snoozeCount = snoozeCount
         self.hospitalRecordID = hospitalRecordID
         self.confirmedBy = confirmedBy
@@ -165,6 +207,53 @@ struct ReminderItem: Identifiable, Equatable {
     }
 
     var period: DayPeriod { DayPeriod(date: time) }
+
+    /// المدة التي تُتاح فيها أزرار الجرعة (تناول، تأجيل، تخطٍّ) قبل موعدها؛ صفر: لا إجراء قبل حلول الموعد.
+    static let doseActionLeadTime: TimeInterval = 0
+
+    /// هل يمكن التصرف في هذه الجرعة الآن؟ المعلّقة التي حان وقتها أو فات (المتأخرة والفائتة تبقى قابلة للتأكيد).
+    func isActionable(at now: Date) -> Bool {
+        status == .pending && time.addingTimeInterval(-Self.doseActionLeadTime) <= now
+    }
+
+    /// جرعة معلّقة لم يحن وقتها بعد: تُعرض للعلم فقط بلا أزرار.
+    func isUpcoming(at now: Date) -> Bool {
+        status == .pending && !isActionable(at: now)
+    }
+
+    /// بعد ربع ساعة من الموعد تُعدّ الجرعة المعلّقة متأخرة.
+    static let overdueGrace: TimeInterval = 15 * 60
+
+    func isOverdue(at now: Date) -> Bool {
+        status == .pending && time.addingTimeInterval(Self.overdueGrace) < now
+    }
+
+    /// عنوان الحالة للبطاقات والسجل: يميّز سبب التخطّي (نفد المخزون، أوقفه الطبيب) عن التخطّي العادي.
+    func statusTitle(at now: Date) -> String {
+        switch status {
+        case .taken: return "تم التناول"
+        case .skipped:
+            if let skipReason, skipReason.replacesStatusTitle { return skipReason.title }
+            return "تم التخطي"
+        case .pending:
+            if isOverdue(at: now) { return "متأخرة" }
+            return isActionable(at: now) ? "حان وقتها" : "قادمة"
+        }
+    }
+}
+
+/// جرعات اليوم مقسّمة لتجربة المريض: ما يجب أخذه الآن، وما لم يحن وقته بعد (يبقى مطوياً حتى موعده)، وما حُسم.
+struct DoseGroups: Equatable {
+    var dueNow: [ReminderItem] = []
+    var upcoming: [ReminderItem] = []
+    var done: [ReminderItem] = []
+
+    init(doses: [ReminderItem], now: Date) {
+        let sorted = doses.sorted { $0.time < $1.time }
+        dueNow = sorted.filter { $0.isActionable(at: now) }
+        upcoming = sorted.filter { $0.isUpcoming(at: now) }
+        done = sorted.filter { $0.status != .pending }
+    }
 }
 
 // MARK: - الترميز للمزامنة السحابية
@@ -173,7 +262,7 @@ struct ReminderItem: Identifiable, Equatable {
 extension ReminderItem: Codable {
     private enum CodingKeys: String, CodingKey {
         case id, title, detail, time, type, status, location, isCritical, notes, reminderLeadTime, completedAt, snoozeCount, hospitalRecordID, confirmedBy
-        case destinationLatitude, destinationLongitude, arrivedAt
+        case destinationLatitude, destinationLongitude, arrivedAt, skipReason
     }
 
 
@@ -192,6 +281,8 @@ extension ReminderItem: Codable {
             notes: try container.decodeIfPresent(String.self, forKey: .notes),
             reminderLeadTime: try container.decodeIfPresent(TimeInterval.self, forKey: .reminderLeadTime),
             completedAt: try container.decodeIfPresent(Date.self, forKey: .completedAt),
+            // سبب غير معروف (من إصدار أحدث) يُعامل كتخطٍّ عادي.
+            skipReason: try? container.decodeIfPresent(SkipReason.self, forKey: .skipReason),
             snoozeCount: try container.decodeIfPresent(Int.self, forKey: .snoozeCount) ?? 0,
             hospitalRecordID: try container.decodeIfPresent(UUID.self, forKey: .hospitalRecordID),
             confirmedBy: try container.decodeIfPresent(String.self, forKey: .confirmedBy),
@@ -216,6 +307,7 @@ extension ReminderItem: Codable {
         try container.encodeIfPresent(notes, forKey: .notes)
         try container.encodeIfPresent(reminderLeadTime, forKey: .reminderLeadTime)
         try container.encodeIfPresent(completedAt, forKey: .completedAt)
+        try container.encodeIfPresent(skipReason, forKey: .skipReason)
         try container.encode(snoozeCount, forKey: .snoozeCount)
         try container.encodeIfPresent(hospitalRecordID, forKey: .hospitalRecordID)
         try container.encodeIfPresent(confirmedBy, forKey: .confirmedBy)

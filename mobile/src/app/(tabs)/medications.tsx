@@ -8,8 +8,9 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { ScreenHeader } from '@/components/ScreenHeader';
 import { PillVisual } from '@/components/medications/PillVisual';
 import { StockBar } from '@/components/medications/StockBar';
+import { confirmFinishCourse, StockChoiceRow } from '@/components/medications/StockChoiceRow';
 import { Card, CardHeader, EmptyState, Ionicons, PrimaryButton, SecondaryButton, T } from '@/components/ui';
-import { formatTime, instructionTitles, isLowStock, medicationOverviews, minutesLabel, toArabicDigits, type MedicationOverview } from '@/lib/model';
+import { courseEndTitle, formatTime, instructionTitles, isCourseFinished, isLowStock, isStoppedByDoctor, medicationOverviews, minutesLabel, toArabicDigits, type MedicationOverview } from '@/lib/model';
 import { useStore } from '@/lib/store';
 import { useNow } from '@/lib/useNow';
 import { parseRefillNotice, WASFATY_URL, type RefillNotice } from '@/lib/wasfatySMS';
@@ -22,6 +23,7 @@ export default function Medications() {
   const now = useNow();
   const overviews = useMemo(() => medicationOverviews(snapshot, new Date(now)), [snapshot, now]);
   const lowStockCount = overviews.filter((o) => isLowStock(o.info)).length;
+  const finishedCount = overviews.filter((o) => isCourseFinished(o.info)).length;
 
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }} edges={['top']}>
@@ -34,10 +36,11 @@ export default function Medications() {
             <Ionicons name="medkit" size={24} color="#fff" />
           </View>
           <View style={{ flex: 1, gap: 2 }}>
-            <T weight="bold" size={16}>{toArabicDigits(overviews.length)} أدوية نشطة</T>
+            <T weight="bold" size={16}>{toArabicDigits(overviews.length - finishedCount)} أدوية نشطة</T>
             <T size={13} color={lowStockCount === 0 ? colors.textSecondary : colors.alert}>
               {lowStockCount === 0 ? 'المخزون كافٍ لجميع الأدوية.' : `${toArabicDigits(lowStockCount)} بحاجة إلى إعادة تعبئة قريباً.`}
             </T>
+            {finishedCount > 0 ? <T size={13} color={colors.textSecondary}>{toArabicDigits(finishedCount)} انتهى علاجها.</T> : null}
           </View>
         </Card>
 
@@ -59,17 +62,22 @@ export default function Medications() {
   );
 }
 
-/** بطاقة دواء في القائمة: الحبة، الاسم والجرعة، الأوقات والتكرار، الالتزام، وشريط المخزون. */
+/**
+ * بطاقة دواء في القائمة: الحبة، الاسم والجرعة، الأوقات والتكرار، الالتزام، وشريط المخزون.
+ * عند انخفاض المخزون تعرض خيارَي «إعادة الصرف» و«انتهى العلاج» تحت الشريط.
+ */
 function MedicationOverviewCard({ overview }: { overview: MedicationOverview }) {
   const colors = useColors();
+  const { refillMedication, finishCourse } = useStore();
   const { info } = overview;
+  const finished = isCourseFinished(info);
   const adherence = overview.totalDoses > 0 ? Math.round((overview.takenDoses / overview.totalDoses) * 100) : null;
   return (
     <Pressable
       onPress={() => router.push({ pathname: '/medication/[name]', params: { name: info.name } })}
       accessibilityRole="button"
       accessibilityHint="يفتح تفاصيل الدواء"
-      style={({ pressed }) => ({ opacity: pressed ? 0.85 : 1, transform: [{ scale: pressed ? 0.99 : 1 }] })}
+      style={({ pressed }) => ({ opacity: pressed ? 0.85 : finished ? 0.7 : 1, transform: [{ scale: pressed ? 0.99 : 1 }] })}
     >
       <Card style={{ padding: 14, gap: 12 }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
@@ -101,6 +109,11 @@ function MedicationOverviewCard({ overview }: { overview: MedicationOverview }) 
                 <T size={10} color={colors.textSecondary}>التالية</T>
                 <T weight="bold" size={15}>{formatTime(overview.nextDose)}</T>
               </>
+            ) : finished ? (
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                <Ionicons name={isStoppedByDoctor(info) ? 'hand-left-outline' : 'ribbon-outline'} size={12} color={isStoppedByDoctor(info) ? colors.alert : colors.textSecondary} />
+                <T size={12} weight="bold" color={isStoppedByDoctor(info) ? colors.alert : colors.textSecondary}>{courseEndTitle(info)}</T>
+              </View>
             ) : (
               <T size={12} weight="bold" color={colors.success}>مكتمل</T>
             )}
@@ -112,6 +125,9 @@ function MedicationOverviewCard({ overview }: { overview: MedicationOverview }) 
           </View>
         </View>
         <StockBar info={info} />
+        {isLowStock(info) ? (
+          <StockChoiceRow onRefill={() => refillMedication(info.name)} onFinish={() => confirmFinishCourse(info.name, () => finishCourse(info.name))} />
+        ) : null}
       </Card>
     </Pressable>
   );

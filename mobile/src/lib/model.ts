@@ -11,6 +11,33 @@ import * as Crypto from 'expo-crypto';
 export type ReminderType = 'medication' | 'appointment';
 export type DoseStatus = 'pending' | 'taken' | 'skipped';
 
+/**
+ * سبب تخطّي الجرعة (ReminderItem.SkipReason في iOS). يُحفظ مع `status: 'skipped'` حتى تبقى الحالة نفسها
+ * مفهومة للإصدارات الأقدم من التطبيقين، ويُميّز العرض بين «تخطّيتها» و«نفد المخزون» و«أوقفه الطبيب».
+ */
+export type SkipReason = 'forgot' | 'sideEffects' | 'notNeeded' | 'outOfStock' | 'stoppedByDoctor' | 'other';
+
+export const skipReasonTitles: Record<SkipReason, string> = {
+  forgot: 'نسيت',
+  sideEffects: 'أعراض جانبية',
+  notNeeded: 'لم أحتج إليها',
+  outOfStock: 'نفد المخزون',
+  stoppedByDoctor: 'أوقفه الطبيب',
+  other: 'سبب آخر',
+};
+
+/** أسباب التخطّي التي يختارها المريض بنفسه في ورقة الإجراءات (الباقي تُسجَّل من إجراءات مخصصة). */
+export const patientSkipReasons: SkipReason[] = ['forgot', 'sideEffects', 'notNeeded', 'other'];
+
+/** سبب إنهاء العلاج (MedicationInfo.CourseEndReason في iOS). */
+export type CourseEndReason = 'finished' | 'stoppedByDoctor' | 'outOfStock';
+
+export const courseEndTitles: Record<CourseEndReason, string> = {
+  finished: 'انتهى العلاج',
+  stoppedByDoctor: 'أوقفه الطبيب',
+  outOfStock: 'نفد المخزون',
+};
+
 export interface ReminderItem {
   id: string;
   title: string;
@@ -22,6 +49,8 @@ export interface ReminderItem {
   isCritical: boolean;
   snoozeCount: number;
   completedAt?: string;
+  /** سبب التخطّي عند `status === 'skipped'`؛ غيابه يعني تخطّياً عادياً. */
+  skipReason?: SkipReason | null;
   location?: string;
   notes?: string;
   /** المدة التي يُرسل قبلها تنبيه مسبق للموعد (بالثواني). */
@@ -55,6 +84,12 @@ export interface MedicationInfo {
   remainingCount: number;
   lowStockThreshold: number;
   isCritical: boolean;
+  /** لحظة إعلان «انتهى العلاج» (ISO 8601، MedicationInfo.courseEndedAt في iOS)؛ غيابها يعني دواءً جارياً. */
+  courseEndedAt?: string | null;
+  /** لماذا انتهى العلاج: أكمله المريض، أوقفه الطبيب، أو نفد المخزون. غيابه مع `courseEndedAt` يعني «انتهى العلاج». */
+  courseEndReason?: CourseEndReason | null;
+  /** ملاحظة المريض عند الإيقاف (مثل اسم الطبيب أو سبب القرار)؛ تبقى في سجل الدواء. */
+  courseEndNote?: string | null;
   [key: string]: unknown;
 }
 
@@ -477,8 +512,85 @@ export const periodTitles: Record<DayPeriod, string> = {
 
 export const OVERDUE_GRACE_MS = 15 * 60 * 1000;
 
+/** المدة التي تُتاح فيها أزرار الجرعة (تناول، تأجيل، تخطٍّ) قبل موعدها؛ صفر: لا إجراء قبل حلول الموعد (ReminderItem.doseActionLeadTime). */
+export const DOSE_ACTION_LEAD_MS = 0;
+
+/** هل يمكن التصرف في هذه الجرعة الآن؟ المعلّقة التي حان وقتها أو فات (المتأخرة والفائتة تبقى قابلة للتأكيد). */
+export function isDoseActionable(item: Pick<ReminderItem, 'status' | 'time'>, now: number = Date.now()): boolean {
+  return item.status === 'pending' && new Date(item.time).getTime() - DOSE_ACTION_LEAD_MS <= now;
+}
+
+/** جرعة معلّقة لم يحن وقتها بعد: تُعرض للعلم فقط بلا أزرار. */
+export function isDoseUpcoming(item: Pick<ReminderItem, 'status' | 'time'>, now: number = Date.now()): boolean {
+  return item.status === 'pending' && !isDoseActionable(item, now);
+}
+
+/** أعلن المستخدم انتهاء فترة العلاج: لا جرعات قادمة ولا تذكير بإعادة الصرف. */
+export function isCourseFinished(m: MedicationInfo): boolean {
+  return !!m.courseEndedAt;
+}
+
+/** عنوان نهاية العلاج بحسب سببه («انتهى العلاج» افتراضياً للقطات الأقدم). */
+export function courseEndTitle(m: MedicationInfo): string {
+  return courseEndTitles[m.courseEndReason ?? 'finished'] ?? courseEndTitles.finished;
+}
+
+/** هل أوقف الطبيب هذا الدواء؟ (يُعرض بشارة مميزة ولا يُقترح استئنافه تلقائياً). */
+export function isStoppedByDoctor(m: MedicationInfo): boolean {
+  return !!m.courseEndedAt && m.courseEndReason === 'stoppedByDoctor';
+}
+
+/** بعد ربع ساعة من الموعد تُعدّ الجرعة المعلّقة متأخرة. */
+export function isDoseOverdue(item: Pick<ReminderItem, 'status' | 'time'>, now: number = Date.now()): boolean {
+  return item.status === 'pending' && new Date(item.time).getTime() + OVERDUE_GRACE_MS < now;
+}
+
+/** عنوان حالة الجرعة للبطاقات والسجل: يميّز سبب التخطّي (نفد المخزون، أوقفه الطبيب) عن التخطّي العادي. */
+export function doseStatusTitle(item: Pick<ReminderItem, 'status' | 'time' | 'skipReason'>, now: number = Date.now()): string {
+  switch (item.status) {
+    case 'taken':
+      return 'تم التناول';
+    case 'skipped':
+      return item.skipReason && item.skipReason !== 'other' && item.skipReason !== 'forgot' && item.skipReason !== 'notNeeded'
+        ? skipReasonTitles[item.skipReason]
+        : 'تم التخطي';
+    default:
+      if (isDoseOverdue(item, now)) return 'متأخرة';
+      return isDoseActionable(item, now) ? 'حان وقتها' : 'قادمة';
+  }
+}
+
+/** مدد التأجيل المتاحة بالدقائق (SnoozeOption في iOS). */
+export const snoozeOptions: { minutes: number; title: string }[] = [
+  { minutes: 10, title: '١٠ دقائق' },
+  { minutes: 15, title: 'ربع ساعة' },
+  { minutes: 30, title: 'نصف ساعة' },
+  { minutes: 60, title: 'ساعة' },
+  { minutes: 120, title: 'ساعتان' },
+];
+
+/**
+ * جرعات اليوم مقسّمة لتجربة المريض: ما يجب أخذه الآن (حان وقته أو تأخر)، وما لم يحن وقته بعد (يبقى مطوياً
+ * حتى موعده)، وما حُسم (أُخذ أو تُخطّي). الترتيب الزمني محفوظ داخل كل مجموعة.
+ */
+export interface DoseGroups {
+  dueNow: ReminderItem[];
+  upcoming: ReminderItem[];
+  done: ReminderItem[];
+}
+
+export function groupDoses(doses: ReminderItem[], now: number = Date.now()): DoseGroups {
+  const sorted = [...doses].sort((a, b) => new Date(a.time).getTime() - new Date(b.time).getTime());
+  return {
+    dueNow: sorted.filter((d) => isDoseActionable(d, now)),
+    upcoming: sorted.filter((d) => isDoseUpcoming(d, now)),
+    done: sorted.filter((d) => d.status !== 'pending'),
+  };
+}
+
+/** الدواء المنتهي علاجه لا يُعدّ منخفض المخزون (لا تنبيه ولا بطاقة إعادة صرف). */
 export function isLowStock(m: MedicationInfo): boolean {
-  return m.remainingCount <= m.lowStockThreshold;
+  return !isCourseFinished(m) && m.remainingCount <= m.lowStockThreshold;
 }
 
 export function stockFraction(m: MedicationInfo): number {
@@ -542,7 +654,11 @@ export function medicationOverviews(snapshot: Pick<Snapshot, 'items' | 'medicati
         takenDoses: due.filter((d) => d.status === 'taken').length,
       };
     })
-    .sort((a, b) => (a.nextDose?.getTime() ?? Infinity) - (b.nextDose?.getTime() ?? Infinity));
+    .sort(
+      (a, b) =>
+        Number(isCourseFinished(a.info)) - Number(isCourseFinished(b.info)) ||
+        (a.nextDose?.getTime() ?? Infinity) - (b.nextDose?.getTime() ?? Infinity)
+    );
 }
 
 export interface DayAdherence {

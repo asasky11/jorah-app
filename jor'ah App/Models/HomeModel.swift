@@ -227,13 +227,59 @@ final class HomeModel {
         }
     }
 
-    func skip(_ id: ReminderItem.ID, now: Date = .now) {
+    /// يتخطّى الجرعة مع سبب اختياري يُحفظ في `skipReason`.
+    func skip(_ id: ReminderItem.ID, reason: SkipReason? = nil, now: Date = .now) {
         guard let item = item(withID: id), item.status == .pending else { return }
         remember(.skipped, for: item, at: now)
         update(id) {
             $0.status = .skipped
             $0.completedAt = now
+            $0.skipReason = reason
         }
+    }
+
+    /// «نفد المخزون»: تُسجَّل الجرعة متخطاة بهذا السبب ويُصفَّر مخزون الدواء ليظهر تنبيه إعادة الصرف؛
+    /// الجرعات القادمة تبقى في الجدول.
+    func reportOutOfStock(_ id: ReminderItem.ID, now: Date = .now) {
+        guard let item = item(withID: id), item.status == .pending else { return }
+        let previousMedication = medicationInfo(named: item.title)
+        lastDoseAction = DoseAction(kind: .outOfStock, previous: [item], date: now, previousMedication: previousMedication)
+        update(id) {
+            $0.status = .skipped
+            $0.completedAt = now
+            $0.skipReason = .outOfStock
+        }
+        if let index = medications.firstIndex(where: { $0.name == item.title }) {
+            medications[index].remainingCount = 0
+        }
+    }
+
+    /// «أوقفت الدواء بأمر الطبيب»: يُنهي العلاج بسبب `stoppedByDoctor` مع ملاحظة اختيارية، يسجّل الجرعة الحالية
+    /// متخطاة بهذا السبب، ويحذف بقية الجرعات المعلّقة فلا تُطلب ولا تُجدول من جديد؛ يبقى الدواء وسجله.
+    /// التراجع من شريط التأكيد يعيد كل شيء.
+    func stopMedication(named name: String, doseID: ReminderItem.ID? = nil, note: String? = nil, now: Date = .now) {
+        guard let index = medications.firstIndex(where: { $0.name == name }) else { return }
+        let previousMedication = medications[index]
+        let currentDose = doseID.flatMap { item(withID: $0) }.flatMap { $0.title == name ? $0 : nil }
+        let removed = items.filter { $0.type == .medication && $0.title == name && $0.status == .pending && $0.id != currentDose?.id }
+        medications[index].finishCourse(at: now, reason: .stoppedByDoctor, note: note)
+        items.removeAll { candidate in removed.contains { $0.id == candidate.id } }
+        if let currentDose {
+            update(currentDose.id) {
+                if $0.status == .pending {
+                    $0.status = .skipped
+                    $0.completedAt = now
+                    $0.skipReason = .stoppedByDoctor
+                }
+            }
+        }
+        lastDoseAction = DoseAction(
+            kind: .stopped(medication: name),
+            previous: currentDose.map { [$0] } ?? [],
+            date: now,
+            removed: removed,
+            previousMedication: previousMedication
+        )
     }
 
     /// يؤجل الجرعة ربع ساعة مع إبقائها في الانتظار، ويحتسب التأجيل للتحليل السلوكي.
@@ -298,18 +344,25 @@ final class HomeModel {
         update(id) { $0.time = time }
     }
 
-    /// يتراجع عن آخر إجراء (تناول، تأجيل، تخطي) ويعيد المخزون المخصوم.
+    /// يتراجع عن آخر إجراء (تناول، تأجيل، تخطي، نفاد، إيقاف) ويعيد المخزون المخصوم والجرعات المحذوفة.
     func undoLastDoseAction() {
         guard let action = lastDoseAction else { return }
         lastDoseAction = nil
         for previous in action.previous {
             guard let current = item(withID: previous.id) else { continue }
-            if current.status == .taken, previous.status != .taken,
+            if action.previousMedication == nil, current.status == .taken, previous.status != .taken,
                let index = medications.firstIndex(where: { $0.name == previous.title }) {
                 medications[index].restoreOne()
             }
             update(previous.id) { $0 = previous }
         }
+        if let previousMedication = action.previousMedication,
+           let index = medications.firstIndex(where: { $0.name == previousMedication.name }) {
+            medications[index] = previousMedication
+        }
+        let existing = Set(items.map(\.id))
+        let restored = action.removed.filter { !existing.contains($0.id) }
+        if !restored.isEmpty { items.append(contentsOf: restored) }
     }
 
     /// يُخفي شريط التراجع (بعد انقضاء مهلته أو عند تجاهله).
@@ -540,19 +593,37 @@ extension HomeModel {
     func updateMedication(_ info: MedicationInfo) {
         guard let index = medications.firstIndex(where: { $0.name == info.name }) else { return }
         let hadLessStock = medications[index].remainingCount < info.remainingCount
+        let resumed = medications[index].isCourseFinished && !info.isCourseFinished
         medications[index] = info
         for itemIndex in items.indices where items[itemIndex].title == info.name {
             items[itemIndex].detail = info.dosage
             items[itemIndex].isCritical = info.isCritical
         }
-        // زيادة المخزون (إعادة تعبئة) تمدّد الجدول فوراً لتغطية الجرعات الجديدة.
-        if hadLessStock { extendSchedulesIfNeeded() }
+        // زيادة المخزون (إعادة تعبئة) أو استئناف علاج منتهٍ يمدّد الجدول فوراً لتغطية الجرعات الجديدة.
+        if hadLessStock || resumed { extendSchedulesIfNeeded() }
 
     }
 
+    /// إعادة الصرف (تعبئة كاملة): تستأنف العلاج إن كان منتهياً وتمدّد الجدول ليغطي الجرعات الجديدة.
     func refillMedication(named name: String) {
         guard let index = medications.firstIndex(where: { $0.name == name }) else { return }
         medications[index].refill()
+        extendSchedulesIfNeeded()
+    }
+
+    /// «انتهى العلاج»: الخيار الثاني أمام إعادة الصرف عند نفاد العلبة أو قربه.
+    /// يُعلّم الدواء منتهياً، يحذف جرعاته المعلّقة (القادمة والفائتة بلا تأكيد) فلا تُطلب ولا تُجدول من جديد،
+    /// ويبقي الدواء وبطاقته وسجل الجرعات المأخوذة والمتخطاة كما هي.
+    func finishCourse(named name: String, now: Date = .now) {
+        guard let index = medications.firstIndex(where: { $0.name == name }) else { return }
+        medications[index].finishCourse(at: now, reason: .finished)
+        items.removeAll { $0.type == .medication && $0.title == name && $0.status == .pending }
+    }
+
+    /// استئناف دواء أُعلن انتهاؤه أو أوقفه الطبيب (دون تغيير مخزونه): يعود للجدولة والتنبيهات.
+    func resumeCourse(named name: String) {
+        guard let index = medications.firstIndex(where: { $0.name == name }) else { return }
+        medications[index].resumeCourse()
         extendSchedulesIfNeeded()
     }
 
@@ -587,7 +658,10 @@ extension HomeModel {
                 takenDoses: due.filter { $0.status == .taken }.count
             )
         }
-        .sorted { ($0.nextDose ?? .distantFuture) < ($1.nextDose ?? .distantFuture) }
+        .sorted {
+            if $0.info.isCourseFinished != $1.info.isCourseFinished { return !$0.info.isCourseFinished }
+            return ($0.nextDose ?? .distantFuture) < ($1.nextDose ?? .distantFuture)
+        }
     }
 
     /// يصف نمط التكرار من توزيع الجرعات: يومياً، كل عدة ساعات، أيام محددة، أو مرة واحدة.
@@ -699,12 +773,21 @@ struct DoseAction: Equatable, Identifiable {
         case taken
         case skipped
         case snoozed(until: Date)
+        /// سُجّل نفاد مخزون الدواء من الجرعة.
+        case outOfStock
+        /// أُوقف الدواء بأمر الطبيب وحُذفت جرعاته القادمة.
+        case stopped(medication: String)
     }
 
     let id = UUID()
     let kind: Kind
+    /// العناصر كما كانت قبل الإجراء (تُستبدل عند التراجع).
     let previous: [ReminderItem]
     let date: Date
+    /// العناصر التي حُذفت بالإجراء (تُعاد عند التراجع): الجرعات المعلّقة لدواء أوقفه الطبيب.
+    var removed: [ReminderItem] = []
+    /// بطاقة الدواء كما كانت قبل الإجراء (تُعاد عند التراجع عن النفاد أو الإيقاف).
+    var previousMedication: MedicationInfo? = nil
 
     var title: String {
         let name = previous.first?.title ?? "الجرعة"
@@ -714,6 +797,8 @@ struct DoseAction: Equatable, Identifiable {
         case .snoozed(let until):
             let time = until.formatted(Date.FormatStyle(date: .omitted, time: .shortened).locale(Locale(identifier: "ar")))
             return "سنذكّرك بـ\(name) الساعة \(time)"
+        case .outOfStock: return "سُجّل نفاد \(name)؛ أعد صرفه عندما يتوفر"
+        case .stopped(let medication): return "أُوقف \(medication) بأمر الطبيب؛ لن نذكّرك به بعد الآن"
         }
     }
 
@@ -722,6 +807,8 @@ struct DoseAction: Equatable, Identifiable {
         case .taken: "checkmark.circle.fill"
         case .skipped: "xmark.circle.fill"
         case .snoozed: "clock.arrow.circlepath"
+        case .outOfStock: "shippingbox.fill"
+        case .stopped: "hand.raised.fill"
         }
     }
 }
@@ -769,6 +856,8 @@ extension HomeModel {
 
         for index in updatedMedications.indices {
             let info = updatedMedications[index]
+            // الدواء المنتهي علاجه لا تُولَّد له جرعات حتى يعيد المستخدم صرفه أو يستأنفه.
+            guard !info.isCourseFinished else { continue }
             let existing = doses(of: info.name)
             var schedule = info.schedule
             if schedule == nil, let inferred = MedicationSchedule.inferred(from: existing, calendar: calendar) {
@@ -808,6 +897,8 @@ extension HomeModel {
     func reschedule(medicationNamed name: String, to schedule: MedicationSchedule, now: Date = .now) {
         guard let index = medications.firstIndex(where: { $0.name == name }) else { return }
         medications[index].schedule = schedule
+        // جدولة جديدة بيد المستخدم تعني استئناف علاج كان قد أُعلن انتهاؤه.
+        medications[index].resumeCourse()
         let info = medications[index]
         let template = doses(of: name).last
         items.removeAll { $0.type == .medication && $0.title == name && $0.status == .pending && $0.time > now }
@@ -849,6 +940,11 @@ extension HomeModel {
     }
 
     /// جرعات اليوم المختار مجمّعة بفترة اليوم ومرتبة زمنياً، لجدول اليوم.
+    /// جرعات اليوم المختار مقسّمة: الآن / لاحقاً (مطوية حتى موعدها) / المنجزة.
+    func dayDoseGroups(now: Date = .now) -> DoseGroups {
+        DoseGroups(doses: dayMedications, now: now)
+    }
+
     func dayMedicationsByPeriod() -> [(period: DayPeriod, items: [ReminderItem])] {
         let order: [DayPeriod] = [.morning, .afternoon, .evening, .night]
         var groups: [DayPeriod: [ReminderItem]] = [:]

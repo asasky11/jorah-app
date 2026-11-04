@@ -6,8 +6,10 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { AppointmentRow } from '@/components/appointments/AppointmentRow';
 import { MonthGrid, addMonths, hijriMonthTitle, monthTitle, startOfMonth } from '@/components/calendar/MonthGrid';
+import { DoseActionSheet } from '@/components/home/DoseActionSheet';
+import { UpcomingDoseNotice } from '@/components/home/NextDoseCard';
 import { Card, CardHeader, Divider, Ionicons, PillIcon, ProgressRing, T, type IconName } from '@/components/ui';
-import { appointmentConflicts, appointmentsInMonth, eventTypesByDay, formatTime, monthlyAdherence, type ReminderItem, type ReminderType } from '@/lib/model';
+import { appointmentConflicts, appointmentsInMonth, doseStatusTitle, eventTypesByDay, formatTime, isDoseUpcoming, monthlyAdherence, type ReminderItem, type ReminderType } from '@/lib/model';
 import { useStore, useToday } from '@/lib/store';
 import { useNow } from '@/lib/useNow';
 import { metrics, useColors } from '@/theme';
@@ -182,16 +184,19 @@ function IconButton({ icon, label, onPress }: { icon: IconName; label: string; o
   );
 }
 
-/** بطاقة جرعة في اليوم المختار (MedicationCard في iOS): تم التناول / تأجيل / تخطي، والنقر يفتح الدواء. */
+/** بطاقة جرعة في اليوم المختار (MedicationCard في iOS): تم التناول / تأجيل / تخطي عند حلول موعدها، والنقر يفتح الدواء. */
 function DoseCard({ item }: { item: ReminderItem }) {
   const colors = useColors();
-  const { markTaken, snooze, skip, snapshot } = useStore();
+  const { markTaken, snooze, snapshot } = useStore();
   const now = useNow();
   const time = new Date(item.time);
   const medication = snapshot.medications.find((m) => m.name === item.title);
   const isOverdue = item.status === 'pending' && time.getTime() + 15 * 60000 < now;
-  const tint = item.status === 'taken' ? colors.success : item.status === 'skipped' ? colors.textSecondary : isOverdue ? colors.alert : colors.warning;
-  const statusTitle = item.status === 'taken' ? 'تم التناول' : item.status === 'skipped' ? 'تم التخطي' : isOverdue ? 'متأخرة' : 'قادمة';
+  const isUpcoming = isDoseUpcoming(item, now);
+  const [showsOptions, setShowsOptions] = useState(false);
+  const tint =
+    item.status === 'taken' ? colors.success : item.status === 'skipped' ? (item.skipReason === 'stoppedByDoctor' ? colors.alert : colors.textSecondary) : isOverdue ? colors.alert : colors.warning;
+  const statusTitle = item.status === 'pending' ? (isOverdue ? 'متأخرة' : 'قادمة') : doseStatusTitle(item, now);
 
   return (
     <View style={{ padding: 12, borderRadius: metrics.innerRadius, backgroundColor: colors.field, gap: 10 }}>
@@ -213,13 +218,15 @@ function DoseCard({ item }: { item: ReminderItem }) {
           </T>
         </View>
       </Pressable>
-      {item.status === 'pending' && (
+      {isUpcoming && <UpcomingDoseNotice time={time} />}
+      {item.status === 'pending' && !isUpcoming && (
         <View style={{ flexDirection: 'row', gap: 8 }}>
-          <ActionChip title="تم التناول" icon="checkmark-circle-outline" tint={colors.success} onPress={() => markTaken(item.id)} />
+          <ActionChip title="أخذت الدواء" icon="checkmark-circle-outline" tint={colors.success} onPress={() => markTaken(item.id)} />
           <ActionChip title="تأجيل ١٥ د" icon="alarm-outline" tint={colors.warning} onPress={() => snooze(item.id)} />
-          <ActionChip title="تخطي" icon="close-circle-outline" tint={colors.alert} onPress={() => skip(item.id)} />
+          <ActionChip title="خيارات" icon="ellipsis-horizontal-circle-outline" tint={colors.textPrimary} onPress={() => setShowsOptions(true)} />
         </View>
       )}
+      <DoseActionSheet item={showsOptions ? item : null} visible={showsOptions} onClose={() => setShowsOptions(false)} />
     </View>
   );
 }

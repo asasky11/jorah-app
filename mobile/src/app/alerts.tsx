@@ -1,11 +1,14 @@
 import { router } from 'expo-router';
-import { useEffect, useMemo, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Pressable, ScrollView, View } from 'react-native';
 
 import { ScreenHeader } from '@/components/ScreenHeader';
+import { DoseActionSheet } from '@/components/home/DoseActionSheet';
+import { UpcomingDoseNotice } from '@/components/home/NextDoseCard';
+import { confirmFinishCourse, StockChoiceRow } from '@/components/medications/StockChoiceRow';
 import { Card, Ionicons, PillIcon, T, type IconName } from '@/components/ui';
 import { agentMessageIcon, useInsights, type AgentMessage } from '@/lib/insights';
-import { alertFeed, alertFeedIsEmpty, alertUrgentCount, formatDate, formatTime, type AlertFeed, type MedicationInfo, type ReminderItem } from '@/lib/model';
+import { alertFeed, alertFeedIsEmpty, alertUrgentCount, formatDate, formatTime, isDoseUpcoming, type AlertFeed, type MedicationInfo, type ReminderItem } from '@/lib/model';
 import { useStore } from '@/lib/store';
 import { useNow } from '@/lib/useNow';
 import { metrics, useColors } from '@/theme';
@@ -16,7 +19,7 @@ import { metrics, useColors } from '@/theme';
  */
 export default function AlertsScreen() {
   const colors = useColors();
-  const { snapshot } = useStore();
+  const { snapshot, refillMedication, finishCourse } = useStore();
   const { messages, markMessagesViewed } = useInsights();
   // يُعاد التصنيف كل دقيقة لأن «فائت» و«مستحق الآن» يعتمدان على الوقت.
   const now = useNow();
@@ -59,7 +62,7 @@ export default function AlertsScreen() {
         {feed.overdue.length > 0 && (
           <AlertSection title="جرعات فائتة" icon="warning" tint={colors.alert} count={feed.overdue.length}>
             {feed.overdue.map((item) => (
-              <DoseAlertRow key={item.id} item={item} tint={colors.alert} badge="فائتة" onOpen={() => openMedication(item.title)} />
+              <DoseAlertRow key={item.id} item={item} tint={colors.alert} badge="فائتة" now={now} onOpen={() => openMedication(item.title)} />
             ))}
           </AlertSection>
         )}
@@ -67,7 +70,7 @@ export default function AlertsScreen() {
         {feed.dueNow.length > 0 && (
           <AlertSection title="مستحقة الآن" icon="alarm" tint={colors.warning} count={feed.dueNow.length}>
             {feed.dueNow.map((item) => (
-              <DoseAlertRow key={item.id} item={item} tint={colors.warning} badge="الآن" onOpen={() => openMedication(item.title)} />
+              <DoseAlertRow key={item.id} item={item} tint={colors.warning} badge={isDoseUpcoming(item, now) ? 'القادمة' : 'الآن'} now={now} onOpen={() => openMedication(item.title)} />
             ))}
           </AlertSection>
         )}
@@ -75,7 +78,13 @@ export default function AlertsScreen() {
         {feed.lowStock.length > 0 && (
           <AlertSection title="المخزون" icon="cube" tint={colors.alert} count={feed.lowStock.length}>
             {feed.lowStock.map((info) => (
-              <LowStockRow key={info.name} info={info} onOpen={() => openMedication(info.name)} />
+              <LowStockRow
+                key={info.name}
+                info={info}
+                onOpen={() => openMedication(info.name)}
+                onRefill={() => refillMedication(info.name)}
+                onFinish={() => confirmFinishCourse(info.name, () => finishCourse(info.name))}
+              />
             ))}
           </AlertSection>
         )}
@@ -180,11 +189,12 @@ function Badge({ text, tint }: { text: string; tint: string }) {
 
 // MARK: - الصفوف
 
-/** جرعة فائتة أو مستحقة الآن مع أزرار: تم، تأجيل، تخطي. */
-function DoseAlertRow({ item, tint, badge, onOpen }: { item: ReminderItem; tint: string; badge: string; onOpen: () => void }) {
+/** جرعة فائتة أو مستحقة الآن مع أزرار: تم، تأجيل، تخطي؛ وإن لم يحن وقتها بعد فتنويه «القادمة» بلا أزرار. */
+function DoseAlertRow({ item, tint, badge, now, onOpen }: { item: ReminderItem; tint: string; badge: string; now: number; onOpen: () => void }) {
   const colors = useColors();
-  const { snapshot, markTaken, snooze, skip } = useStore();
+  const { snapshot, markTaken, snooze } = useStore();
   const medication = snapshot.medications.find((m) => m.name === item.title);
+  const [showsOptions, setShowsOptions] = useState(false);
 
   return (
     <View style={{ padding: 12, borderRadius: 16, backgroundColor: colors.field, borderWidth: 1, borderColor: tint + '59', gap: 10 }}>
@@ -209,11 +219,16 @@ function DoseAlertRow({ item, tint, badge, onOpen }: { item: ReminderItem; tint:
           <Badge text={badge} tint={tint} />
         </View>
       </Pressable>
-      <View style={{ flexDirection: 'row', gap: 8 }}>
-        <QuickAction title="تم التناول" icon="checkmark" tint={colors.success} prominent onPress={() => markTaken(item.id)} />
-        <QuickAction title="تأجيل ١٥ د" icon="alarm-outline" tint={colors.warning} onPress={() => snooze(item.id)} />
-        <QuickAction title="تخطي" icon="close" tint={colors.textSecondary} onPress={() => skip(item.id)} />
-      </View>
+      {isDoseUpcoming(item, now) ? (
+        <UpcomingDoseNotice time={new Date(item.time)} />
+      ) : (
+        <View style={{ flexDirection: 'row', gap: 8 }}>
+          <QuickAction title="أخذت الدواء" icon="checkmark" tint={colors.success} prominent onPress={() => markTaken(item.id)} />
+          <QuickAction title="تأجيل ١٥ د" icon="alarm-outline" tint={colors.warning} onPress={() => snooze(item.id)} />
+          <QuickAction title="خيارات" icon="ellipsis-horizontal-circle" tint={colors.textSecondary} onPress={() => setShowsOptions(true)} />
+        </View>
+      )}
+      <DoseActionSheet item={showsOptions ? item : null} visible={showsOptions} onClose={() => setShowsOptions(false)} />
     </View>
   );
 }
@@ -268,30 +283,33 @@ function AgentMessageRow({ message }: { message: AgentMessage }) {
   );
 }
 
-/** تنبيه نفاد مخزون دواء. */
-function LowStockRow({ info, onOpen }: { info: MedicationInfo; onOpen: () => void }) {
+/** تنبيه نفاد مخزون دواء، مع خيارَي «إعادة الصرف» و«انتهى العلاج». */
+function LowStockRow({ info, onOpen, onRefill, onFinish }: { info: MedicationInfo; onOpen: () => void; onRefill: () => void; onFinish: () => void }) {
   const colors = useColors();
   const out = info.remainingCount <= 0;
   return (
-    <Pressable
-      onPress={onOpen}
-      accessibilityRole="button"
-      accessibilityHint="يفتح تفاصيل الدواء لإعادة التعبئة"
-      style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 12, borderRadius: 16, backgroundColor: colors.field, opacity: pressed ? 0.8 : 1 })}
-    >
-      <View style={{ width: 44, height: 44, borderRadius: 12, backgroundColor: colors.field, alignItems: 'center', justifyContent: 'center' }}>
-        <PillIcon shape={info.shape} color={info.color} size={34} />
-      </View>
-      <View style={{ flex: 1, gap: 2 }}>
-        <T weight="semibold" size={15}>
-          {info.name}
-        </T>
-        <T size={12} color={colors.alert}>
-          {out ? 'نفدت العلبة، أعد التعبئة الآن' : `تبقّى ${info.remainingCount} حبات فقط`}
-        </T>
-      </View>
-      <Ionicons name="chevron-back" size={16} color={colors.textSecondary} />
-    </Pressable>
+    <View style={{ gap: 10, padding: 12, borderRadius: 16, backgroundColor: colors.field }}>
+      <Pressable
+        onPress={onOpen}
+        accessibilityRole="button"
+        accessibilityHint="يفتح تفاصيل الدواء"
+        style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 12, opacity: pressed ? 0.8 : 1 })}
+      >
+        <View style={{ width: 44, height: 44, borderRadius: 12, backgroundColor: colors.field, alignItems: 'center', justifyContent: 'center' }}>
+          <PillIcon shape={info.shape} color={info.color} size={34} />
+        </View>
+        <View style={{ flex: 1, gap: 2 }}>
+          <T weight="semibold" size={15}>
+            {info.name}
+          </T>
+          <T size={12} color={colors.alert}>
+            {out ? 'نفدت العلبة: أعد الصرف أو أعلن انتهاء العلاج' : `تبقّى ${info.remainingCount} حبات فقط`}
+          </T>
+        </View>
+        <Ionicons name="chevron-back" size={16} color={colors.textSecondary} />
+      </Pressable>
+      <StockChoiceRow onRefill={onRefill} onFinish={onFinish} />
+    </View>
   );
 }
 

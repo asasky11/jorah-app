@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
-import { Animated, Easing, View } from 'react-native';
+import { Animated, Easing, Pressable, View } from 'react-native';
 
+import { DoseActionSheet } from '@/components/home/DoseActionSheet';
 import { Card, Ionicons, PillIcon, PrimaryButton, SecondaryButton, T } from '@/components/ui';
-import { formatTime, toArabicDigits, type ReminderItem } from '@/lib/model';
+import { formatTime, isDoseActionable, toArabicDigits, type ReminderItem } from '@/lib/model';
 import { useStore } from '@/lib/store';
 import { useNow } from '@/lib/useNow';
 import { metrics, useColors } from '@/theme';
@@ -28,18 +29,64 @@ export function remainingLabel(ms: number): string {
   return `خلال ${toArabicDigits(hours)} ${hours <= 10 && hours >= 3 ? 'ساعات' : hours === 1 ? 'ساعة' : hours === 2 ? 'ساعتين' : 'ساعة'}`;
 }
 
+/** تنويه الجرعة القادمة مكان الأزرار (UpcomingDoseNotice): للعلم فقط، والأزرار تظهر عند حلول موعدها. */
+export function UpcomingDoseNotice({ time, title }: { time: Date; title?: string }) {
+  const colors = useColors();
+  return (
+    <View
+      accessible
+      style={{ minHeight: metrics.buttonHeight, paddingHorizontal: 12, paddingVertical: 8, borderRadius: metrics.innerRadius, backgroundColor: colors.primary + '14', flexDirection: 'row', alignItems: 'center', gap: 10 }}
+    >
+      <Ionicons name="time-outline" size={18} color={colors.primary} />
+      <View style={{ flex: 1, gap: 2 }}>
+        <T weight="semibold" size={14} numberOfLines={1}>
+          القادمة{title ? `: ${title}` : ''} • {formatTime(time)}
+        </T>
+        <T size={12} color={colors.textSecondary}>
+          يمكنك تأكيدها عند حلول موعدها.
+        </T>
+      </View>
+    </View>
+  );
+}
+
+/** بطاقة مختصرة حين لا جرعة مستحقة الآن: طمأنة وموعد الجرعة القادمة (تبقى مطوية حتى حينه). */
+export function NoDoseNowCard({ next }: { next: ReminderItem | null }) {
+  const colors = useColors();
+  return (
+    <Card style={{ gap: 10 }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+        <View style={{ width: 36, height: 36, borderRadius: 18, backgroundColor: colors.success, alignItems: 'center', justifyContent: 'center' }}>
+          <Ionicons name="checkmark-done" size={18} color="#fff" />
+        </View>
+        <T weight="semibold" size={14} style={{ flex: 1 }}>
+          {next ? 'لا جرعات مستحقة الآن' : 'أنجزت جرعات اليوم كلها'}
+        </T>
+      </View>
+      {next ? <UpcomingDoseNotice time={new Date(next.time)} title={next.title} /> : null}
+    </Card>
+  );
+}
+
 /**
  * بطاقة الجرعة التالية (NextDoseCard): أبرز عنصر في الشاشة، بإطار متحرك عند حلول وقتها،
- * أيقونة حمراء للأدوية الحرجة، سؤال التوجيه عند الاستحقاق أو الوقت المتبقي، وزرا «تم التناول» و«تأجيل ١٥ د».
+ * أيقونة حمراء للأدوية الحرجة، سؤال التوجيه عند الاستحقاق أو الوقت المتبقي، وزرا «أخذت الدواء» و«تأجيل»
+ * و«خيارات أخرى» (تخطّي، نفد المخزون، أوقفه الطبيب) عند حلول الموعد فقط؛ قبله تُعرض الجرعة «القادمة» للعلم بلا أزرار.
  */
 export function NextDoseCard({ item }: { item: ReminderItem }) {
   const colors = useColors();
-  const { markTaken, snooze, skip, snapshot } = useStore();
+  const { markTaken, snapshot } = useStore();
   const now = useNow();
   const time = new Date(item.time);
-  const isDue = time.getTime() <= now;
+  const isDue = isDoseActionable(item, now);
   const isOverdue = isDue && time.getTime() + 15 * 60000 < now;
   const medication = snapshot.medications.find((m) => m.name === item.title);
+  const [sheet, setSheet] = useState<'main' | 'snooze' | null>(null);
+  const lateMinutes = Math.max(0, Math.round((now - time.getTime()) / 60000));
+  const lateText =
+    lateMinutes < 60
+      ? `${toArabicDigits(lateMinutes)} دقيقة`
+      : `${toArabicDigits(Math.floor(lateMinutes / 60))} ${Math.floor(lateMinutes / 60) === 1 ? 'ساعة' : Math.floor(lateMinutes / 60) === 2 ? 'ساعتين' : 'ساعات'}`;
 
   return (
     <View>
@@ -49,7 +96,7 @@ export function NextDoseCard({ item }: { item: ReminderItem }) {
             <Ionicons name="medical" size={18} color="#fff" />
           </View>
           <T weight="semibold" size={14} color={isDue ? colors.alert : colors.textSecondary} style={{ flex: 1 }}>
-            {isOverdue ? 'جرعة متأخرة' : isDue ? 'حان وقت الجرعة' : 'الجرعة التالية'}
+            {isOverdue ? 'جرعة متأخرة' : isDue ? 'حان وقت الجرعة' : 'الجرعة القادمة'}
           </T>
           <TimePill time={time} />
         </View>
@@ -68,31 +115,45 @@ export function NextDoseCard({ item }: { item: ReminderItem }) {
           </View>
         </View>
 
-        <T size={13} weight={isDue ? 'semibold' : 'regular'} color={isDue ? colors.textPrimary : colors.textSecondary}>
-          {isDue ? 'حان وقت الجرعة الآن، ماذا تريد أن تفعل؟' : remainingLabel(time.getTime() - now)}
+        <T size={13} weight={isDue ? 'semibold' : 'regular'} color={isOverdue ? colors.alert : isDue ? colors.textPrimary : colors.textSecondary}>
+          {isOverdue ? `تأخرت ${lateText} عن موعدها. خذها الآن إن لم تكن قد أخذتها.` : isDue ? 'حان وقت الجرعة الآن، ماذا تريد أن تفعل؟' : remainingLabel(time.getTime() - now)}
         </T>
+        {item.snoozeCount > 0 && (
+          <T size={11} color={colors.warning}>
+            {item.snoozeCount === 1 ? 'أُجِّلت مرة' : `أُجِّلت ${toArabicDigits(item.snoozeCount)} مرات`}
+          </T>
+        )}
 
-        <View style={{ flexDirection: 'row', gap: 10 }}>
-          <PrimaryButton title="تم التناول" icon="checkmark" onPress={() => markTaken(item.id)} height={metrics.buttonHeight} style={{ flex: 1 }} />
-          <SecondaryButton
-            title="تأجيل ١٥ د"
-            icon="alarm-outline"
-            onPress={() => snooze(item.id)}
-            color={colors.warning}
-            style={{ flex: 1, backgroundColor: colors.warning + '24', borderWidth: 0 }}
-          />
-          {isOverdue && (
-            <SecondaryButton
-              title="تخطي"
-              icon="close"
-              onPress={() => skip(item.id)}
-              color={colors.alert}
-              style={{ paddingHorizontal: 10, backgroundColor: colors.alert + '14', borderWidth: 0 }}
-            />
-          )}
-        </View>
+        {!isDue ? (
+          <UpcomingDoseNotice time={time} />
+        ) : (
+          <View style={{ gap: 10 }}>
+            <View style={{ flexDirection: 'row', gap: 10 }}>
+              <PrimaryButton title="أخذت الدواء" icon="checkmark" onPress={() => markTaken(item.id)} height={metrics.buttonHeight} style={{ flex: 1.4 }} />
+              <SecondaryButton
+                title="تأجيل"
+                icon="alarm-outline"
+                onPress={() => setSheet('snooze')}
+                color={colors.warning}
+                style={{ flex: 1, backgroundColor: colors.warning + '24', borderWidth: 0 }}
+              />
+            </View>
+            <Pressable
+              onPress={() => setSheet('main')}
+              accessibilityRole="button"
+              accessibilityLabel="خيارات أخرى: تخطّي هذه الجرعة، نفد المخزون، أوقفت الدواء بأمر الطبيب"
+              style={({ pressed }) => ({ minHeight: metrics.minTouch, borderRadius: metrics.innerRadius, backgroundColor: colors.field, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, opacity: pressed ? 0.8 : 1 })}
+            >
+              <Ionicons name="ellipsis-horizontal-circle" size={18} color={colors.textPrimary} />
+              <T weight="semibold" size={14}>
+                خيارات أخرى: تخطّي • نفد المخزون • أوقفه الطبيب
+              </T>
+            </Pressable>
+          </View>
+        )}
       </Card>
       {isDue && <PulsingBorder />}
+      <DoseActionSheet item={sheet ? item : null} visible={!!sheet} initialStep={sheet ?? 'main'} onClose={() => setSheet(null)} />
     </View>
   );
 }

@@ -9,14 +9,16 @@ import { CampaignAnnouncementModal, CampaignBannerCard } from '@/components/home
 import { HomeHeader } from '@/components/home/HomeHeader';
 import { InsightsTeaserCard } from '@/components/insights/InsightsTeaserCard';
 import { HydrationCard } from '@/components/home/HydrationCard';
-import { NextDoseCard } from '@/components/home/NextDoseCard';
+import { DoseActionToast } from '@/components/home/DoseActionToast';
+import { NextDoseCard, NoDoseNowCard } from '@/components/home/NextDoseCard';
 import { TodayTimeline } from '@/components/home/TodayTimeline';
 import { WeekStrip } from '@/components/home/WeekStrip';
 import { Card, EmptyState, Ionicons, SecondaryButton, T } from '@/components/ui';
 import { useAlzheimerMode } from '@/lib/alzheimerMode';
 import { useActiveCampaign } from '@/lib/campaigns';
-import { isSameDay } from '@/lib/model';
+import { isDoseActionable, isSameDay } from '@/lib/model';
 import { useStore, useToday } from '@/lib/store';
+import { useNow } from '@/lib/useNow';
 import { metrics, useColors } from '@/theme';
 
 /**
@@ -40,7 +42,10 @@ function StandardHome({ showsReturnBanner, onReturnToPatient }: { showsReturnBan
   const { snapshot, account, settings, owner, saveProfile } = useStore();
   const [selected, setSelected] = useState(() => new Date());
   const day = useToday(selected);
-  const isToday = isSameDay(selected, new Date());
+  const now = useNow();
+  const isToday = isSameDay(selected, new Date(now));
+  // تُبرز بطاقة الجرعة التالية فقط ما حان وقته؛ قبل ذلك تبقى الجرعات مطوية ويُكتفى بتنويه موجز.
+  const nextDueNow = day.nextDue && isDoseActionable(day.nextDue, now) ? day.nextDue : null;
   const name = snapshot.profile?.name || account?.displayName || '';
   const campaignState = useActiveCampaign(owner, settings.awarenessCampaigns);
   const [announcementClosed, setAnnouncementClosed] = useState(false);
@@ -93,7 +98,8 @@ function StandardHome({ showsReturnBanner, onReturnToPatient }: { showsReturnBan
           <CampaignBannerCard campaign={campaignState.campaign} onAddCheckup={addCheckup} onDismiss={campaignState.dismiss} />
         )}
 
-        {isToday && day.nextDue && <NextDoseCard item={day.nextDue} />}
+        {isToday && nextDueNow && <NextDoseCard item={nextDueNow} />}
+        {isToday && !nextDueNow && day.doses.length > 0 && <NoDoseNowCard next={day.nextDue ?? null} />}
 
         {settings.waterReminders && <HydrationCard owner={owner} />}
 
@@ -105,9 +111,11 @@ function StandardHome({ showsReturnBanner, onReturnToPatient }: { showsReturnBan
             <SecondaryButton title="إضافة فحص أو موعد" icon="calendar-outline" color={colors.appointment} onPress={() => router.push('/add-appointment')} />
           </Card>
         ) : (
-          <TodayTimeline doses={day.doses} appointments={day.appointments} />
+          <TodayTimeline doses={day.doses} appointments={day.appointments} date={selected} />
         )}
       </ScrollView>
+
+      <DoseActionToast bottom={TAB_BAR_INSET + 8} />
 
       {campaignState.campaign && (
         <CampaignAnnouncementModal

@@ -8,7 +8,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Ionicons, PillIcon, T, type IconName } from '@/components/ui';
 import { feminineColorTitles, normalizedPhoneDigits, patientTip } from '@/lib/alzheimerMode';
-import { dayPeriod, formatTime, isSameDay, periodAdverbs, periodTitles, relationTitles, upcomingAppointment, type ReminderItem } from '@/lib/model';
+import { dayPeriod, formatTime, isDoseActionable, isSameDay, periodAdverbs, periodTitles, relationTitles, upcomingAppointment, type ReminderItem } from '@/lib/model';
 import { useStore, useToday } from '@/lib/store';
 import { useNow } from '@/lib/useNow';
 import { useVoiceGuide } from '@/lib/voiceGuide';
@@ -177,8 +177,8 @@ export function AlzheimerHome({ onOpenFullApp, onDisableMode }: { onOpenFullApp?
           </T>
         </Pressable>
 
-        {/* بطاقة الجرعة الحالية */}
-        {dose ? (
+        {/* بطاقة الجرعة الحالية: زر التناول عند حلول الموعد فقط، وقبله معلومة «دواؤك القادم» بلا زر */}
+        {dose && isDoseActionable(dose, now) ? (
           <View style={{ backgroundColor: palette.surface, borderRadius: 28, padding: 18, gap: 14, alignItems: 'center', borderWidth: 2, borderColor: (isLate ? palette.lateAmber : palette.takeGreen) + (isLate ? 'E6' : '80') }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', width: '100%' }}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1 }}>
@@ -223,6 +223,23 @@ export function AlzheimerHome({ onOpenFullApp, onDisableMode }: { onOpenFullApp?
                 </T>
               </Pressable>
             )}
+          </View>
+        ) : dose ? (
+          <View accessible style={{ backgroundColor: palette.surface, borderRadius: 28, padding: 18, flexDirection: 'row', alignItems: 'center', gap: 16 }}>
+            <View style={{ width: 72, height: 72, borderRadius: 20, backgroundColor: '#F4F6F8', alignItems: 'center', justifyContent: 'center' }}>
+              <PillIcon shape={medication?.shape ?? 'round'} color={medication?.color ?? 'white'} size={56} />
+            </View>
+            <View style={{ flex: 1, gap: 4 }}>
+              <T weight="semibold" size={16} color={palette.muted}>
+                دواؤك القادم {periodAdverbs[dayPeriod(new Date(dose.time))]}
+              </T>
+              <T weight="bold" size={26} color={palette.ink}>
+                الساعة {formatTime(new Date(dose.time))}
+              </T>
+              <T size={14} color={palette.muted}>
+                سنذكّرك عندما يحين وقته. لا تأخذه الآن.
+              </T>
+            </View>
           </View>
         ) : (
           <View style={{ backgroundColor: palette.surface, borderRadius: 28, padding: 24, gap: 12, alignItems: 'center' }}>

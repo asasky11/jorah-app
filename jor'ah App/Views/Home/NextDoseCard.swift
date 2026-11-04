@@ -2,11 +2,14 @@ import SwiftUI
 
 /// بطاقة الجرعة التالية: أبرز عنصر في الشاشة، تحمل الإطار المتدرج المتحرك فقط عند حلول وقتها.
 ///
-/// تميّز ثلاث حالات: لم يحن الوقت بعد (عدّ تنازلي)، حان الآن (سؤال مباشر)، ومتأخرة (منذ كم، وزر تخطٍ
-/// مع تنبيه عدم مضاعفة الجرعة). الجرعات المتزامنة تُعرض معها وتُؤكَّد كلها بلمسة واحدة، والتأجيل بخيارات.
+/// تميّز ثلاث حالات: لم يحن الوقت بعد (قادمة للعلم فقط بلا أزرار)، حان الآن (سؤال مباشر)، ومتأخرة (منذ كم،
+/// وزر تخطٍ مع تنبيه عدم مضاعفة الجرعة). الجرعات المتزامنة التي حان وقتها تُؤكَّد كلها بلمسة واحدة، والتأجيل بخيارات.
 struct NextDoseCard: View {
     let item: ReminderItem
     let model: HomeModel
+
+    /// الخطوة التي تُفتح بها ورقة الإجراءات (الخيارات كلها، أو التأجيل مباشرة).
+    @State private var sheetStep: DoseActionsSheet.Step?
 
     var body: some View {
         // يُعاد تقييم حالة "مستحقة الآن" كل دقيقة دون الحاجة لمؤقت يدوي.
@@ -16,12 +19,22 @@ struct NextDoseCard: View {
                 companions: model.nextDueCompanions,
                 now: context.date,
                 onTaken: { model.markTaken(item.id) },
-                onTakenAll: { model.markTakenAll([item.id] + model.nextDueCompanions.map(\.id)) },
-                onSnooze: { minutes in model.snooze(item.id, minutes: minutes) },
-                onSkip: { model.skip(item.id) }
+                onTakenAll: {
+                    let due = model.nextDueCompanions.filter { $0.isActionable(at: .now) }
+                    model.markTakenAll([item.id] + due.map(\.id))
+                },
+                onSnooze: { sheetStep = .snooze },
+                onMore: { sheetStep = .main }
             )
         }
+        .sheet(item: $sheetStep) { step in
+            DoseActionsSheet(item: item, model: model, initialStep: step)
+        }
     }
+}
+
+extension DoseActionsSheet.Step: Identifiable {
+    var id: Self { self }
 }
 
 private struct NextDoseCardContent: View {
@@ -30,20 +43,22 @@ private struct NextDoseCardContent: View {
     let now: Date
     let onTaken: () -> Void
     let onTakenAll: () -> Void
-    let onSnooze: (Int) -> Void
-    let onSkip: () -> Void
+    let onSnooze: () -> Void
+    let onMore: () -> Void
 
     /// بعد ربع ساعة من الموعد تُعدّ الجرعة متأخرة.
     private static let overdueGrace: TimeInterval = 15 * 60
 
-    private var isDue: Bool { item.time <= now }
+    private var isDue: Bool { item.isActionable(at: now) }
     private var isOverdue: Bool { item.time.addingTimeInterval(Self.overdueGrace) < now }
     private var lateMinutes: Int { max(0, Int(now.timeIntervalSince(item.time) / 60)) }
+    /// الجرعات المتزامنة التي حان وقتها أيضاً؛ القادمة منها تُعرض للعلم ولا تدخل في «تناول الكل».
+    private var dueCompanions: [ReminderItem] { companions.filter { $0.isActionable(at: now) } }
 
     private var headline: (text: String, tint: Color) {
         if isOverdue { return ("جرعة متأخرة", JorahColor.alert) }
         if isDue { return ("حان وقت الجرعة", JorahColor.alert) }
-        return ("الجرعة التالية", JorahColor.textSecondary)
+        return ("الجرعة القادمة", JorahColor.textSecondary)
     }
 
     var body: some View {
@@ -88,27 +103,34 @@ private struct NextDoseCardContent: View {
                 CompanionDosesRow(companions: companions)
             }
 
-            HStack(spacing: 10) {
-                ActionButton(
-                    title: companions.isEmpty ? "تم التناول" : "تم تناول هذه فقط",
-                    symbolName: "checkmark",
-                    style: isDue ? .prominentGradient : .prominent,
-                    action: onTaken
-                )
-                SnoozeMenuButton(onSnooze: onSnooze)
+            if isDue {
+                HStack(spacing: 10) {
+                    ActionButton(
+                        title: dueCompanions.isEmpty ? "أخذت الدواء" : "أخذت هذه فقط",
+                        symbolName: "checkmark",
+                        style: .prominentGradient,
+                        action: onTaken
+                    )
+                    ActionButton(title: "تأجيل", symbolName: "clock.arrow.circlepath", style: .subtle, action: onSnooze)
+                        .frame(maxWidth: 130)
+                }
+                .transition(.opacity.combined(with: .move(edge: .top)))
+            } else {
+                UpcomingDoseNotice(time: item.time)
+                    .transition(.opacity)
             }
 
-            if !companions.isEmpty {
+            if isDue && !dueCompanions.isEmpty {
                 ActionButton(
-                    title: "تم تناول الكل (\(companions.count + 1))",
+                    title: "تم تناول الكل (\(dueCompanions.count + 1))",
                     symbolName: "checkmark.circle.fill",
                     style: .prominentGradient,
                     action: onTakenAll
                 )
             }
 
-            if isOverdue {
-                OverdueFooter(onSkip: onSkip)
+            if isDue {
+                MoreOptionsButton(action: onMore)
                     .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
@@ -122,7 +144,7 @@ private struct NextDoseCardContent: View {
         }
         .animation(.spring(duration: 0.4), value: isDue)
         .animation(.spring(duration: 0.4), value: isOverdue)
-        .animation(.spring(duration: 0.3), value: companions.count)
+        .animation(.spring(duration: 0.3), value: dueCompanions.count)
     }
 }
 
@@ -163,26 +185,79 @@ private struct CompanionDosesRow: View {
     }
 }
 
-/// تذييل الجرعة المتأخرة: تنبيه السلامة وزر التخطي.
-private struct OverdueFooter: View {
-    let onSkip: () -> Void
+/// تنويه الجرعة القادمة مكان الأزرار: للعلم فقط، والأزرار تظهر عند حلول موعدها.
+struct UpcomingDoseNotice: View {
+    let time: Date
+    var title: String? = nil
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Label("إن اقترب موعد الجرعة التالية فلا تضاعف الجرعة؛ تخطَّ هذه وتابع جدولك.", systemImage: "info.circle")
-                .font(.caption)
-                .foregroundStyle(JorahColor.textSecondary)
-                .fixedSize(horizontal: false, vertical: true)
-            Button(action: onSkip) {
-                Label("تخطي هذه الجرعة", systemImage: "xmark.circle")
+        HStack(spacing: 10) {
+            Image(systemName: "clock.badge")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(JorahColor.primary)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("القادمة\(title.map { ": \($0)" } ?? "") • \(Text(time, format: .dateTime.hour().minute()))")
+                    .lineLimit(1)
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(JorahColor.alert)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: JorahMetrics.minTouchTarget)
-                    .background(JorahColor.alert.opacity(0.1), in: RoundedRectangle(cornerRadius: JorahMetrics.innerCornerRadius, style: .continuous))
+                    .foregroundStyle(JorahColor.textPrimary)
+                Text("يمكنك تأكيدها عند حلول موعدها.")
+                    .font(.caption)
+                    .foregroundStyle(JorahColor.textSecondary)
             }
-            .buttonStyle(.pressable)
+            Spacer(minLength: 0)
         }
+        .padding(.horizontal, 12)
+        .frame(minHeight: JorahMetrics.buttonHeight)
+        .background(JorahColor.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: JorahMetrics.innerCornerRadius, style: .continuous))
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// زر «خيارات أخرى» يفتح ورقة الإجراءات الكاملة: تخطّي، نفد المخزون، أوقفه الطبيب.
+struct MoreOptionsButton: View {
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Label("خيارات أخرى: تخطّي • نفد المخزون • أوقفه الطبيب", systemImage: "ellipsis.circle")
+                .font(.subheadline.weight(.semibold))
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .foregroundStyle(JorahColor.textPrimary)
+                .frame(maxWidth: .infinity)
+                .frame(height: JorahMetrics.minTouchTarget)
+                .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: JorahMetrics.innerCornerRadius, style: .continuous))
+        }
+        .buttonStyle(.pressable)
+        .accessibilityLabel("خيارات أخرى")
+        .accessibilityHint("تخطّي هذه الجرعة، نفد المخزون، أوقفت الدواء بأمر الطبيب")
+    }
+}
+
+/// بطاقة مختصرة حين لا جرعة مستحقة الآن: طمأنة وموعد الجرعة القادمة (تبقى مطوية حتى حينه).
+struct NoDoseNowCard: View {
+    let next: ReminderItem?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.headline)
+                    .foregroundStyle(.white)
+                    .frame(width: 36, height: 36)
+                    .background(JorahColor.success, in: Circle())
+                Text(next == nil ? "أنجزت جرعات اليوم كلها" : "لا جرعات مستحقة الآن")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(JorahColor.textPrimary)
+                Spacer(minLength: 0)
+            }
+            if let next {
+                UpcomingDoseNotice(time: next.time, title: next.title)
+            }
+        }
+        .padding(JorahMetrics.cardPadding)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .glassCard()
     }
 }
 
@@ -389,6 +464,8 @@ struct DoseActionToast: View {
         case .taken: JorahColor.success
         case .skipped: JorahColor.textSecondary
         case .snoozed: JorahColor.warning
+        case .outOfStock: JorahColor.warning
+        case .stopped: JorahColor.alert
         }
     }
 }

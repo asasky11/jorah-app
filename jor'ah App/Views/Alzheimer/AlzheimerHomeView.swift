@@ -33,7 +33,8 @@ struct AlzheimerHomeView: View {
     @State private var helpSentViaCloud = false
     /// رسالة طمأنة أخفاها المريض دون الاستماع.
     @State private var dismissedVoiceDropID: String?
-    /// قبل هذه المدة من موعد الجرعة تظهر بطاقة التناول؛ قبلها تبقى بطاقة الطمأنة أو المعلومة الهادئة.
+    /// قبل هذه المدة من موعد الجرعة تظهر بطاقة «دواؤك القادم» للعلم؛ قبلها تبقى بطاقة الطمأنة.
+    /// زر التناول نفسه لا يظهر إلا عند حلول الموعد.
     private let takeWindow: TimeInterval = 60 * 60
     /// نافذة «تحدث إلى عائلتك» (وكيل الرعاية).
     @State private var isShowingVoice = false
@@ -137,11 +138,12 @@ struct AlzheimerHomeView: View {
                 )
 
                 // تتحدث البطاقة كل دقيقة حتى يظهر تنبيه التأخر في وقته دون تغيير في البيانات.
-                // الدرع الذكي: بعد التناول تبقى بطاقة «أنت بخير» حتى يقترب موعد الجرعة التالية بساعة.
+                // الدرع الذكي: بعد التناول تبقى بطاقة «أنت بخير» حتى يقترب موعد الجرعة التالية بساعة،
+                // فتظهر معلومة «دواؤك القادم» بلا زر، ثم بطاقة التناول عند حلول الموعد.
                 TimelineView(.everyMinute) { context in
                     let next = home.nextDue
                     let isWithinWindow = next.map { $0.time.timeIntervalSince(context.date) <= takeWindow } ?? false
-                    if let dose = next, isWithinWindow {
+                    if let dose = next, dose.isActionable(at: context.date) {
                         let isLate = context.date.timeIntervalSince(dose.time) > lateThreshold
                         CurrentDoseCard(
                             dose: dose,
@@ -161,6 +163,8 @@ struct AlzheimerHomeView: View {
                         .onChange(of: dose.time <= context.date, initial: true) { _, isDue in
                             autoPlayFamiliarVoiceIfNeeded(for: dose, isDue: isDue)
                         }
+                    } else if let dose = next, isWithinWindow {
+                        UpcomingDoseInfoCard(dose: dose, info: home.medicationInfo(named: dose.title))
                     } else if let lastTaken = home.lastTakenToday(now: context.date) {
                         ReassuranceCard(lastTaken: lastTaken, nextDose: next, confirmedBy: lastTaken.confirmedBy)
                     } else if let dose = next {

@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// بطاقة دواء في جدول اليوم: أيقونة الحالة، الاسم والجرعة، الوقت وحالته النسبية،
-/// وأزرار سريعة (تم/تأجيل) تظهر فقط للجرعة المعلّقة التي حان وقتها أو اقترب.
+/// وأزرار سريعة (تم/تأجيل) تظهر فقط للجرعة المعلّقة التي حان وقتها أو فات؛ القادمة تُعرض للعلم فقط.
 struct MedicationCard: View {
     let item: ReminderItem
     let model: HomeModel
@@ -21,12 +21,12 @@ private struct MedicationCardContent: View {
     let now: Date
     let showsQuickActions: Bool
 
+    @State private var sheetStep: DoseActionsSheet.Step?
+
     private static let overdueGrace: TimeInterval = 15 * 60
-    /// تظهر الأزرار السريعة قبل الموعد بنصف ساعة.
-    private static let earlyWindow: TimeInterval = 30 * 60
 
     private var isActionable: Bool {
-        showsQuickActions && item.status == .pending && item.time.addingTimeInterval(-Self.earlyWindow) <= now
+        showsQuickActions && item.isActionable(at: now)
     }
 
     private var statusLine: (text: String, tint: Color)? {
@@ -39,6 +39,9 @@ private struct MedicationCardContent: View {
             }
             return ("تم التناول", JorahColor.success)
         case .skipped:
+            if let reason = item.skipReason, reason.replacesStatusTitle {
+                return (reason.title, reason == .stoppedByDoctor ? JorahColor.alert : JorahColor.textSecondary)
+            }
             return ("تم التخطي", JorahColor.textSecondary)
         case .pending:
             let delta = item.time.timeIntervalSince(now)
@@ -46,16 +49,16 @@ private struct MedicationCardContent: View {
                 let minutes = Int(-delta / 60)
                 return (minutes < 60 ? "متأخرة \(minutes) د" : "متأخرة \(minutes / 60) س", JorahColor.alert)
             }
-            if delta <= 0 { return ("حان وقتها الآن", JorahColor.success) }
-            if delta < 60 * 60 { return ("بعد \(Int(delta / 60)) د", JorahColor.warning) }
-            return nil
+            if item.isActionable(at: now) { return ("حان وقتها الآن", JorahColor.success) }
+            if delta < 60 * 60 { return ("القادمة • بعد \(max(1, Int(delta / 60))) د", JorahColor.warning) }
+            return ("القادمة", JorahColor.textSecondary)
         }
     }
 
     var body: some View {
         VStack(spacing: 10) {
             HStack(spacing: 12) {
-                StatusBadge(status: item.status, isCritical: item.isCritical)
+                StatusBadge(status: item.status, isCritical: item.isCritical, skipReason: item.skipReason)
 
                 VStack(alignment: .leading, spacing: 3) {
                     Text(item.title)
@@ -99,26 +102,22 @@ private struct MedicationCardContent: View {
 
             if isActionable {
                 HStack(spacing: 8) {
-                    InlineAction(title: "تم التناول", symbolName: "checkmark", tint: JorahColor.success, prominent: true) {
+                    InlineAction(title: "أخذت الدواء", symbolName: "checkmark", tint: JorahColor.success, prominent: true) {
                         model.markTaken(item.id)
                     }
-                    Menu {
-                        ForEach(SnoozeOption.allCases) { option in
-                            Button("تأجيل \(option.title)", systemImage: "clock.arrow.circlepath") {
-                                model.snooze(item.id, minutes: option.minutes)
-                            }
-                        }
-                        Divider()
-                        Button("تخطي هذه الجرعة", systemImage: "xmark.circle", role: .destructive) {
-                            model.skip(item.id)
-                        }
-                    } label: {
-                        InlineActionLabel(title: "تأجيل", symbolName: "clock.arrow.circlepath", tint: JorahColor.warning, prominent: false)
+                    InlineAction(title: "تأجيل", symbolName: "clock.arrow.circlepath", tint: JorahColor.warning, prominent: false) {
+                        sheetStep = .snooze
                     }
-                    .buttonStyle(.pressable)
+                    InlineAction(title: "خيارات", symbolName: "ellipsis.circle", tint: JorahColor.textPrimary, prominent: false) {
+                        sheetStep = .main
+                    }
+                    .accessibilityHint("تخطّي هذه الجرعة، نفد المخزون، أوقفت الدواء بأمر الطبيب")
                 }
                 .transition(.opacity.combined(with: .move(edge: .top)))
             }
+        }
+        .sheet(item: $sheetStep) { step in
+            DoseActionsSheet(item: item, model: model, initialStep: step)
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 12)
@@ -127,7 +126,10 @@ private struct MedicationCardContent: View {
         .opacity(item.status == .pending ? 1 : 0.75)
         .animation(.spring(duration: 0.3), value: isActionable)
         .contextMenu {
-            if item.status == .pending {
+            if item.isUpcoming(at: now) {
+                Button("القادمة • \(item.time.formatted(date: .omitted, time: .shortened))", systemImage: "clock.badge") {}
+                    .disabled(true)
+            } else if item.status == .pending {
                 Button("تم التناول", systemImage: "checkmark.circle") {
                     model.markTaken(item.id)
                 }
@@ -138,6 +140,13 @@ private struct MedicationCardContent: View {
                 }
                 Button("تخطي", systemImage: "xmark.circle", role: .destructive) {
                     model.skip(item.id)
+                }
+                Divider()
+                Button("نفد المخزون", systemImage: "shippingbox") {
+                    model.reportOutOfStock(item.id)
+                }
+                Button("أوقفت الدواء بأمر الطبيب", systemImage: "hand.raised", role: .destructive) {
+                    sheetStep = .stop
                 }
             } else if item.status == .taken {
                 Button("تراجع عن التناول", systemImage: "arrow.uturn.backward") {
@@ -194,6 +203,7 @@ private struct InlineActionLabel: View {
 struct StatusBadge: View {
     let status: DoseStatus
     let isCritical: Bool
+    var skipReason: SkipReason? = nil
 
     var body: some View {
         Image(systemName: symbolName)
@@ -208,7 +218,7 @@ struct StatusBadge: View {
         switch status {
         case .pending: "hourglass"
         case .taken: "checkmark"
-        case .skipped: "xmark"
+        case .skipped: skipReason?.symbolName ?? "xmark"
         }
     }
 
@@ -216,7 +226,7 @@ struct StatusBadge: View {
         switch status {
         case .pending: isCritical ? JorahColor.alert : JorahColor.primary
         case .taken: JorahColor.success
-        case .skipped: JorahColor.textSecondary
+        case .skipped: skipReason == .stoppedByDoctor ? JorahColor.alert : JorahColor.textSecondary
         }
     }
 
@@ -224,7 +234,7 @@ struct StatusBadge: View {
         switch status {
         case .pending: "لم يحن بعد"
         case .taken: "تم التناول"
-        case .skipped: "تم التخطي"
+        case .skipped: skipReason?.replacesStatusTitle == true ? (skipReason?.title ?? "تم التخطي") : "تم التخطي"
         }
     }
 }
