@@ -221,6 +221,57 @@ service cloud.firestore {
         && exists(/databases/$(database)/documents/users/$(uid)/followers/$(request.auth.uid));
     }
 
+    // ---------------------------------------------------------------
+    // لوحة التحكم (admin/): عضوية الفريق في admins/{uid}
+    // ---------------------------------------------------------------
+    function adminDoc() {
+      return get(/databases/$(database)/documents/admins/$(request.auth.uid)).data;
+    }
+    function isAdmin() {
+      return isAuthenticated()
+        && exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+        && adminDoc().status == 'active';
+    }
+    function adminRole() {
+      return adminDoc().role;
+    }
+    // المالك (المطوّر): صلاحيات كاملة بما فيها البيانات الطبية وإدارة الأدوار.
+    function isAdminOwner() {
+      return isAdmin() && adminRole() == 'owner';
+    }
+    // موظف أو مالك: إدارة المستخدمين وعرض التقارير والسجل.
+    function isAdminStaff() {
+      return isAdmin() && adminRole() in ['owner', 'staff'];
+    }
+    function isValidAdminRole(value) {
+      return value in ['owner', 'staff', 'collaborator'];
+    }
+    function isValidAdminMember(d) {
+      return d.keys().hasOnly(['email', 'displayName', 'role', 'status', 'createdAt', 'invitedBy', 'lastSeenAt'])
+        && d.keys().hasAll(['email', 'displayName', 'role', 'status', 'createdAt'])
+        && d.email is string && d.email.size() >= 3 && d.email.size() <= 254
+        && isValidName(d.displayName)
+        && isValidAdminRole(d.role)
+        && d.status in ['active', 'revoked']
+        && d.createdAt is timestamp;
+    }
+    function isValidAdminInvite(d, email) {
+      return d.keys().hasOnly(['role', 'invitedBy', 'invitedByName', 'createdAt', 'expiresAt'])
+        && d.keys().hasAll(['role', 'invitedBy', 'createdAt', 'expiresAt'])
+        && isValidAdminRole(d.role) && d.role != 'owner'
+        && d.invitedBy == request.auth.uid
+        && d.createdAt is timestamp && d.expiresAt is timestamp
+        && d.expiresAt > request.time
+        && email.lower() == email && email.size() <= 254;
+    }
+    function isValidAuditEntry(d) {
+      return d.keys().hasOnly(['at', 'actorUid', 'actorName', 'actorRole', 'action', 'target', 'details'])
+        && d.keys().hasAll(['at', 'actorUid', 'actorName', 'actorRole', 'action'])
+        && d.actorUid == request.auth.uid
+        && d.at is timestamp
+        && d.action is string && d.action.size() <= 40;
+    }
+
     function hasOnlyAllowedFields(fields) {
       return request.resource.data.keys().hasOnly(fields);
     }
@@ -661,21 +712,22 @@ service cloud.firestore {
 
       // Private health data: owner only.
       match /data/{documentID} {
-        allow read: if isOwner(uid);
+        // البيانات الطبية الحساسة: المالك (المريض) أو مالك اللوحة فقط.
+        allow read: if isOwner(uid) || isAdminOwner();
         allow create, update: if isOwner(uid)
           && documentID == 'snapshot'
           && isValidSnapshot(request.resource.data);
-        allow delete: if isOwner(uid);
+        allow delete: if isOwner(uid) || isAdminStaff();
       }
 
       // Live location: patient writes, patient and linked caregivers read.
       match /location/{documentID} {
-        allow read: if isOwner(uid) || isFollower(uid);
+        allow read: if isOwner(uid) || isFollower(uid) || (isAdminStaff() && documentID == 'status');
         allow create, update: if isOwner(uid)
           && ((documentID == 'current' && isValidLocation(request.resource.data))
             || (documentID == 'status' && isValidSharingStatus(request.resource.data))
             || (documentID == 'zone' && isValidZone(request.resource.data)));
-        allow delete: if isOwner(uid);
+        allow delete: if isOwner(uid) || isAdminStaff();
       }
 
       // Exit/return events: patient writes, patient and linked caregivers read.
@@ -698,7 +750,7 @@ service cloud.firestore {
         allow create, update: if isOwner(uid)
           && documentID == 'latest'
           && isValidHealthSummary(request.resource.data);
-        allow delete: if isOwner(uid);
+        allow delete: if isOwner(uid) || isAdminStaff();
       }
 
       // Shared care summary (doses + appointments): patient writes, patient and linked caregivers read.
@@ -707,7 +759,7 @@ service cloud.firestore {
         allow create, update: if isOwner(uid)
           && documentID == 'summary'
           && isValidCareSummary(request.resource.data);
-        allow delete: if isOwner(uid);
+        allow delete: if isOwner(uid) || isAdminStaff();
       }
 
       // Family activity feed: patient and linked caregivers write their own events and read all of them.
@@ -723,7 +775,7 @@ service cloud.firestore {
       // The patient may separately update only the `notifications` preference field
       // (see isValidPatientNotificationsUpdate) without touching the caregiver's identity fields.
       match /followers/{followerUID} {
-        allow read: if isOwner(uid) || (isAuthenticated() && request.auth.uid == followerUID);
+        allow read: if isOwner(uid) || (isAuthenticated() && request.auth.uid == followerUID) || isAdminStaff();
         allow create: if (isAuthenticated()
             && request.auth.uid == followerUID
             && followerUID != uid
@@ -750,6 +802,76 @@ service cloud.firestore {
           && isValidCompanion(request.resource.data);
         allow delete: if isOwner(uid) || (isAuthenticated() && request.auth.uid == followerUID);
       }
+    }
+
+    // ===============================================================
+    // لوحة التحكم الإدارية (admin/) — انظر admin/README.md
+    // ===============================================================
+
+    // admins/{uid}: عضوية فريق اللوحة ودور كل عضو.
+    // كل عضو يقرأ مستنده؛ المالك يقرأ ويدير الجميع. تعديل الأدوار للمالك فقط.
+    match /admins/{uid} {
+      allow get: if isOwner(uid) || isAdminOwner();
+      allow list: if isAdminOwner();
+      // المالك يضيف عضواً مباشرة، أو مستخدم مدعو يُنشئ مستنده بنفسه بالدور الوارد في دعوته.
+      allow create: if isValidAdminMember(request.resource.data)
+        && (isAdminOwner()
+          || (isOwner(uid)
+            && request.resource.data.role != 'owner'
+            && request.resource.data.status == 'active'
+            && request.auth.token.email != null
+            && exists(/databases/$(database)/documents/adminInvites/$(request.auth.token.email.lower()))
+            && request.resource.data.role == get(/databases/$(database)/documents/adminInvites/$(request.auth.token.email.lower())).data.role
+            && get(/databases/$(database)/documents/adminInvites/$(request.auth.token.email.lower())).data.expiresAt > request.time));
+      // العضو نفسه يحدّث lastSeenAt فقط؛ المالك يغيّر الدور أو الحالة لغيره (لا لنفسه).
+      allow update: if isValidAdminMember(request.resource.data)
+        && ((isOwner(uid) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['lastSeenAt']))
+          || (isAdminOwner() && request.auth.uid != uid
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['role', 'status', 'displayName'])));
+      allow delete: if isAdminOwner() && request.auth.uid != uid;
+    }
+
+    // adminInvites/{email}: دعوة معلّقة (المعرّف = البريد بحروف صغيرة).
+    match /adminInvites/{email} {
+      allow get: if isAdminOwner()
+        || (isAuthenticated() && request.auth.token.email != null && request.auth.token.email.lower() == email);
+      allow list: if isAdminOwner();
+      allow create, update: if isAdminOwner() && isValidAdminInvite(request.resource.data, email);
+      allow delete: if isAdminOwner()
+        || (isAuthenticated() && request.auth.token.email != null && request.auth.token.email.lower() == email);
+    }
+
+    // adminAudit/{id}: سجل النشاط — إلحاق فقط، لا تعديل ولا حذف.
+    match /adminAudit/{entryID} {
+      allow read: if isAdminStaff();
+      allow create: if isAdmin() && isValidAuditEntry(request.resource.data);
+      allow update, delete: if false;
+    }
+
+    // adminSettings/general: إعدادات اللوحة.
+    match /adminSettings/{docID} {
+      allow read: if isAdmin();
+      allow write: if isAdminOwner();
+    }
+
+    // userModeration/{uid}: حالة تعطيل حساب مستخدم من اللوحة.
+    // يقرؤه المستخدم نفسه (ليُمنع من الدخول في التطبيق) والفريق.
+    match /userModeration/{uid} {
+      allow get: if isOwner(uid) || isAdmin();
+      allow list: if isAdmin();
+      allow write: if isAdminStaff()
+        && request.resource.data.keys().hasOnly(['disabled', 'deleted', 'updatedAt', 'updatedBy'])
+        && request.resource.data.disabled is bool
+        && request.resource.data.updatedBy == request.auth.uid;
+    }
+
+    // استعلامات مجموعات (collection group) للوحة:
+    // الحالة العامة للمرضى تُقرأ للموظفين، واللقطة الطبية للمالك فقط.
+    match /{path=**}/location/{documentID} {
+      allow read: if isAdminStaff() && documentID == 'status';
+    }
+    match /{path=**}/data/{documentID} {
+      allow read: if isAdminOwner() && documentID == 'snapshot';
     }
 
     // Everything else is denied.
