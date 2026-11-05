@@ -1,11 +1,13 @@
 import { router } from 'expo-router';
 import { useEffect, useMemo, type ReactNode } from 'react';
-import { Pressable, ScrollView, View } from 'react-native';
+import { Linking, Pressable, ScrollView, View } from 'react-native';
 
 import { ScreenHeader } from '@/components/ScreenHeader';
 import { Card, Ionicons, PillIcon, T, type IconName } from '@/components/ui';
+import { dosageFormOf, dosageFormSpecs } from '@/lib/dosageForm';
 import { agentMessageIcon, useInsights, type AgentMessage } from '@/lib/insights';
 import { alertFeed, alertFeedIsEmpty, alertUrgentCount, formatDate, formatTime, type AlertFeed, type MedicationInfo, type ReminderItem } from '@/lib/model';
+import { SFDA_SOURCE_URLS, sectionIcons, sectionTitles, sourceTitles, useSFDAAlerts, type SFDAAlert } from '@/lib/sfdaAlerts';
 import { useStore } from '@/lib/store';
 import { useNow } from '@/lib/useNow';
 import { metrics, useColors } from '@/theme';
@@ -21,6 +23,13 @@ export default function AlertsScreen() {
   // يُعاد التصنيف كل دقيقة لأن «فائت» و«مستحق الآن» يعتمدان على الوقت.
   const now = useNow();
   const feed = useMemo(() => alertFeed(snapshot, new Date(now)), [snapshot, now]);
+  const sfda = useSFDAAlerts(snapshot.medications);
+  // المطابقة لأدوية المريض أولاً، ثم الأحدث؛ وتُعرض ستة فقط مع رابط الصفحة الرسمية.
+  const sfdaVisible = useMemo(() => {
+    const matched = sfda.alerts.filter((a) => sfda.matches.has(a.id));
+    const rest = sfda.alerts.filter((a) => !sfda.matches.has(a.id));
+    return [...matched, ...rest].slice(0, 6);
+  }, [sfda.alerts, sfda.matches]);
 
   // «تم القراءة»: فتح الشاشة يعلّم رسائل المساعد كمقروءة (markMessagesViewed في iOS).
   useEffect(() => {
@@ -93,6 +102,21 @@ export default function AlertsScreen() {
             {feed.upcomingAppointments.map((item) => (
               <UpcomingRow key={item.id} item={item} showsDate onOpen={() => openAppointment(item)} />
             ))}
+          </AlertSection>
+        )}
+
+        {sfdaVisible.length > 0 && (
+          <AlertSection title="تحذيرات هيئة الغذاء والدواء" icon="shield-checkmark" tint={sfda.matches.size ? colors.alert : colors.primary} count={sfda.alerts.length}>
+            {sfdaVisible.map((alert) => (
+              <SFDAAlertRow key={alert.id} alert={alert} matched={sfda.matches.get(alert.id) ?? []} />
+            ))}
+            <Pressable onPress={() => Linking.openURL(SFDA_SOURCE_URLS.warnings).catch(() => undefined)} accessibilityRole="link" style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingTop: 4 }}>
+              <Ionicons name="open-outline" size={14} color={colors.tint} />
+              <T size={12} weight="semibold" color={colors.tint} style={{ flex: 1 }}>
+                المرجع الرسمي: الهيئة العامة للغذاء والدواء (sfda.gov.sa){sfda.fetchedAt ? ` · حُدّث ${formatDate(new Date(sfda.fetchedAt), { day: 'numeric', month: 'short' })}` : ''}
+              </T>
+            </Pressable>
+            {sfda.lastError ? <T size={11} color={colors.textSecondary}>{sfda.lastError}</T> : null}
           </AlertSection>
         )}
       </ScrollView>
@@ -268,6 +292,28 @@ function AgentMessageRow({ message }: { message: AgentMessage }) {
   );
 }
 
+/** تحذير رسمي من هيئة الغذاء والدواء، مع وسم الدواء المطابق إن وُجد. */
+function SFDAAlertRow({ alert, matched }: { alert: SFDAAlert; matched: string[] }) {
+  const colors = useColors();
+  const tint = matched.length ? colors.alert : alert.section === 'drug' ? colors.warning : colors.primary;
+  return (
+    <Pressable onPress={() => Linking.openURL(alert.url).catch(() => undefined)} accessibilityRole="link" style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'flex-start', gap: 12, padding: 12, borderRadius: 16, backgroundColor: colors.field, opacity: pressed ? 0.85 : 1 })}>
+      <View style={{ width: 40, height: 40, borderRadius: 20, backgroundColor: tint, alignItems: 'center', justifyContent: 'center' }}>
+        <Ionicons name={sectionIcons[alert.section]} size={18} color="#fff" />
+      </View>
+      <View style={{ flex: 1, gap: 4 }}>
+        {matched.length ? <Badge text={`يخصّ ${matched.join('، ')}`} tint={colors.alert} /> : null}
+        <T weight="semibold" size={14}>{alert.title}</T>
+        {alert.summary ? <T size={12} color={colors.textSecondary} numberOfLines={3}>{alert.summary}</T> : null}
+        <T size={11} color={colors.textSecondary} style={{ opacity: 0.8 }}>
+          {sourceTitles[alert.source]} · {sectionTitles[alert.section]} · {alert.date}
+        </T>
+      </View>
+      <Ionicons name="open-outline" size={14} color={colors.textSecondary} />
+    </Pressable>
+  );
+}
+
 /** تنبيه نفاد مخزون دواء. */
 function LowStockRow({ info, onOpen }: { info: MedicationInfo; onOpen: () => void }) {
   const colors = useColors();
@@ -287,7 +333,7 @@ function LowStockRow({ info, onOpen }: { info: MedicationInfo; onOpen: () => voi
           {info.name}
         </T>
         <T size={12} color={colors.alert}>
-          {out ? 'نفدت العلبة، أعد التعبئة الآن' : `تبقّى ${info.remainingCount} حبات فقط`}
+          {out ? 'نفدت العلبة، أعد التعبئة الآن' : `تبقّى ${info.remainingCount} ${dosageFormSpecs[dosageFormOf(info)].packageUnit} فقط`}
         </T>
       </View>
       <Ionicons name="chevron-back" size={16} color={colors.textSecondary} />

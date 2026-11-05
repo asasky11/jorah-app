@@ -8,7 +8,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Ionicons, PillIcon, T, type IconName } from '@/components/ui';
 import { feminineColorTitles, normalizedPhoneDigits, patientTip } from '@/lib/alzheimerMode';
-import { dayPeriod, formatTime, isSameDay, periodAdverbs, periodTitles, relationTitles, upcomingAppointment, type ReminderItem } from '@/lib/model';
+import { canActOnDose, dayPeriod, formatTime, isSameDay, periodAdverbs, periodTitles, relationTitles, upcomingAppointment, type ReminderItem } from '@/lib/model';
 import { useStore, useToday } from '@/lib/store';
 import { useNow } from '@/lib/useNow';
 import { useVoiceGuide } from '@/lib/voiceGuide';
@@ -86,6 +86,7 @@ export function AlzheimerHome({ onOpenFullApp, onDisableMode }: { onOpenFullApp?
   };
 
   const takeDose = (item: ReminderItem) => {
+    if (!canActOnDose(item)) return;
     voice.stop();
     markTaken(item.id);
     setJustTookDose(true);
@@ -209,7 +210,7 @@ export function AlzheimerHome({ onOpenFullApp, onDisableMode }: { onOpenFullApp?
               </View>
             </View>
 
-            <GiantButton title={justTookDose ? 'أحسنت! تم تسجيل الدواء' : 'أخذت الدواء'} icon="checkmark" tint={palette.takeGreen} disabled={justTookDose} onPress={() => takeDose(dose)} centered />
+            <GiantButton title={justTookDose ? 'أحسنت! تم تسجيل الدواء' : canActOnDose(dose) ? 'أخذت الدواء' : 'بانتظار موعد الدواء'} icon={canActOnDose(dose) ? 'checkmark' : 'time-outline'} tint={palette.takeGreen} disabled={justTookDose || !canActOnDose(dose)} onPress={() => takeDose(dose)} centered />
 
             {isLate && !!caregiverPhone && notifiedDoseID !== dose.id && (
               <Pressable

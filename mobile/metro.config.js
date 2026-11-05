@@ -12,9 +12,9 @@ config.resolver.resolveRequest = (context, moduleName, platform) => {
       || (moduleName === './TopicSubscriptionModule' && context.originModulePath.includes(`expo-notifications${path.sep}build`))) {
     return { type: 'sourceFile', filePath: path.resolve(__dirname, 'src/shims/TopicSubscriptionModule.js') };
   }
-  // react-native-maps مكتبة أصلية بلا دعم للويب؛ على المتصفح نوجّهها إلى بديل يُفعّل MapErrorBoundary.
+  // react-native-maps مكتبة أصلية بلا دعم للويب؛ على المتصفح نوجّهها إلى بديل مبني على Google Maps JavaScript API.
   if (platform === 'web' && moduleName === 'react-native-maps') {
-    return { type: 'sourceFile', filePath: path.resolve(__dirname, 'src/shims/react-native-maps.web.js') };
+    return { type: 'sourceFile', filePath: path.resolve(__dirname, 'src/shims/react-native-maps.web.tsx') };
   }
   return originalResolveRequest
     ? originalResolveRequest(context, moduleName, platform)

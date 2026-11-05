@@ -1,6 +1,18 @@
 import PhotosUI
 import SwiftUI
 
+/// اسم دواء ينتظر فتح نموذج الإضافة (من كتالوج الأدوية). يُقرأ مرة واحدة عند إنشاء النموذج ثم يُمسح،
+/// فلا يعتمد على التقاط حالة الجذر داخل إغلاق النافذة الوسطية.
+@MainActor
+enum PendingMedicationName {
+    static var value = ""
+
+    static func take() -> String {
+        defer { value = "" }
+        return value
+    }
+}
+
 /// شاشة جدولة الدواء بمسار تفاعلي من ٥ خطوات (ملف التعليمات ٢.٠)، تظهر خطوة واحدة في كل مرة:
 /// ١ هوية الدواء، ٢ الشكل الصيدلاني وسعة العبوة، ٣ عدد المرات، ٤ أول جرعة ومدة العلاج، ٥ التقييم الذكي والاعتماد.
 struct AddMedicationView: View {
@@ -9,7 +21,21 @@ struct AddMedicationView: View {
     var profile: MedicalProfile? = nil
     var caregiverName: String = "شريك الرعاية"
     var caregiverPhone: String = ""
+    /// اسم يُملأ مسبقاً (من كتالوج الأدوية)؛ فارغ للإضافة العادية.
+    var initialName: String = ""
     let onDismiss: () -> Void
+
+    init(model: HomeModel, profile: MedicalProfile? = nil, caregiverName: String = "شريك الرعاية", caregiverPhone: String = "", initialName: String = "", onDismiss: @escaping () -> Void) {
+        self.model = model
+        self.profile = profile
+        self.caregiverName = caregiverName
+        self.caregiverPhone = caregiverPhone
+        self.initialName = initialName
+        self.onDismiss = onDismiss
+        // الاسم المُختار من كتالوج الأدوية يُملأ منذ الإنشاء فيظهر في الخطوة الأولى دون انتظار ظهور الواجهة.
+        let pending = PendingMedicationName.take()
+        _name = State(initialValue: initialName.isEmpty ? pending : initialName)
+    }
 
     @Environment(\.openURL) private var openURL
 
@@ -21,6 +47,8 @@ struct AddMedicationView: View {
     @State private var photoSelection: PhotosPickerItem?
     @State private var isShowingCamera = false
     @State private var isRecognizingPhoto = false
+    /// نتيجة آخر قراءة من الصورة: من الكتالوج، أو أُضيف من مصدر رسمي، أو نص خام يحتاج تحققاً.
+    @State private var photoStatus: String?
     // الخطوة ٢: الشكل والعبوة
     @State private var form: DosageForm = .tablet
     @State private var doseAmount: Double = 1
@@ -119,6 +147,11 @@ struct AddMedicationView: View {
         }
     }
 
+    /// مسافة أوسع بين عناصر كل بطاقة حتى لا تتزاحم الخيارات والملاحظات.
+    static let cardContentSpacing: CGFloat = 12
+    /// الحد الأعلى لارتفاع النافذة؛ على الشاشات الأصغر تأخذ ما يتاح لها.
+    static let windowMaxHeight: CGFloat = 720
+
     var body: some View {
         VStack(spacing: 0) {
             ModalHeader(title: "جدولة دواء", onCancel: onDismiss, onHelp: { isShowingHelp = true })
@@ -142,6 +175,9 @@ struct AddMedicationView: View {
                 .id(step)
                 .transition(.asymmetric(insertion: .move(edge: .leading).combined(with: .opacity), removal: .move(edge: .trailing).combined(with: .opacity)))
             }
+            // ارتفاع ثابت للنافذة: المحتوى يبدأ من الأعلى ويتمرر عند الحاجة، فلا تكبر النافذة
+            // أو تصغر مع كل خيار (مثل «بدأت الدواء قبل التطبيق» أو «مدة محددة»).
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .animation(.spring(duration: 0.35), value: step)
 
             HStack(spacing: 10) {
@@ -166,6 +202,7 @@ struct AddMedicationView: View {
             .padding(.horizontal, JorahMetrics.screenMargin)
             .padding(.bottom, JorahMetrics.screenMargin)
         }
+        .frame(maxHeight: Self.windowMaxHeight)
         .alert("إرشادات سريعة", isPresented: $isShowingHelp) {
             Button("حسناً", role: .cancel) {}
         } message: {
@@ -204,7 +241,7 @@ struct AddMedicationView: View {
     // MARK: - الخطوة ١: الهوية
 
     private var identityStep: some View {
-        FormCard(title: "ما اسم الدواء؟", symbolName: "pills.fill", tint: JorahColor.success) {
+        FormCard(title: "ما اسم الدواء؟", symbolName: "pills.fill", tint: JorahColor.success, contentSpacing: AddMedicationView.cardContentSpacing) {
             Text("اكتب الاسم التجاري كما على العبوة، أو صوّر العبوة، أو أملِه بصوتك. سنتعرف على المادة الفعالة والفئة تلقائياً.")
                 .font(.footnote)
                 .foregroundStyle(JorahColor.textSecondary)
@@ -237,11 +274,16 @@ struct AddMedicationView: View {
             if isRecognizingPhoto {
                 HStack(spacing: 8) {
                     ProgressView()
-                    Text("جارٍ قراءة اسم الدواء من الصورة…")
+                    Text("جارٍ قراءة اسم الدواء من الصورة والتحقق منه…")
                         .font(.footnote)
                         .foregroundStyle(JorahColor.textSecondary)
                 }
                 .frame(minHeight: 32)
+            } else if let photoStatus {
+                Label(photoStatus, systemImage: "text.viewfinder")
+                    .font(.footnote)
+                    .foregroundStyle(JorahColor.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             DrugRecognitionRow(name: name, matches: nameMatches) { match in
                 withAnimation(.spring(duration: 0.3)) {
@@ -284,7 +326,7 @@ struct AddMedicationView: View {
 
     private var formStep: some View {
         VStack(spacing: JorahMetrics.cardSpacing) {
-            FormCard(title: "ما شكل الدواء؟", symbolName: form.symbolName, tint: JorahColor.appointment) {
+            FormCard(title: "ما شكل الدواء؟", symbolName: form.symbolName, tint: JorahColor.appointment, contentSpacing: AddMedicationView.cardContentSpacing) {
                 LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
                     ForEach(DosageForm.allCases) { option in
                         let isSelected = option == form
@@ -323,7 +365,7 @@ struct AddMedicationView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            FormCard(title: "مقدار الجرعة الواحدة", symbolName: "number.circle", tint: JorahColor.warning) {
+            FormCard(title: "مقدار الجرعة الواحدة", symbolName: "number.circle", tint: JorahColor.warning, contentSpacing: AddMedicationView.cardContentSpacing) {
                 HStack(spacing: 8) {
                     ForEach(form.doseAmountOptions, id: \.self) { option in
                         let isSelected = option == doseAmount
@@ -357,7 +399,7 @@ struct AddMedicationView: View {
                 }
             }
 
-            FormCard(title: "سعة العبوة", symbolName: "shippingbox.fill", tint: JorahColor.success) {
+            FormCard(title: "سعة العبوة", symbolName: "shippingbox.fill", tint: JorahColor.success, contentSpacing: AddMedicationView.cardContentSpacing) {
                 Stepper(value: $packageSize, in: 1...1000, step: form == .syrup ? 10 : 1) {
                     HStack(spacing: 10) {
                         Image(systemName: "cube.box")
@@ -425,7 +467,7 @@ struct AddMedicationView: View {
     // MARK: - الخطوة ٣: المرات
 
     private var frequencyStep: some View {
-        FormCard(title: "كم مرة في اليوم حدد الطبيب؟", symbolName: "clock.fill", tint: JorahColor.warning) {
+        FormCard(title: "كم مرة في اليوم حدد الطبيب؟", symbolName: "clock.fill", tint: JorahColor.warning, contentSpacing: AddMedicationView.cardContentSpacing) {
             TimesPerDayPicker(count: dosesPerDay) { count in
                 withAnimation(.spring(duration: 0.3)) {
                     dosesPerDay = count
@@ -472,7 +514,7 @@ struct AddMedicationView: View {
 
     private var timingStep: some View {
         VStack(spacing: JorahMetrics.cardSpacing) {
-            FormCard(title: "متى أول جرعة في اليوم؟", symbolName: "sunrise.fill", tint: JorahColor.warning) {
+            FormCard(title: "متى أول جرعة في اليوم؟", symbolName: "sunrise.fill", tint: JorahColor.warning, contentSpacing: AddMedicationView.cardContentSpacing) {
                 DatePicker("أول جرعة", selection: $firstDoseTime, displayedComponents: .hourAndMinute)
                     .frame(minHeight: JorahMetrics.minTouchTarget)
                     .onChange(of: firstDoseTime) { rebuildTimes(force: true) }
@@ -509,7 +551,7 @@ struct AddMedicationView: View {
             }
             .onAppear { rebuildTimes(force: false) }
 
-            FormCard(title: "مدة العلاج", symbolName: "calendar.badge.clock", tint: JorahColor.appointment) {
+            FormCard(title: "مدة العلاج", symbolName: "calendar.badge.clock", tint: JorahColor.appointment, contentSpacing: AddMedicationView.cardContentSpacing) {
                 Picker("المدة", selection: $isOngoing) {
                     Text("مدة محددة").tag(false)
                     Text("دائم / مزمن").tag(true)
@@ -573,7 +615,7 @@ struct AddMedicationView: View {
                 )
             }
 
-            FormCard(title: "ملخص الجدول", symbolName: "checklist", tint: JorahColor.success) {
+            FormCard(title: "ملخص الجدول", symbolName: "checklist", tint: JorahColor.success, contentSpacing: AddMedicationView.cardContentSpacing) {
                 SummaryRow(symbolName: "pills.fill", title: "الدواء", value: fullName + (analysis?.drug.entry.map { " · \($0.ingredient)" } ?? ""))
                 FormDivider()
                 SummaryRow(symbolName: form.symbolName, title: "الجرعة", value: form.doseText(amount: doseAmount, site: form == .drops ? dropSite : nil))
@@ -597,7 +639,7 @@ struct AddMedicationView: View {
                 }
             }
 
-            FormCard(title: "تغطية المخزون", symbolName: inventory.isSufficient ? "checkmark.seal.fill" : "exclamationmark.triangle.fill", tint: inventory.isSufficient ? JorahColor.success : JorahColor.warning) {
+            FormCard(title: "تغطية المخزون", symbolName: inventory.isSufficient ? "checkmark.seal.fill" : "exclamationmark.triangle.fill", tint: inventory.isSufficient ? JorahColor.success : JorahColor.warning, contentSpacing: AddMedicationView.cardContentSpacing) {
                 Text(inventory.message)
                     .font(.subheadline)
                     .foregroundStyle(JorahColor.textPrimary)
@@ -634,7 +676,7 @@ struct AddMedicationView: View {
                 }
             }
 
-            FormCard(title: "التنبيهات والأهمية", symbolName: "bell.badge.fill", tint: JorahColor.alert) {
+            FormCard(title: "التنبيهات والأهمية", symbolName: "bell.badge.fill", tint: JorahColor.alert, contentSpacing: AddMedicationView.cardContentSpacing) {
                 Toggle(isOn: $notificationsEnabled) {
                     Label("تفعيل تنبيهات الجرعات", systemImage: "bell.fill")
                         .foregroundStyle(JorahColor.textPrimary)
@@ -678,20 +720,51 @@ struct AddMedicationView: View {
         }
     }
 
+    /// يقرأ اسم الدواء من صورة العبوة: أول سطر يطابق الكتالوج يُعتمد؛ وإلا يُسأل وكيل التعرف (الهيئة، موقع رونزاك، RxNorm)
+    /// عن أسطر العبوة، فإن وُجد الدواء في مصدر رسمي أُضيف إلى الكتالوج واعتُمد اسمه المسجل، وإلا بقي النص الخام للمراجعة.
     private func recognizePhoto(_ data: Data) {
         isRecognizingPhoto = true
+        photoStatus = nil
         Task {
             let text = await PrescriptionTextRecognizer.recognizeText(in: data) ?? ""
-            isRecognizingPhoto = false
-            // أول سطر يطابق الكتالوج يُعتمد، وإلا أول سطر غير فارغ.
             let lines = text.components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespaces) }.filter { $0.count >= 3 }
             let matched = lines.first { DrugCatalog.matches(for: $0, limit: 1).contains { $0.isConfident } }
-            if let candidate = matched ?? lines.first {
-                withAnimation(.spring(duration: 0.3)) {
-                    name = DrugCatalog.matches(for: candidate, limit: 1).first { $0.isConfident }?.matchedBrand ?? candidate
-                    if let detected = DrugCatalog.normalize(candidate).strength { strength = detected }
-                }
+            guard let candidate = matched ?? lines.first else {
+                isRecognizingPhoto = false
+                photoStatus = "لم أتمكن من قراءة اسم الدواء من الصورة. قرّب الكاميرا من الاسم على العبوة وحاول مجدداً."
+                return
             }
+            let detectedStrength = DrugCatalog.normalize(candidate).strength ?? lines.lazy.compactMap { DrugCatalog.normalize($0).strength }.first
+            if let match = DrugCatalog.matches(for: candidate, limit: 1).first(where: { $0.isConfident }) {
+                isRecognizingPhoto = false
+                withAnimation(.spring(duration: 0.3)) {
+                    name = match.matchedBrand
+                    if let detectedStrength { strength = detectedStrength }
+                }
+                photoStatus = "تعرّفت على «\(match.matchedBrand)» من الكتالوج."
+                return
+            }
+            // ليس في الكتالوج: تُجرَّب أسطر العبوة (حتى ثلاثة تحوي حروفاً) على المصادر الرسمية.
+            let candidates = ([candidate] + lines.filter { $0 != candidate && $0.unicodeScalars.contains { CharacterSet.letters.contains($0) } }).prefix(4)
+            for line in candidates {
+                guard let result = try? await DrugLookupService.lookup(line), result.source.isOfficial else { continue }
+                let entry = DrugLookupService.learn(result)
+                AgentSupervisor.shared.log(.drugLookup, "تعرف من الصورة: \(line)", outcome: .accepted, detail: "\(entry.latinIngredient) · \(result.source.title)", value: Double(result.confidence))
+                isRecognizingPhoto = false
+                withAnimation(.spring(duration: 0.3)) {
+                    name = result.arabicBrand ?? entry.brands.first ?? result.brandName
+                    if let detectedStrength { strength = detectedStrength }
+                }
+                photoStatus = "تعرّفت على «\(name)» وأضفته إلى الكتالوج من \(result.source.title)."
+                return
+            }
+            isRecognizingPhoto = false
+            withAnimation(.spring(duration: 0.3)) {
+                name = candidate
+                if let detectedStrength { strength = detectedStrength }
+            }
+            AgentSupervisor.shared.log(.drugLookup, "تعرف من الصورة: \(candidate)", outcome: .failed, detail: "لم يوجد في المصادر الرسمية")
+            photoStatus = "قرأت «\(candidate)» ولم أجده في المصادر الرسمية؛ تحقق من مطابقته لما على العبوة."
         }
     }
 
@@ -727,6 +800,23 @@ struct AddMedicationView: View {
         openURL(url)
     }
 
+    /// التعرف التلقائي بعد الحفظ: المصادر الرسمية فقط (الهيئة وRxNorm)؛ اقتراح ذكاء الجهاز لا يُعتمد دون المستخدم.
+    private func autoLearn(_ name: String) {
+        Task {
+            do {
+                let result = try await DrugLookupService.lookup(name)
+                guard result.source.isOfficial else {
+                    AgentSupervisor.shared.log(.drugLookup, "تعرف تلقائي: \(name)", outcome: .info, detail: "اقتراح من \(result.source.title) بانتظار تأكيد المستخدم")
+                    return
+                }
+                let entry = DrugLookupService.learn(result)
+                AgentSupervisor.shared.log(.drugLookup, "تعرف تلقائي: \(name)", outcome: .accepted, detail: "\(entry.latinIngredient) · \(result.source.title)\(result.isClassVerified ? "" : " · الفئة غير محددة")", value: Double(result.confidence))
+            } catch {
+                AgentSupervisor.shared.log(.drugLookup, "تعرف تلقائي: \(name)", outcome: .failed, detail: error.localizedDescription)
+            }
+        }
+    }
+
     private func performSave() {
         let times = doseTimes.sorted()
         let effectiveRule: RepeatRule = isOngoing ? rule : .daily
@@ -737,6 +827,8 @@ struct AddMedicationView: View {
         var schedule = MedicationSchedule(times: times, repeatRule: effectiveRule.scheduleRepeat())
         if case .once = effectiveRule, let firstDay = occurrences.first?.time { schedule.repeatRule = .once(Calendar.current.startOfDay(for: firstDay)) }
 
+        // أي دواء يُجدول وليس في الكتالوج يُبحث عنه في المصادر الرسمية ويُضاف تلقائياً إن وُجد (بلا تأليف).
+        if !isRecognized { autoLearn(trimmedName) }
         if let analysis {
             AgentSupervisor.shared.log(.scheduleAdvisor, "اقتراح أوقات لـ\(fullName)", outcome: hasManualTimes ? .overridden : .accepted, detail: analysis.suggestedTimes.map(\.reason).joined(separator: " / "), value: Double(dosesPerDay))
             if analysis.duplicate != nil { AgentSupervisor.shared.log(.scheduleAdvisor, "كشف ازدواجية: \(fullName)", outcome: .info) }

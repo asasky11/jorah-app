@@ -40,12 +40,22 @@ struct ClinicalProfileCard: View {
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(JorahColor.success)
                 }
+                if let manufacturer = DrugManufacturers.manufacturer(for: info.name) {
+                    FormDivider()
+                    FormRow(symbolName: "building.2", title: "الشركة المصنّعة") {
+                        VStack(alignment: .trailing, spacing: 2) {
+                            Text(manufacturer.name)
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(JorahColor.textPrimary)
+                            Text("\(manufacturer.scope.title) · \(manufacturer.country)")
+                                .font(.caption2)
+                                .foregroundStyle(JorahColor.textSecondary)
+                        }
+                    }
+                }
                 if entry.isLearned {
                     FormDivider()
-                    Label("تعريف معتمد من التعرف الذكي وليس من الكتالوج المدمج؛ تحقق منه مع الصيدلي.", systemImage: "sparkles")
-                        .font(.caption)
-                        .foregroundStyle(JorahColor.warning)
-                        .frame(minHeight: 32)
+                    LearnedSourceRow(entry: entry)
                 }
                 FormDivider()
                 HStack(alignment: .top, spacing: 10) {
@@ -69,6 +79,10 @@ struct ClinicalProfileCard: View {
                     withAnimation(.spring(duration: 0.3)) { catalogVersion += 1 }
                 }
             }
+
+            FormDivider()
+
+            SideEffectsSection(medicationName: info.name)
 
             FormDivider()
 
@@ -138,5 +152,51 @@ private struct InteractionRow: View {
         .padding(10)
         .background(tint.opacity(0.07), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// مصدر التعريف المتعلَّم: رسمي موثّق برابط وتاريخ، أو اقتراح غير موثّق يحتاج تحققاً.
+private struct LearnedSourceRow: View {
+    let entry: DrugEntry
+
+    @Environment(\.openURL) private var openURL
+
+    var body: some View {
+        let isOfficial = entry.source != nil
+        Button {
+            if let url = entry.sourceURL { openURL(url) }
+        } label: {
+            HStack(alignment: .top, spacing: 8) {
+                Image(systemName: isOfficial ? "checkmark.shield.fill" : "sparkles")
+                    .font(.caption)
+                    .foregroundStyle(isOfficial ? JorahColor.success : JorahColor.warning)
+                VStack(alignment: .leading, spacing: 2) {
+                    if let source = entry.source {
+                        Text("تعريف موثّق من \(source)" + (entry.verifiedAt.map { " (" + $0.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted).locale(Locale(identifier: "ar"))) + ")" } ?? "") + "؛ تحقق منه مع الصيدلي.")
+                            .font(.caption)
+                            .foregroundStyle(JorahColor.textPrimary)
+                    } else {
+                        Text("تعريف معتمد من التعرف الذكي وليس من الكتالوج المدمج؛ تحقق منه مع الصيدلي.")
+                            .font(.caption)
+                            .foregroundStyle(JorahColor.warning)
+                    }
+                    if entry.sourceURL != nil {
+                        Text("فتح المصدر الرسمي")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(JorahColor.tint)
+                    }
+                    if entry.isClassVerified == false {
+                        Text("الفئة غير محددة؛ لا تُحسب التعارضات.")
+                            .font(.caption2)
+                            .foregroundStyle(JorahColor.warning)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(minHeight: 32)
+        }
+        .buttonStyle(.pressable)
+        .disabled(entry.sourceURL == nil)
     }
 }

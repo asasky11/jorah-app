@@ -63,6 +63,8 @@ final class ReminderScheduler {
         var streakDays: Int = 0
         /// المنبه العاطفي لكل دواء (صوت القريب وصورته) في وضع الزهايمر؛ يحل محل الرنة التقليدية.
         var familiarAssets: [String: FamiliarVoiceAsset] = [:]
+        /// خطة منسق الإشعارات (تنبيه تمهيدي، متابعات، نطاق الحساسية للوقت) حسب حالة المستخدم واستخدامه.
+        var agentPlan: NotificationAgent.Plan? = nil
     }
 
 
@@ -219,12 +221,19 @@ final class ReminderScheduler {
             result.append((item.time, request(id: "dose", item: item, content: content, date: item.time)))
         }
 
-        // التنبيه التمهيدي (قبل الموعد بربع ساعة): للأدوية المرتبطة بالطعام فقط، هادئ بلا أزرار ولا صوت مرتفع.
-        let preAlert = item.time.addingTimeInterval(-15 * 60)
-        if let instruction = info?.instruction, [.withFood, .beforeFood, .afterFood, .emptyStomach].contains(instruction), preAlert > now {
+        // التنبيه التمهيدي: للأدوية المرتبطة بالطعام (ربع ساعة)، أو حسب خطة منسق الإشعارات (الحرجة أو الكل)، هادئ بلا أزرار ولا صوت مرتفع.
+        let foodRelated = info.map { [.withFood, .beforeFood, .afterFood, .emptyStomach].contains($0.instruction) } ?? false
+        let agentWantsPreAlert: Bool = if let agentPlan = plan.agentPlan, agentPlan.preAlertMinutes > 0 {
+            agentPlan.preAlertScope == .all || (agentPlan.preAlertScope == .critical && item.isCritical)
+        } else { false }
+        let preAlertMinutes = foodRelated ? 15 : (plan.agentPlan?.preAlertMinutes ?? 15)
+        let preAlert = item.time.addingTimeInterval(-Double(preAlertMinutes) * 60)
+        if foodRelated || agentWantsPreAlert, preAlert > now {
+            let instruction = info?.instruction ?? .none
             let content = UNMutableNotificationContent()
-            content.title = "جرعتك بعد ربع ساعة"
-            content.body = "\(item.title) \(instruction.title). " + preparationHint(for: instruction)
+            content.title = preAlertMinutes == 15 ? "جرعتك بعد ربع ساعة" : "جرعتك بعد \(preAlertMinutes) دقائق"
+            content.body = foodRelated ? "\(item.title) \(instruction.title). " + preparationHint(for: instruction) : "\(item.title)\(item.detail.isEmpty ? "" : " • \(item.detail)"). جهّز كوب ماء."
+
             content.sound = nil
             content.interruptionLevel = .passive
             content.threadIdentifier = "medication"
@@ -235,9 +244,11 @@ final class ReminderScheduler {
 
 
 
-        // متابعة متكررة في وضع الزهايمر حتى يُضغط «أخذت الدواء»؛ تُلغى تلقائياً عند التأكيد لأن المزامنة تعيد البناء.
-        if plan.isAlzheimerMode {
-            for (index, minutes) in AgentSupervisor.shared.policy.simplifiedFollowUpMinutes.enumerated() {
+        // متابعة متكررة حتى يُضغط «أخذت الدواء»: في وضع الزهايمر، أو حسب خطة منسق الإشعارات عند التفويت المتكرر أو الخمول؛
+        // تُلغى تلقائياً عند التأكيد لأن المزامنة تعيد البناء.
+        let followUps = plan.agentPlan?.followUpMinutes ?? (plan.isAlzheimerMode ? AgentSupervisor.shared.policy.simplifiedFollowUpMinutes : [])
+        if !followUps.isEmpty {
+            for (index, minutes) in followUps.enumerated() {
 
                 let date = item.time.addingTimeInterval(Double(minutes) * 60)
                 guard date > now else { continue }
@@ -327,10 +338,18 @@ final class ReminderScheduler {
             id: "\(Self.checkInIdentifierPrefix)\(item.id.uuidString)",
             after: delay,
             title: "كيف تشعر الآن؟",
-            body: "مضت مدة على تناولك \(item.title)، أخبرنا كيف تشعر بلمسة واحدة.",
+            body: Self.checkInBody(for: item),
             category: Self.checkInCategory,
             thread: "checkin"
         )
+    }
+
+    /// نص سؤال المتابعة: يذكر أشيع آثار الدواء كما في نشرته الرسمية (FDA) إن كانت محفوظة، ليعرف المريض ما يراقبه.
+    static func checkInBody(for item: ReminderItem) -> String {
+        let base = "مضت مدة على تناولك \(item.title)، أخبرنا كيف تشعر بلمسة واحدة."
+        guard let profile = DrugSideEffectStore.shared.profile(forMedication: item.title), !profile.commonEffects.isEmpty else { return base }
+        let titles = profile.commonEffects.prefix(3).map(\.titleAr).joined(separator: "، ")
+        return base + " من آثاره الشائعة في نشرته الرسمية: \(titles)."
     }
 
     /// يحوّل استجابة إشعار المتابعة إلى شعور مسجَّل، أو لا شيء إن لم يكن من هذه الفئة.
@@ -532,7 +551,13 @@ final class ReminderScheduler {
     private func configure(_ content: UNMutableNotificationContent, item: ReminderItem, plan: Plan, category: String, thread: String, kind: String) {
         // الصوت الحرج يحتاج استحقاقاً خاصاً من Apple وبدونه يصل الإشعار صامتاً؛ لذا تُستخدم نغمة الإعدادات للجميع.
         content.sound = NotificationService.sound(for: plan.tone)
-        content.interruptionLevel = plan.timeSensitive ? .timeSensitive : .active
+        // الحساسية للوقت: من الإعدادات، ثم تُضيّق أو تُوسَّع بخطة منسق الإشعارات (الحرجة فقط، الكل، أو لا شيء).
+        let agentAllows: Bool = switch plan.agentPlan?.timeSensitiveScope {
+        case .none?: false
+        case .critical?: item.isCritical
+        case .all?, nil: true
+        }
+        content.interruptionLevel = (plan.timeSensitive && agentAllows) || (plan.agentPlan?.timeSensitiveScope == .all && item.isCritical) ? .timeSensitive : .active
         content.categoryIdentifier = category
         content.threadIdentifier = thread
         content.userInfo = ["itemID": item.id.uuidString, "kind": kind]

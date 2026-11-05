@@ -4,7 +4,7 @@ import type { ReactNode } from 'react';
 import { ActionSheetIOS, Alert, Platform, Pressable, ScrollView, View } from 'react-native';
 
 import { Card, Ionicons, T, type IconName } from '@/components/ui';
-import { dayPeriod, formatTime, isSameDay, periodTitles, toArabicDigits, type DayPeriod, type DoseStatus, type ReminderItem } from '@/lib/model';
+import { canActOnDose, dayPeriod, formatTime, isSameDay, periodTitles, toArabicDigits, type DayPeriod, type DoseStatus, type ReminderItem } from '@/lib/model';
 import { useStore } from '@/lib/store';
 import { metrics, useColors } from '@/theme';
 
@@ -103,7 +103,7 @@ function MedicationCard({ item }: { item: ReminderItem }) {
   const period = dayPeriod(time);
 
   const showActions = () => {
-    if (item.status !== 'pending') return;
+    if (item.status !== 'pending' || !canActOnDose(item)) return;
     const actions = [
       { title: 'تم التناول', run: () => markTaken(item.id) },
       { title: 'تأجيل ١٥ دقيقة', run: () => snooze(item.id) },

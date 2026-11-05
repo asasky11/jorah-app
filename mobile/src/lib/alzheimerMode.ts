@@ -1,3 +1,5 @@
+import { useCallback, useSyncExternalStore } from 'react';
+
 import { useStore } from './store';
 
 /**
@@ -7,6 +9,40 @@ import { useStore } from './store';
 export function useAlzheimerMode(): boolean {
   const { snapshot } = useStore();
   return Boolean(snapshot.profile?.isAlzheimerModeEnabled);
+}
+
+// MARK: - عرض مقدم الرعاية داخل وضع الزهايمر
+
+let caregiverViewActive = false;
+const caregiverViewListeners = new Set<() => void>();
+
+function subscribeCaregiverView(listener: () => void) {
+  caregiverViewListeners.add(listener);
+  return () => {
+    caregiverViewListeners.delete(listener);
+  };
+}
+
+export function setCaregiverViewActive(active: boolean) {
+  if (caregiverViewActive === active) return;
+  caregiverViewActive = active;
+  caregiverViewListeners.forEach((listener) => listener());
+}
+
+/**
+ * هل فتح مقدم الرعاية التطبيق الكامل مؤقتاً من داخل وضع الزهايمر؟ (isCaregiverViewActive في ContentView في iOS)
+ * مشتركة بين الشاشة الرئيسية وشريط التبويبات حتى يختفي الشريط عن شاشة المريض الميسّرة.
+ */
+export function useCaregiverViewActive(): boolean {
+  const get = useCallback(() => caregiverViewActive, []);
+  return useSyncExternalStore(subscribeCaregiverView, get, get);
+}
+
+/** هل تُعرض شاشة المريض الميسّرة الآن (الوضع مفعّل ولم يفتح مقدم الرعاية التطبيق الكامل)؟ */
+export function usePatientSimplifiedView(): boolean {
+  const isAlzheimerMode = useAlzheimerMode();
+  const caregiverView = useCaregiverViewActive();
+  return isAlzheimerMode && !caregiverView;
 }
 
 /** الأرقام فقط (مع «+»)، مع تحويل الأرقام العربية إلى غربية، كما في PhoneDialer.normalizedDigits. */

@@ -7,11 +7,12 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		A7C000000000000000000B01 /* Jorah Watch App.app in Embed Watch Content */ = {isa = PBXBuildFile; fileRef = A7C000000000000000000F01 /* Jorah Watch App.app */; platformFilter = ios; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		A7C000000000000000000B02 /* Jorah Watch Complication.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = A7C000000000000000000F02 /* Jorah Watch Complication.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		F1A0000000000000000000A1 /* FirebaseAuth in Frameworks */ = {isa = PBXBuildFile; productRef = F1A0000000000000000000B1 /* FirebaseAuth */; };
 		F1A0000000000000000000A2 /* FirebaseFirestore in Frameworks */ = {isa = PBXBuildFile; productRef = F1A0000000000000000000B2 /* FirebaseFirestore */; };
 		F1A0000000000000000000A3 /* GoogleSignIn in Frameworks */ = {isa = PBXBuildFile; productRef = F1A0000000000000000000B3 /* GoogleSignIn */; };
-		A7C000000000000000000B01 /* Jorah Watch App.app in Embed Watch Content */ = {isa = PBXBuildFile; fileRef = A7C000000000000000000F01 /* Jorah Watch App.app */; platformFilter = ios; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
-		A7C000000000000000000B02 /* Jorah Watch Complication.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = A7C000000000000000000F02 /* Jorah Watch Complication.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		W1D000000000000000000B01 /* Jorah Widget.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = W1D000000000000000000F02 /* Jorah Widget.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -29,39 +30,61 @@
 			remoteGlobalIDString = A7C000000000000000000201;
 			remoteInfo = "Jorah Watch Complication";
 		};
+		B8A0AAC0309133AB00E5C3CF /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 000000000000000000000000 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 000000000000000100000000;
+			remoteInfo = "jor'ah App";
+		};
+		W1D000000000000000000C02 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 000000000000000000000000 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = W1D000000000000000000201;
+			remoteInfo = "Jorah Widget";
+		};
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXCopyFilesBuildPhase section */
 		A7C000000000000000000E01 /* Embed Watch Content */ = {
 			isa = PBXCopyFilesBuildPhase;
-			buildActionMask = 2147483647;
 			dstPath = "$(CONTENTS_FOLDER_PATH)/Watch";
-			dstSubfolderSpec = 16;
+			dstSubfolder = Product;
 			files = (
 				A7C000000000000000000B01 /* Jorah Watch App.app in Embed Watch Content */,
 			);
 			name = "Embed Watch Content";
-			runOnlyForDeploymentPostprocessing = 0;
 		};
 		A7C000000000000000000E02 /* Embed Foundation Extensions */ = {
 			isa = PBXCopyFilesBuildPhase;
-			buildActionMask = 2147483647;
 			dstPath = "";
-			dstSubfolderSpec = 13;
+			dstSubfolder = PlugIns;
 			files = (
 				A7C000000000000000000B02 /* Jorah Watch Complication.appex in Embed Foundation Extensions */,
 			);
 			name = "Embed Foundation Extensions";
-			runOnlyForDeploymentPostprocessing = 0;
+		};
+		W1D000000000000000000E03 /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			dstPath = "";
+			dstSubfolder = PlugIns;
+			files = (
+				W1D000000000000000000B01 /* Jorah Widget.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
 		};
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
 		000000000000000000000120 /* jor'ah App.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "jor'ah App.app"; sourceTree = BUILT_PRODUCTS_DIR; };
-		B8EC7678307C1A8300C5847D /* jor-ah-App-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = "jor-ah-App-Info.plist"; sourceTree = "<group>"; };
 		A7C000000000000000000F01 /* Jorah Watch App.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "Jorah Watch App.app"; sourceTree = BUILT_PRODUCTS_DIR; };
 		A7C000000000000000000F02 /* Jorah Watch Complication.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = "Jorah Watch Complication.appex"; sourceTree = BUILT_PRODUCTS_DIR; };
 		A7C000000000000000000F03 /* JorahComplication-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = "JorahComplication-Info.plist"; sourceTree = "<group>"; };
+		B8A0AAB1309133AB00E5C3CF /* JorahTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = JorahTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		B8EC7678307C1A8300C5847D /* jor-ah-App-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = "jor-ah-App-Info.plist"; sourceTree = "<group>"; };
+		W1D000000000000000000F02 /* Jorah Widget.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = "Jorah Widget.appex"; sourceTree = BUILT_PRODUCTS_DIR; };
+		W1D000000000000000000F03 /* JorahWidget-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = "JorahWidget-Info.plist"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -85,6 +108,16 @@
 			path = "Jorah Watch Complication";
 			sourceTree = "<group>";
 		};
+		B8A0AAB2309133AB00E5C3CF /* JorahTests */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = JorahTests;
+			sourceTree = "<group>";
+		};
+		W1D000000000000000000A03 /* Jorah Widget */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = "Jorah Widget";
+			sourceTree = "<group>";
+		};
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -106,6 +139,16 @@
 			files = (
 			);
 		};
+		B8A0AAAE309133AB00E5C3CF /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			files = (
+			);
+		};
+		W1D000000000000000000230 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			files = (
+			);
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -116,8 +159,11 @@
 				A7C000000000000000000F03 /* JorahComplication-Info.plist */,
 				A7C000000000000000000A01 /* Shared */,
 				A7C000000000000000000A02 /* Jorah Watch App */,
+				W1D000000000000000000F03 /* JorahWidget-Info.plist */,
+				W1D000000000000000000A03 /* Jorah Widget */,
 				A7C000000000000000000A03 /* Jorah Watch Complication */,
 				000000000000000000000010 /* jor'ah App */,
+				B8A0AAB2309133AB00E5C3CF /* JorahTests */,
 				000000000000000000000020 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -127,7 +173,9 @@
 			children = (
 				000000000000000000000120 /* jor'ah App.app */,
 				A7C000000000000000000F01 /* Jorah Watch App.app */,
+				W1D000000000000000000F02 /* Jorah Widget.appex */,
 				A7C000000000000000000F02 /* Jorah Watch Complication.appex */,
+				B8A0AAB1309133AB00E5C3CF /* JorahTests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -142,12 +190,14 @@
 				000000000000000120000000 /* Sources */,
 				000000000000000130000000 /* Frameworks */,
 				000000000000000140000000 /* Resources */,
+				W1D000000000000000000E03 /* Embed Foundation Extensions */,
 				A7C000000000000000000E01 /* Embed Watch Content */,
 			);
 			buildRules = (
 			);
 			dependencies = (
 				A7C000000000000000000D01 /* PBXTargetDependency */,
+				W1D000000000000000000D02 /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				000000000000000000000010 /* jor'ah App */,
@@ -196,8 +246,6 @@
 			);
 			buildRules = (
 			);
-			dependencies = (
-			);
 			fileSystemSynchronizedGroups = (
 				A7C000000000000000000A01 /* Shared */,
 				A7C000000000000000000A03 /* Jorah Watch Complication */,
@@ -207,6 +255,46 @@
 			productReference = A7C000000000000000000F02 /* Jorah Watch Complication.appex */;
 			productType = "com.apple.product-type.app-extension";
 		};
+		B8A0AAB0309133AB00E5C3CF /* JorahTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = B8A0AAB5309133AB00E5C3CF /* Build configuration list for PBXNativeTarget "JorahTests" */;
+			buildPhases = (
+				B8A0AAAD309133AB00E5C3CF /* Sources */,
+				B8A0AAAE309133AB00E5C3CF /* Frameworks */,
+				B8A0AAAF309133AB00E5C3CF /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				B8A0AAC1309133AB00E5C3CF /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				B8A0AAB2309133AB00E5C3CF /* JorahTests */,
+			);
+			name = JorahTests;
+			productName = JorahTests;
+			productReference = B8A0AAB1309133AB00E5C3CF /* JorahTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+		W1D000000000000000000201 /* Jorah Widget */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = W1D000000000000000000210 /* Build configuration list for PBXNativeTarget "Jorah Widget" */;
+			buildPhases = (
+				W1D000000000000000000220 /* Sources */,
+				W1D000000000000000000230 /* Frameworks */,
+				W1D000000000000000000240 /* Resources */,
+			);
+			buildRules = (
+			);
+			fileSystemSynchronizedGroups = (
+				A7C000000000000000000A01 /* Shared */,
+				W1D000000000000000000A03 /* Jorah Widget */,
+			);
+			name = "Jorah Widget";
+			productName = "Jorah Widget";
+			productReference = W1D000000000000000000F02 /* Jorah Widget.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -214,8 +302,8 @@
 			isa = PBXProject;
 			attributes = {
 				BuildIndependentTargetsInParallel = 1;
-				LastSwiftUpdateCheck = 2630;
-				LastUpgradeCheck = 2700;
+				LastSwiftUpdateCheck = 2710;
+				LastUpgradeCheck = 2710;
 				TargetAttributes = {
 					000000000000000100000000 = {
 						CreatedOnToolsVersion = 26.3;
@@ -224,6 +312,12 @@
 						CreatedOnToolsVersion = 27.1;
 					};
 					A7C000000000000000000201 = {
+						CreatedOnToolsVersion = 27.1;
+					};
+					B8A0AAB0309133AB00E5C3CF = {
+						CreatedOnToolsVersion = 27.1;
+					};
+					W1D000000000000000000201 = {
 						CreatedOnToolsVersion = 27.1;
 					};
 				};
@@ -249,7 +343,9 @@
 			targets = (
 				000000000000000100000000 /* jor'ah App */,
 				A7C000000000000000000101 /* Jorah Watch App */,
+				W1D000000000000000000201 /* Jorah Widget */,
 				A7C000000000000000000201 /* Jorah Watch Complication */,
+				B8A0AAB0309133AB00E5C3CF /* JorahTests */,
 			);
 		};
 /* End PBXProject section */
@@ -266,6 +362,16 @@
 			);
 		};
 		A7C000000000000000000240 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			files = (
+			);
+		};
+		B8A0AAAF309133AB00E5C3CF /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			files = (
+			);
+		};
+		W1D000000000000000000240 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			files = (
 			);
@@ -288,6 +394,16 @@
 			files = (
 			);
 		};
+		B8A0AAAD309133AB00E5C3CF /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			files = (
+			);
+		};
+		W1D000000000000000000220 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			files = (
+			);
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -302,6 +418,16 @@
 			target = A7C000000000000000000201 /* Jorah Watch Complication */;
 			targetProxy = A7C000000000000000000C02 /* PBXContainerItemProxy */;
 		};
+		B8A0AAC1309133AB00E5C3CF /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 000000000000000100000000 /* jor'ah App */;
+			targetProxy = B8A0AAC0309133AB00E5C3CF /* PBXContainerItemProxy */;
+		};
+		W1D000000000000000000D02 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = W1D000000000000000000201 /* Jorah Widget */;
+			targetProxy = W1D000000000000000000C02 /* PBXContainerItemProxy */;
+		};
 /* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
@@ -310,6 +436,7 @@
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
+				CLANG_ANALYZER_LOCALIZABILITY_NONLOCALIZED = YES;
 				CLANG_ANALYZER_NONNULL = YES;
 				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
 				CLANG_CXX_LANGUAGE_STANDARD = "gnu++20";
@@ -341,6 +468,7 @@
 				COPY_PHASE_STRIP = NO;
 				DEAD_CODE_STRIPPING = YES;
 				DEBUG_INFORMATION_FORMAT = dwarf;
+				DEVELOPMENT_TEAM = 5TLHCSZR2W;
 				DRIVERKIT_DEPLOYMENT_TARGET = 27.0;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
@@ -380,6 +508,7 @@
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
+				CLANG_ANALYZER_LOCALIZABILITY_NONLOCALIZED = YES;
 				CLANG_ANALYZER_NONNULL = YES;
 				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
 				CLANG_CXX_LANGUAGE_STANDARD = "gnu++20";
@@ -411,6 +540,7 @@
 				COPY_PHASE_STRIP = NO;
 				DEAD_CODE_STRIPPING = YES;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				DEVELOPMENT_TEAM = 5TLHCSZR2W;
 				DRIVERKIT_DEPLOYMENT_TARGET = 27.0;
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -445,7 +575,6 @@
 				CODE_SIGN_ENTITLEMENTS = "jor'ah App/jor'ah App.entitlements";
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
-				DEVELOPMENT_TEAM = 5TLHCSZR2W;
 				ENABLE_APP_SANDBOX = YES;
 				ENABLE_INCOMING_NETWORK_CONNECTIONS = NO;
 				ENABLE_OUTGOING_NETWORK_CONNECTIONS = YES;
@@ -511,7 +640,6 @@
 				CODE_SIGN_ENTITLEMENTS = "jor'ah App/jor'ah App.entitlements";
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
-				DEVELOPMENT_TEAM = 5TLHCSZR2W;
 				ENABLE_APP_SANDBOX = YES;
 				ENABLE_INCOMING_NETWORK_CONNECTIONS = NO;
 				ENABLE_OUTGOING_NETWORK_CONNECTIONS = YES;
@@ -577,13 +705,12 @@
 				CODE_SIGN_ENTITLEMENTS = "Jorah Watch App/JorahWatch.entitlements";
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
-				DEVELOPMENT_TEAM = 5TLHCSZR2W;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = "جرعة";
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown";
 				INFOPLIST_KEY_WKCompanionAppBundleIdentifier = com.abdullahalmuwallad.jorahApp;
-				INFOPLIST_KEY_WKRunsIndependentlyOfCompanionApp = NO;
+				INFOPLIST_KEY_WKRunsIndependentlyOfCompanionApp = YES;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
@@ -599,6 +726,7 @@
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = 4;
+				WATCHOS_DEPLOYMENT_TARGET = "$(RECOMMENDED_WATCHOS_DEPLOYMENT_TARGET)";
 			};
 			name = Debug;
 		};
@@ -610,13 +738,12 @@
 				CODE_SIGN_ENTITLEMENTS = "Jorah Watch App/JorahWatch.entitlements";
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
-				DEVELOPMENT_TEAM = 5TLHCSZR2W;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = "جرعة";
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown";
 				INFOPLIST_KEY_WKCompanionAppBundleIdentifier = com.abdullahalmuwallad.jorahApp;
-				INFOPLIST_KEY_WKRunsIndependentlyOfCompanionApp = NO;
+				INFOPLIST_KEY_WKRunsIndependentlyOfCompanionApp = YES;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
@@ -632,6 +759,7 @@
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = 4;
+				WATCHOS_DEPLOYMENT_TARGET = "$(RECOMMENDED_WATCHOS_DEPLOYMENT_TARGET)";
 			};
 			name = Release;
 		};
@@ -642,7 +770,6 @@
 				CODE_SIGN_ENTITLEMENTS = "Jorah Watch Complication/JorahComplication.entitlements";
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
-				DEVELOPMENT_TEAM = 5TLHCSZR2W;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "JorahComplication-Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = "جرعة";
@@ -652,7 +779,7 @@
 					"@executable_path/../../Frameworks",
 				);
 				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.abdullahalmuwallad.jorahApp.watchkitapp.complication;
+				PRODUCT_BUNDLE_IDENTIFIER = com.abdullahalmuwallad.jorahApp.watchkitapp.widgets;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				REGISTER_APP_GROUPS = YES;
 				SDKROOT = watchos;
@@ -671,7 +798,6 @@
 				CODE_SIGN_ENTITLEMENTS = "Jorah Watch Complication/JorahComplication.entitlements";
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
-				DEVELOPMENT_TEAM = 5TLHCSZR2W;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "JorahComplication-Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = "جرعة";
@@ -681,7 +807,7 @@
 					"@executable_path/../../Frameworks",
 				);
 				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.abdullahalmuwallad.jorahApp.watchkitapp.complication;
+				PRODUCT_BUNDLE_IDENTIFIER = com.abdullahalmuwallad.jorahApp.watchkitapp.widgets;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				REGISTER_APP_GROUPS = YES;
 				SDKROOT = watchos;
@@ -690,6 +816,112 @@
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = 4;
+			};
+			name = Release;
+		};
+		B8A0AAB6309133AB00E5C3CF /* Debug configuration for PBXNativeTarget "JorahTests" */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.abdullahalmuwallad.jorahApp.JorahTests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				STRING_CATALOG_GENERATE_SYMBOLS = NO;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/jor'ah App.app/jor'ah App";
+			};
+			name = Debug;
+		};
+		B8A0AAB7309133AB00E5C3CF /* Release configuration for PBXNativeTarget "JorahTests" */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.abdullahalmuwallad.jorahApp.JorahTests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				STRING_CATALOG_GENERATE_SYMBOLS = NO;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/jor'ah App.app/jor'ah App";
+			};
+			name = Release;
+		};
+		W1D000000000000000000211 /* Debug configuration for PBXNativeTarget "Jorah Widget" */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = "Jorah Widget/JorahWidget.entitlements";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "JorahWidget-Info.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = "جرعة";
+				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.abdullahalmuwallad.jorahApp.widgets;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				REGISTER_APP_GROUPS = YES;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		W1D000000000000000000212 /* Release configuration for PBXNativeTarget "Jorah Widget" */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = "Jorah Widget/JorahWidget.entitlements";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "JorahWidget-Info.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = "جرعة";
+				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.abdullahalmuwallad.jorahApp.widgets;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				REGISTER_APP_GROUPS = YES;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
 			};
 			name = Release;
 		};
@@ -725,6 +957,22 @@
 			buildConfigurations = (
 				A7C000000000000000000211 /* Debug configuration for PBXNativeTarget "Jorah Watch Complication" */,
 				A7C000000000000000000212 /* Release configuration for PBXNativeTarget "Jorah Watch Complication" */,
+			);
+			defaultConfigurationName = Release;
+		};
+		B8A0AAB5309133AB00E5C3CF /* Build configuration list for PBXNativeTarget "JorahTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B8A0AAB6309133AB00E5C3CF /* Debug configuration for PBXNativeTarget "JorahTests" */,
+				B8A0AAB7309133AB00E5C3CF /* Release configuration for PBXNativeTarget "JorahTests" */,
+			);
+			defaultConfigurationName = Release;
+		};
+		W1D000000000000000000210 /* Build configuration list for PBXNativeTarget "Jorah Widget" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				W1D000000000000000000211 /* Debug configuration for PBXNativeTarget "Jorah Widget" */,
+				W1D000000000000000000212 /* Release configuration for PBXNativeTarget "Jorah Widget" */,
 			);
 			defaultConfigurationName = Release;
 		};

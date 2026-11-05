@@ -7,6 +7,7 @@ enum DosageForm: String, Codable, CaseIterable, Identifiable, Equatable {
     case drops
     case powder
     case ointment
+    case injection
 
     var id: Self { self }
 
@@ -17,6 +18,7 @@ enum DosageForm: String, Codable, CaseIterable, Identifiable, Equatable {
         case .drops: "قطرة"
         case .powder: "بودرة / أكياس"
         case .ointment: "مرهم / كريم"
+        case .injection: "حقن / إبر"
         }
     }
 
@@ -27,6 +29,7 @@ enum DosageForm: String, Codable, CaseIterable, Identifiable, Equatable {
         case .drops: "drop.fill"
         case .powder: "shippingbox.fill"
         case .ointment: "hand.raised.fingers.spread.fill"
+        case .injection: "syringe.fill"
         }
     }
 
@@ -38,6 +41,7 @@ enum DosageForm: String, Codable, CaseIterable, Identifiable, Equatable {
         case .drops: "نقطة"
         case .powder: "كيس"
         case .ointment: "مسحة"
+        case .injection: "حقنة"
         }
     }
 
@@ -49,6 +53,7 @@ enum DosageForm: String, Codable, CaseIterable, Identifiable, Equatable {
         case .drops: "نقطة"
         case .powder: "كيس"
         case .ointment: "يوم"
+        case .injection: "حقنة"
         }
     }
 
@@ -59,6 +64,7 @@ enum DosageForm: String, Codable, CaseIterable, Identifiable, Equatable {
         case .drops: "عدد النقط التقريبي في العبوة (نحو ٢٠ نقطة لكل مل)"
         case .powder: "عدد الأكياس في العلبة"
         case .ointment: "عدد أيام الاستخدام المحددة من الطبيب"
+        case .injection: "عدد الحقن أو الأقلام في العلبة"
         }
     }
 
@@ -69,6 +75,7 @@ enum DosageForm: String, Codable, CaseIterable, Identifiable, Equatable {
         case .drops: 100
         case .powder: 10
         case .ointment: 7
+        case .injection: 4
         }
     }
 
@@ -79,6 +86,7 @@ enum DosageForm: String, Codable, CaseIterable, Identifiable, Equatable {
         case .drops: 1
         case .powder: 1
         case .ointment: 1
+        case .injection: 1
         }
     }
 
@@ -90,6 +98,7 @@ enum DosageForm: String, Codable, CaseIterable, Identifiable, Equatable {
         case .drops: [1, 2, 3]
         case .powder: [1, 2]
         case .ointment: [1]
+        case .injection: [1, 2]
         }
     }
 
@@ -107,6 +116,7 @@ enum DosageForm: String, Codable, CaseIterable, Identifiable, Equatable {
         case .drops: "اغسل يديك أولاً، ولا تلامس فوهة القطّارة العين أو الجلد."
         case .powder: "أذِب محتوى الكيس في نصف كوب ماء بدرجة حرارة الغرفة واشربه فور الذوبان."
         case .ointment: "نظّف المنطقة وجففها قبل الدهان، واغسل يديك بعد الاستخدام."
+        case .injection: "اغسل يديك وعقّم مكان الحقن، وبدّل موضع الحقن في كل مرة، واستعمل إبرة جديدة لكل جرعة، وتخلّص منها في حاوية الأدوات الحادة."
         }
     }
 
@@ -124,6 +134,8 @@ enum DosageForm: String, Codable, CaseIterable, Identifiable, Equatable {
             base = amount == 1 ? "كيس واحد" : (amount == 2 ? "كيسان" : "\(Self.format(amount)) أكياس")
         case .ointment:
             base = "مسحة رقيقة (وحدة طرف الإصبع)"
+        case .injection:
+            base = amount == 1 ? "حقنة واحدة" : (amount == 2 ? "حقنتان" : "\(Self.format(amount)) حقن")
         }
         if let site, self == .drops { return "\(base) في \(site.title)" }
         return base

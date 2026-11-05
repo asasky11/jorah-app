@@ -8,8 +8,15 @@ import { Platform } from 'react-native';
  * Firebase نفسه الذي يستخدمه تطبيق iOS. الإعدادات من متغيرات `EXPO_PUBLIC_FIREBASE_*` في `.env.local`
  * (إعدادات «تطبيق ويب» من Firebase Console). بدونها يعمل التطبيق محلياً فقط.
  */
+/**
+ * مفتاح الويب (`EXPO_PUBLIC_FIREBASE_API_KEY`) مقيّد في Google Cloud بمواقع HTTP محددة، وتطبيق أندرويد لا يرسل
+ * referer فتُرفض كل طلبات Auth وFirestore بـ «Requests from referer <empty> are blocked». لذلك يستخدم البناء الأصلي
+ * مفتاحاً منفصلاً بلا قيود تطبيق (`EXPO_PUBLIC_FIREBASE_NATIVE_API_KEY`) إن وُجد، وإلا يعود إلى مفتاح الويب.
+ */
+const apiKey = (Platform.OS !== 'web' && process.env.EXPO_PUBLIC_FIREBASE_NATIVE_API_KEY) || process.env.EXPO_PUBLIC_FIREBASE_API_KEY;
+
 const config = {
-  apiKey: process.env.EXPO_PUBLIC_FIREBASE_API_KEY,
+  apiKey,
   authDomain: process.env.EXPO_PUBLIC_FIREBASE_AUTH_DOMAIN,
   projectId: process.env.EXPO_PUBLIC_FIREBASE_PROJECT_ID,
   appId: process.env.EXPO_PUBLIC_FIREBASE_APP_ID,
@@ -74,6 +81,10 @@ export function arabicAuthError(error: unknown): string {
     case 'auth/too-many-requests':
       return 'محاولات كثيرة. انتظر قليلاً ثم أعد المحاولة.';
     default:
+      // مفتاح Firebase مقيّد بمواقع ويب فقط؛ على أندرويد لا يوجد referer فتُرفض الطلبات كلها.
+      if (code.startsWith('auth/requests-from-referer')) {
+        return 'إعداد مفتاح Firebase لا يسمح بالطلبات من تطبيق أندرويد. حدّث التطبيق إلى أحدث نسخة أو تواصل مع الدعم.';
+      }
       return 'تعذر تسجيل الدخول. حاول مرة أخرى.';
   }
 }

@@ -4,13 +4,13 @@ import SwiftUI
 struct HydrationCard: View {
     @Bindable var hydration: HydrationLogModel
 
-    @State private var isEnteringCustomAmount = false
-    @State private var isShowingStats = false
+    /// النوافذ تُعرض من جذر الشاشة (`MainTabView`) لتغطي شريط التنقل وبقية البطاقات.
+    @Environment(\.presentHydrationWindow) private var presentWindow
 
     var body: some View {
         HStack(spacing: 14) {
             Button {
-                isShowingStats = true
+                presentWindow(.stats)
             } label: {
                 HStack(spacing: 14) {
                     HydrationRing(ml: hydration.mlToday, goalML: HydrationLogModel.dailyGoalML)
@@ -47,7 +47,7 @@ struct HydrationCard: View {
                     }
                 }
                 Button {
-                    isEnteringCustomAmount = true
+                    presentWindow(.customAmount)
                 } label: {
                     Label("كمية أخرى…", systemImage: "pencil")
                 }
@@ -64,16 +64,46 @@ struct HydrationCard: View {
         }
         .padding(JorahMetrics.cardPadding)
         .glassCard()
-        .centeredModal(isPresented: $isEnteringCustomAmount) {
-            CustomWaterAmountWindow(
-                onAdd: { ml in
-                    withAnimation(.spring(duration: 0.25)) { hydration.logAmount(ml) }
-                },
-                onDismiss: { isEnteringCustomAmount = false }
-            )
-        }
-        .centeredModal(isPresented: $isShowingStats) {
-            HydrationStatsWindow(hydration: hydration, onDismiss: { isShowingStats = false })
+    }
+}
+
+/// نوافذ بطاقة الماء التي يعرضها جذر الشاشة.
+enum HydrationWindow: Identifiable {
+    case customAmount
+    case stats
+
+    var id: Self { self }
+}
+
+private struct PresentHydrationWindowKey: EnvironmentKey {
+    static let defaultValue: (HydrationWindow) -> Void = { _ in }
+}
+
+extension EnvironmentValues {
+    var presentHydrationWindow: (HydrationWindow) -> Void {
+        get { self[PresentHydrationWindowKey.self] }
+        set { self[PresentHydrationWindowKey.self] = newValue }
+    }
+}
+
+/// محتوى نافذة الماء المعروضة من الجذر.
+struct HydrationWindowContent: View {
+    let window: HydrationWindow
+    let onDismiss: () -> Void
+
+    @Environment(HydrationLogModel.self) private var hydration: HydrationLogModel?
+
+    var body: some View {
+        if let hydration {
+            switch window {
+            case .customAmount:
+                CustomWaterAmountWindow(
+                    onAdd: { ml in withAnimation(.spring(duration: 0.25)) { hydration.logAmount(ml) } },
+                    onDismiss: onDismiss
+                )
+            case .stats:
+                HydrationStatsWindow(hydration: hydration, onDismiss: onDismiss)
+            }
         }
     }
 }
@@ -83,15 +113,42 @@ private struct HydrationStatsWindow: View {
     @Bindable var hydration: HydrationLogModel
     let onDismiss: () -> Void
 
+    private enum Period: Int, CaseIterable, Identifiable {
+        case today = 1, week = 7, month = 30
+        var id: Int { rawValue }
+        var title: String {
+            switch self {
+            case .today: "اليوم"
+            case .week: "٧ أيام"
+            case .month: "٣٠ يوماً"
+            }
+        }
+    }
+
+    @State private var period: Period = .today
+
     private var progress: Double {
         min(1, Double(hydration.mlToday) / Double(HydrationLogModel.dailyGoalML))
     }
 
     var body: some View {
         VStack(spacing: 0) {
-            ModalHeader(title: "إحصائية شرب الماء اليوم", onCancel: onDismiss)
+            ModalHeader(title: "إحصائية شرب الماء", onCancel: onDismiss)
+            Picker("الفترة", selection: $period) {
+                ForEach(Period.allCases) { Text($0.title).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .padding(.horizontal, JorahMetrics.screenMargin)
+            .padding(.top, 8)
             FitOrScroll {
                 VStack(spacing: 16) {
+                    if period != .today {
+                        HydrationPeriodView(
+                            summary: hydration.summary(days: period.rawValue),
+                            suggestedTarget: hydration.suggestedTargetML(),
+                            showsDayLabels: period == .week
+                        )
+                    } else {
                     VStack(spacing: 8) {
                         Text("\(hydration.mlToday) مل")
                             .font(.largeTitle.weight(.bold))
@@ -124,10 +181,111 @@ private struct HydrationStatsWindow: View {
                         .padding(.horizontal, 12)
                         .glassCard()
                     }
+                    }
                 }
                 .padding(JorahMetrics.screenMargin)
             }
         }
+    }
+}
+
+/// إحصاء فترة سابقة: ملخص (المتوسط، أيام بلوغ الهدف، أفضل يوم)، أعمدة يومية مقابل الهدف، واقتراح كمية.
+private struct HydrationPeriodView: View {
+    let summary: HydrationLogModel.Summary
+    let suggestedTarget: Int?
+    let showsDayLabels: Bool
+
+    private let arabic = Locale(identifier: "ar")
+
+    private var chartMax: Int { max(HydrationLogModel.dailyGoalML, summary.days.map(\.totalML).max() ?? 0) }
+
+    var body: some View {
+        VStack(spacing: 16) {
+            HStack(spacing: 8) {
+                tile(title: "متوسط يومي", value: summary.loggedDays == 0 ? "—" : "\(summary.averageML)", unit: "مل")
+                tile(title: "بلغتَ الهدف", value: "\(summary.daysMetGoal)", unit: "يوماً")
+                tile(title: "أفضل يوم", value: summary.best.map { "\($0.totalML)" } ?? "—", unit: "مل")
+            }
+
+            VStack(alignment: .leading, spacing: 8) {
+                Text("ما شربته كل يوم")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(JorahColor.textPrimary)
+                HStack(alignment: .bottom, spacing: showsDayLabels ? 8 : 2) {
+                    ForEach(summary.days) { day in
+                        VStack(spacing: 4) {
+                            Capsule()
+                                .fill(day.totalML >= HydrationLogModel.dailyGoalML ? JorahColor.success : JorahColor.appointment)
+                                .frame(height: max(4, 110 * CGFloat(day.totalML) / CGFloat(chartMax)))
+                                .opacity(day.totalML == 0 ? 0.25 : 1)
+                            if showsDayLabels {
+                                Text(day.day, format: .dateTime.weekday(.narrow).locale(arabic))
+                                    .font(.caption2)
+                                    .foregroundStyle(JorahColor.textSecondary)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .bottom)
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel("\(day.day.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted).locale(arabic)))، \(day.totalML) مل")
+                    }
+                }
+                .frame(height: showsDayLabels ? 134 : 114, alignment: .bottom)
+                .overlay(alignment: .top) {
+                    // خط الهدف اليومي.
+                    Rectangle()
+                        .fill(JorahColor.success.opacity(0.5))
+                        .frame(height: 1)
+                        .offset(y: 110 * (1 - CGFloat(HydrationLogModel.dailyGoalML) / CGFloat(chartMax)))
+                }
+                Label("الأخضر: بلغتَ هدف \(HydrationLogModel.dailyGoalML) مل", systemImage: "circle.fill")
+                    .font(.caption2)
+                    .foregroundStyle(JorahColor.textSecondary)
+                    .labelStyle(.titleAndIcon)
+            }
+            .padding(JorahMetrics.cardPadding)
+            .glassCard()
+
+            if summary.loggedDays == 0 {
+                Text("لا توجد كميات مسجَّلة في هذه الفترة بعد. سجّل ما تشربه ليظهر إحصاؤك هنا.")
+                    .font(.footnote)
+                    .foregroundStyle(JorahColor.textSecondary)
+                    .multilineTextAlignment(.center)
+            } else if let suggestedTarget {
+                Label {
+                    Text(suggestedTarget >= HydrationLogModel.dailyGoalML
+                         ? "أنت قريب من الهدف؛ حافظ على \(suggestedTarget) مل يومياً."
+                         : "بناءً على متوسطك الأخير، اجعل هدفك القادم \(suggestedTarget) مل ثم ارفعه تدريجياً نحو \(HydrationLogModel.dailyGoalML) مل.")
+                        .font(.footnote)
+                        .foregroundStyle(JorahColor.textPrimary)
+                        .fixedSize(horizontal: false, vertical: true)
+                } icon: {
+                    Image(systemName: "lightbulb.fill").foregroundStyle(JorahColor.warning)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(JorahMetrics.cardPadding)
+                .glassCard()
+            }
+        }
+    }
+
+    private func tile(title: String, value: String, unit: String) -> some View {
+        VStack(spacing: 2) {
+            Text(value)
+                .font(.title3.weight(.bold))
+                .foregroundStyle(JorahColor.textPrimary)
+                .monospacedDigit()
+                .minimumScaleFactor(0.7)
+                .lineLimit(1)
+            Text(unit)
+                .font(.caption2)
+                .foregroundStyle(JorahColor.textSecondary)
+            Text(title)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(JorahColor.textSecondary)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 12)
+        .glassCard()
     }
 }
 

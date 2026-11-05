@@ -1,8 +1,8 @@
 import { useState } from 'react';
 import { Modal, Pressable, ScrollView, TextInput, View } from 'react-native';
 
-import { Card, Divider, Ionicons, PrimaryButton, ProgressRing, T } from '@/components/ui';
-import { hydrationPresets, hydrationTipOfTheDay, useHydrationLog } from '@/lib/hydration';
+import { Card, Chip, Divider, Ionicons, PrimaryButton, ProgressRing, T } from '@/components/ui';
+import { HYDRATION_DAILY_GOAL_ML, hydrationPresets, hydrationSummary, hydrationTipOfTheDay, suggestedHydrationTarget, useHydrationLog, type HydrationSummary } from '@/lib/hydration';
 import { formatTime, toArabicDigits } from '@/lib/model';
 import { fonts, metrics, useColors } from '@/theme';
 
@@ -15,6 +15,7 @@ export function HydrationCard({ owner }: { owner: string | null }) {
   const hydration = useHydrationLog(owner);
   const [sheet, setSheet] = useState<'none' | 'presets' | 'custom' | 'stats'>('none');
   const [custom, setCustom] = useState('');
+  const [period, setPeriod] = useState<1 | 7 | 30>(1);
   const progress = hydration.goalML ? Math.min(1, hydration.mlToday / hydration.goalML) : 0;
 
   const addCustom = () => {
@@ -71,7 +72,7 @@ export function HydrationCard({ owner }: { owner: string | null }) {
             <Card style={{ gap: 12, maxHeight: 520 }}>
               <View style={{ flexDirection: 'row', alignItems: 'center' }}>
                 <T weight="bold" size={17} style={{ flex: 1 }}>
-                  {sheet === 'presets' ? 'إضافة ماء' : sheet === 'custom' ? 'كمية أخرى' : 'إحصائية شرب الماء اليوم'}
+                  {sheet === 'presets' ? 'إضافة ماء' : sheet === 'custom' ? 'كمية أخرى' : 'إحصائية شرب الماء'}
                 </T>
                 <Pressable onPress={() => setSheet('none')} accessibilityLabel="إغلاق" style={{ width: 36, height: 36, alignItems: 'center', justifyContent: 'center' }}>
                   <Ionicons name="close" size={22} color={colors.textSecondary} />
@@ -126,6 +127,20 @@ export function HydrationCard({ owner }: { owner: string | null }) {
               )}
 
               {sheet === 'stats' && (
+                <View style={{ flexDirection: 'row', gap: 8 }}>
+                  {([[1, 'اليوم'], [7, '٧ أيام'], [30, '٣٠ يوماً']] as const).map(([value, title]) => (
+                    <Chip key={value} title={title} selected={period === value} onPress={() => setPeriod(value)} tint={colors.appointment} />
+                  ))}
+                </View>
+              )}
+
+              {sheet === 'stats' && period !== 1 && (
+                <ScrollView contentContainerStyle={{ gap: 12 }}>
+                  <PeriodStats summary={hydrationSummary(hydration.history, hydration.mlToday, period)} suggestedTarget={suggestedHydrationTarget(hydration.history)} showsDayLabels={period === 7} />
+                </ScrollView>
+              )}
+
+              {sheet === 'stats' && period === 1 && (
                 <ScrollView contentContainerStyle={{ gap: 12 }}>
                   <View style={{ alignItems: 'center', gap: 6, padding: metrics.cardPadding, borderRadius: metrics.innerRadius, backgroundColor: colors.field }}>
                     <T weight="bold" size={30}>
@@ -172,5 +187,64 @@ export function HydrationCard({ owner }: { owner: string | null }) {
         </Pressable>
       </Modal>
     </Card>
+  );
+}
+
+/** إحصاء فترة سابقة: ملخص (المتوسط، أيام بلوغ الهدف، أفضل يوم)، أعمدة يومية مقابل الهدف، واقتراح كمية (HydrationPeriodView في iOS). */
+function PeriodStats({ summary, suggestedTarget, showsDayLabels }: { summary: HydrationSummary; suggestedTarget: number | null; showsDayLabels: boolean }) {
+  const colors = useColors();
+  const chartMax = Math.max(HYDRATION_DAILY_GOAL_ML, ...summary.days.map((day) => day.totalML));
+  const barArea = 110;
+  const tile = (title: string, value: string, unit: string) => (
+    <View style={{ flex: 1, alignItems: 'center', paddingVertical: 12, borderRadius: metrics.innerRadius, backgroundColor: colors.field }}>
+      <T weight="bold" size={18} numberOfLines={1} adjustsFontSizeToFit>{value}</T>
+      <T size={10} color={colors.textSecondary}>{unit}</T>
+      <T size={12} weight="semibold" color={colors.textSecondary}>{title}</T>
+    </View>
+  );
+  return (
+    <View style={{ gap: 12 }}>
+      <View style={{ flexDirection: 'row', gap: 8 }}>
+        {tile('متوسط يومي', summary.loggedDays === 0 ? '—' : toArabicDigits(summary.averageML), 'مل')}
+        {tile('بلغتَ الهدف', toArabicDigits(summary.daysMetGoal), 'يوماً')}
+        {tile('أفضل يوم', summary.best ? toArabicDigits(summary.best.totalML) : '—', 'مل')}
+      </View>
+
+      <View style={{ gap: 8, padding: metrics.cardPadding, borderRadius: metrics.innerRadius, backgroundColor: colors.field }}>
+        <T weight="semibold" size={14}>ما شربته كل يوم</T>
+        <View style={{ height: barArea + (showsDayLabels ? 24 : 4), flexDirection: 'row', alignItems: 'flex-end', gap: showsDayLabels ? 8 : 2 }}>
+          {/* خط الهدف اليومي. */}
+          <View style={{ position: 'absolute', left: 0, right: 0, top: barArea * (1 - HYDRATION_DAILY_GOAL_ML / chartMax), height: 1, backgroundColor: colors.success + '80' }} />
+          {summary.days.map((day) => (
+            <View key={day.day} style={{ flex: 1, alignItems: 'center', gap: 4 }} accessible accessibilityLabel={`${day.day}، ${day.totalML} مل`}>
+              <View
+                style={{
+                  width: '100%',
+                  height: Math.max(4, (barArea * day.totalML) / chartMax),
+                  borderRadius: 6,
+                  backgroundColor: day.totalML >= HYDRATION_DAILY_GOAL_ML ? colors.success : colors.appointment,
+                  opacity: day.totalML === 0 ? 0.25 : 1,
+                }}
+              />
+              {showsDayLabels ? <T size={10} color={colors.textSecondary}>{new Date(`${day.day}T12:00:00`).toLocaleDateString('ar', { weekday: 'narrow' })}</T> : null}
+            </View>
+          ))}
+        </View>
+        <T size={11} color={colors.textSecondary}>الأخضر: بلغتَ هدف {toArabicDigits(HYDRATION_DAILY_GOAL_ML)} مل</T>
+      </View>
+
+      {summary.loggedDays === 0 ? (
+        <T size={13} color={colors.textSecondary} center>لا توجد كميات مسجَّلة في هذه الفترة بعد. سجّل ما تشربه ليظهر إحصاؤك هنا.</T>
+      ) : suggestedTarget !== null ? (
+        <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 8, padding: metrics.cardPadding, borderRadius: metrics.innerRadius, backgroundColor: colors.warning + '14' }}>
+          <Ionicons name="bulb" size={16} color={colors.warning} style={{ marginTop: 2 }} />
+          <T size={13} style={{ flex: 1 }}>
+            {suggestedTarget >= HYDRATION_DAILY_GOAL_ML
+              ? `أنت قريب من الهدف؛ حافظ على ${toArabicDigits(suggestedTarget)} مل يومياً.`
+              : `بناءً على متوسطك الأخير، اجعل هدفك القادم ${toArabicDigits(suggestedTarget)} مل ثم ارفعه تدريجياً نحو ${toArabicDigits(HYDRATION_DAILY_GOAL_ML)} مل.`}
+          </T>
+        </View>
+      ) : null}
+    </View>
   );
 }

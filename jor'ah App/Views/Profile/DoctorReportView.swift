@@ -16,6 +16,7 @@ struct DoctorReportView: View {
     @Environment(VitalsStore.self) private var vitals: VitalsStore?
     @Environment(DailyCheckInStore.self) private var dailyCheckIns: DailyCheckInStore?
     @Environment(DoseCheckInStore.self) private var doseCheckIns: DoseCheckInStore?
+    @Environment(SymptomLogStore.self) private var symptomLog: SymptomLogStore?
 
     @State private var periodDays = 30
     @State private var pdfURL: URL?
@@ -30,6 +31,7 @@ struct DoctorReportView: View {
             fallbackName: fallbackName,
             home: home,
             doseCheckIns: doseCheckIns?.entries ?? [],
+            symptomEntries: symptomLog?.entries ?? [],
             dailyCheckIns: dailyCheckIns?.entries ?? [],
             vitals: vitals?.entries ?? [],
             healthSnapshot: health?.snapshot,
@@ -208,10 +210,7 @@ struct DoctorReportPage: View {
             } else {
                 HeatmapBlock(report: report, forPrint: true)
                 VitalsBlock(report: report, forPrint: true)
-                HStack(alignment: .top, spacing: 14) {
-                    SymptomsBlock(report: report, forPrint: true)
-                    AppointmentsBlock(report: report, forPrint: true)
-                }
+                SymptomsBlock(report: report, forPrint: true)
                 ReviewBlock(report: report, forPrint: true)
                 EnglishSummaryBlock(report: report)
             }
@@ -242,7 +241,6 @@ struct DoctorReportContent: View {
             HeatmapBlock(report: report, forPrint: forPrint)
             VitalsBlock(report: report, forPrint: forPrint)
             SymptomsBlock(report: report, forPrint: forPrint)
-            AppointmentsBlock(report: report, forPrint: forPrint)
             ReviewBlock(report: report, forPrint: forPrint)
         }
     }
@@ -316,51 +314,51 @@ private struct ReportHeaderBlock: View {
     }
 }
 
-/// بيانات المريض: شبكة الحقول ثم شرائح الأمراض المزمنة.
+/// بيانات المريض: شبكة الحقول الأساسية، ثم صفوف الأمراض المزمنة والحساسية والجهات الصحية (بلا أرقام ملفات).
 private struct PatientBlock: View {
     let report: DoctorReport
     let forPrint: Bool
 
-    private var fields: [(String, String)] {
-        var list = [("الاسم", report.patient.name), ("العمر", report.patient.ageText)]
-        if let number = report.patient.fileNumber { list.append(("رقم الملف", number)) }
-        if let caregiver = report.patient.caregiverName { list.append(("المرافق المتابع", caregiver)) }
-        else if let blood = report.patient.bloodType { list.append(("فصيلة الدم", blood)) }
+    private var fields: [(title: String, value: String)] {
+        var list = [(title: "الاسم", value: report.patient.name), (title: "العمر", value: report.patient.ageText)]
+        if let blood = report.patient.bloodType { list.append((title: "فصيلة الدم", value: blood)) }
+        if let caregiver = report.patient.caregiverName { list.append((title: "المرافق المتابع", value: caregiver)) }
         return list
     }
 
+    /// الحساسية كشرائح منفصلة إن فُصلت بفواصل.
+    private var allergyItems: [String] {
+        guard let text = report.patient.allergiesText else { return [] }
+        let parts = text.split(whereSeparator: { "،,;\n".contains($0) }).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        return parts.isEmpty ? [text] : parts
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: forPrint ? 8 : 10) {
             Text("بيانات المريض")
                 .font(forPrint ? .system(size: 12, weight: .bold) : .headline)
                 .foregroundStyle(JorahColor.textPrimary)
             if forPrint {
                 HStack(alignment: .top, spacing: 8) {
-                    ForEach(fields, id: \.0) { field in
-                        FieldView(title: field.0, value: field.1, forPrint: true)
+                    ForEach(Array(fields.enumerated()), id: \.offset) { _, field in
+                        FieldView(title: field.title, value: field.value, forPrint: true)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
             } else {
                 LazyVGrid(columns: [GridItem(.flexible(), alignment: .topLeading), GridItem(.flexible(), alignment: .topLeading)], spacing: 10) {
-                    ForEach(fields, id: \.0) { field in
-                        FieldView(title: field.0, value: field.1, forPrint: false)
+                    ForEach(Array(fields.enumerated()), id: \.offset) { _, field in
+                        FieldView(title: field.title, value: field.value, forPrint: false)
                     }
                 }
             }
             ReportDivider()
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text("الأمراض المزمنة:")
-                    .font(forPrint ? .system(size: 9) : .caption)
-                    .foregroundStyle(JorahColor.textSecondary)
-                if report.patient.conditions.isEmpty {
-                    Text("لا يوجد مسجّل")
-                        .font(forPrint ? .system(size: 9, weight: .semibold) : .caption.weight(.semibold))
-                        .foregroundStyle(JorahColor.textPrimary)
-                } else {
-                    FlowChips(items: report.patient.conditions, tint: JorahColor.success, forPrint: forPrint)
+            VStack(alignment: .leading, spacing: forPrint ? 5 : 7) {
+                chipRow(title: "الأمراض المزمنة:", items: report.patient.conditions, tint: JorahColor.success, empty: "لا يوجد مسجّل")
+                chipRow(title: "الحساسية:", items: allergyItems, tint: JorahColor.alert, empty: "لا توجد حساسية مسجّلة")
+                if !report.patient.hospitals.isEmpty {
+                    chipRow(title: "الجهات الصحية:", items: report.patient.hospitals, tint: JorahColor.appointment, empty: "")
                 }
-                Spacer(minLength: 0)
             }
             if !report.patient.healthNotes.isEmpty {
                 Text(report.patient.healthNotes)
@@ -372,6 +370,23 @@ private struct PatientBlock: View {
         .padding(forPrint ? 14 : JorahMetrics.cardPadding)
         .frame(maxWidth: .infinity, alignment: .leading)
         .reportCard(forPrint: forPrint)
+    }
+
+    private func chipRow(title: String, items: [String], tint: Color, empty: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Text(title)
+                .font(forPrint ? .system(size: 9) : .caption)
+                .foregroundStyle(JorahColor.textSecondary)
+                .fixedSize()
+            if items.isEmpty {
+                Text(empty)
+                    .font(forPrint ? .system(size: 9, weight: .semibold) : .caption.weight(.semibold))
+                    .foregroundStyle(JorahColor.textPrimary)
+            } else {
+                FlowChips(items: items, tint: tint, forPrint: forPrint)
+            }
+            Spacer(minLength: 0)
+        }
     }
 }
 
@@ -407,7 +422,7 @@ private struct KPIBlock: View {
                             note: adherence.mostMissed.map { "\($0.count) منها \($0.name)" } ?? "لا جرعات فائتة", progress: nil, forPrint: forPrint)),
             AnyView(KPICard(title: "جرعات متأخرة", value: "\(adherence.late)", tint: Color(hex: 0xB8651B),
                             note: "تأخير أكثر من 60 دقيقة", progress: nil, forPrint: forPrint)),
-            AnyView(nextAppointmentCard),
+            AnyView(symptomsCard),
         ]
         Group {
             if forPrint {
@@ -422,11 +437,10 @@ private struct KPIBlock: View {
         }
     }
 
-    private var nextAppointmentCard: some View {
-        let next = report.upcomingAppointments.first
-        let day = next?.time.formatted(Date.FormatStyle(date: .omitted, time: .omitted).locale(arabicLocale).day().month(.wide)) ?? "—"
-        let note = next.map { "\($0.title) · \($0.time.formatted(Date.FormatStyle(date: .omitted, time: .shortened).locale(arabicLocale)))" } ?? "لا مواعيد قادمة"
-        return KPICard(title: "الموعد القادم", value: day, tint: JorahColor.textPrimary, note: note, progress: nil, forPrint: forPrint, smallValue: true)
+    private var symptomsCard: some View {
+        let count = report.symptomCount
+        let note = report.topSymptom.map { "الأكثر تكراراً: \($0)" } ?? "لا أعراض في الفترة"
+        return KPICard(title: "أعراض مُبلّغ عنها", value: "\(count)", tint: count > 0 ? JorahColor.warning : JorahColor.textPrimary, note: note, progress: nil, forPrint: forPrint)
     }
 }
 
@@ -1030,65 +1044,6 @@ private struct SymptomsBlock: View {
                     }
                 }
                 .padding(.top, 2)
-            }
-        }
-        .padding(forPrint ? 14 : JorahMetrics.cardPadding)
-        .frame(maxWidth: .infinity, maxHeight: forPrint ? .infinity : nil, alignment: .topLeading)
-        .reportCard(forPrint: forPrint)
-    }
-}
-
-/// المواعيد والتحاليل في الفترة والقادمة، مع حالة كل موعد.
-private struct AppointmentsBlock: View {
-    let report: DoctorReport
-    let forPrint: Bool
-
-    private var items: [ReminderItem] {
-        Array((report.recentAppointments.suffix(forPrint ? 2 : 5) + report.upcomingAppointments.prefix(forPrint ? 2 : 5)))
-    }
-
-    private func status(_ item: ReminderItem) -> (String, Color) {
-        if item.time > report.generatedAt { return ("قادم", JorahColor.textSecondary) }
-        switch item.status {
-        case .taken: return ("حضر", JorahColor.success)
-        case .skipped: return ("لم يحضر", JorahColor.alert)
-        case .pending: return ("غير مؤكد", JorahColor.warning)
-        }
-    }
-
-    var body: some View {
-        let items = items
-        VStack(alignment: .leading, spacing: 8) {
-            Text("المواعيد والتحاليل")
-                .font(forPrint ? .system(size: 12, weight: .bold) : .headline)
-                .foregroundStyle(JorahColor.textPrimary)
-            if items.isEmpty {
-                Text("لا مواعيد في الفترة.")
-                    .font(forPrint ? .system(size: 9.5) : .caption)
-                    .foregroundStyle(JorahColor.textSecondary)
-                    .padding(.vertical, 4)
-            }
-            ForEach(items) { item in
-                let state = status(item)
-                HStack(alignment: .top) {
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(item.title)
-                            .font(forPrint ? .system(size: 10, weight: .bold) : .subheadline.weight(.bold))
-                            .foregroundStyle(JorahColor.textPrimary)
-                        Text([item.detail, item.time.formatted(Date.FormatStyle(date: .omitted, time: .shortened).locale(arabicLocale).day().month(.wide))].filter { !$0.isEmpty }.joined(separator: " · "))
-                            .font(forPrint ? .system(size: 8.5) : .caption2)
-                            .foregroundStyle(JorahColor.textSecondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    Spacer()
-                    Text(state.0)
-                        .font(forPrint ? .system(size: 8, weight: .bold) : .caption2.weight(.bold))
-                        .foregroundStyle(state.1)
-                        .padding(.horizontal, 7).padding(.vertical, 3)
-                        .background(state.1.opacity(0.14), in: Capsule())
-                }
-                .padding(.vertical, 4)
-                ReportDivider()
             }
         }
         .padding(forPrint ? 14 : JorahMetrics.cardPadding)

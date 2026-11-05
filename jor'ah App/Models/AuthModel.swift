@@ -81,6 +81,8 @@ final class AuthModel {
     var errorMessage: String?
 
     private(set) var isBusy = false
+    /// يصير صحيحاً بعد حذف الحساب؛ يعرض الجذر رسالة الإغلاق (شاشة الإعدادات تختفي بمجرد تسجيل الخروج).
+    private(set) var accountWasDeleted = false
     /// يرتفع مرة واحدة بعد إنشاء حساب جديد (بريد أو Google أو Apple) لعرض نافذة الترحيب والشكر.
     var pendingWelcome = false
 
@@ -445,6 +447,106 @@ final class AuthModel {
         GIDSignIn.sharedInstance.signOut()
         #endif
     }
+
+    // MARK: - حذف الحساب
+
+    /// أخطاء حذف الحساب التي تحتاج تدخلاً من المستخدم.
+    enum DeletionError: LocalizedError {
+        case needsPassword
+        case needsAppleConfirmation
+        case cancelled
+
+        var errorDescription: String? {
+            switch self {
+            case .needsPassword: "أدخل كلمة المرور لتأكيد الحذف."
+            case .needsAppleConfirmation: "أكّد هويتك عبر Apple لإتمام الحذف."
+            case .cancelled: nil
+            }
+        }
+    }
+
+    /// يحذف الحساب نهائياً: يعيد التحقق من الهوية، يمسح البيانات السحابية، يحذف مستخدم Firebase، ثم يمسح الجهاز.
+    ///
+    /// إعادة التحقق تسبق أي حذف حتى لا يبقى حساب بلا بيانات إن رفضت Firebase الحذف لقِدم الجلسة.
+    /// - Parameters:
+    ///   - password: كلمة المرور لحسابات البريد.
+    ///   - apple: تفويض Apple جديد لحسابات Apple.
+    ///   - followedPatientUIDs: مرضى كان هذا الحساب شريك رعاية لهم، لإزالته من متابعيهم.
+    /// - Returns: `true` عند اكتمال الحذف؛ وإلا تُضبط `errorMessage` ويبقى كل شيء كما هو.
+    @discardableResult
+    func deleteAccount(password: String? = nil, apple: ASAuthorization? = nil, followedPatientUIDs: [String] = []) async -> Bool {
+        guard let account else { return false }
+        isBusy = true
+        defer { isBusy = false }
+
+        #if canImport(FirebaseAuth)
+        if account.provider != .guest, isCloudAvailable, let user = Auth.auth().currentUser {
+            do {
+                let appleCode = try await reauthenticateForDeletion(user: user, account: account, password: password, apple: apple)
+                try await AccountDataEraser.eraseCloudData(uid: user.uid, followedPatientUIDs: followedPatientUIDs)
+                // Apple تشترط إلغاء رمز الوصول عند حذف حساب سجّل بها.
+                if let appleCode { try? await Auth.auth().revokeToken(withAuthorizationCode: appleCode) }
+                try await user.delete()
+            } catch DeletionError.cancelled {
+                return false
+            } catch let error as DeletionError {
+                errorMessage = error.errorDescription
+                return false
+            } catch {
+                errorMessage = "تعذّر حذف الحساب: \(Self.arabicMessage(for: error))"
+                return false
+            }
+        }
+        #endif
+
+        AccountDataEraser.eraseLocalData()
+        signOut()
+        accountWasDeleted = true
+        return true
+    }
+
+    #if canImport(FirebaseAuth)
+    /// يعيد تحقق المستخدم بطريقة دخوله، ويعيد رمز تفويض Apple (إن وُجد) لإلغائه لاحقاً.
+    private func reauthenticateForDeletion(user: User, account: Account, password: String?, apple: ASAuthorization?) async throws -> String? {
+        switch account.provider {
+        case .email:
+            guard let email = account.email ?? user.email, let password, !password.isEmpty else { throw DeletionError.needsPassword }
+            try await user.reauthenticate(with: EmailAuthProvider.credential(withEmail: email, password: password))
+            return nil
+
+        case .apple:
+            guard let apple,
+                  let credential = apple.credential as? ASAuthorizationAppleIDCredential,
+                  let nonce = currentAppleNonce,
+                  let tokenData = credential.identityToken,
+                  let token = String(data: tokenData, encoding: .utf8) else { throw DeletionError.needsAppleConfirmation }
+            try await user.reauthenticate(with: OAuthProvider.appleCredential(withIDToken: token, rawNonce: nonce, fullName: nil))
+            return credential.authorizationCode.flatMap { String(data: $0, encoding: .utf8) }
+
+        case .google:
+            #if canImport(GoogleSignIn) && canImport(UIKit)
+            guard let clientID = FirebaseBootstrap.googleClientID, let presenter = Self.topViewController() else { throw DeletionError.cancelled }
+            GIDSignIn.sharedInstance.configuration = GIDConfiguration(clientID: clientID)
+            do {
+                let result = try await GIDSignIn.sharedInstance.signIn(withPresenting: presenter)
+                guard let idToken = result.user.idToken?.tokenString else { throw DeletionError.cancelled }
+                try await user.reauthenticate(with: GoogleAuthProvider.credential(withIDToken: idToken, accessToken: result.user.accessToken.tokenString))
+            } catch {
+                // إلغاء المستخدم نافذة Google (GIDSignInError.canceled = -5) ليس خطأً.
+                let nsError = error as NSError
+                if nsError.domain == "com.google.GIDSignIn", nsError.code == -5 { throw DeletionError.cancelled }
+                throw error
+            }
+            return nil
+            #else
+            throw DeletionError.cancelled
+            #endif
+
+        case .guest:
+            return nil
+        }
+    }
+    #endif
 
     // MARK: - مساعدات
 

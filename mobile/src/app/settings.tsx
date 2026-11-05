@@ -5,14 +5,23 @@ import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { Alert, Image, Linking, Platform, Pressable, ScrollView, Share, View } from 'react-native';
 
+import { DeleteAccountModal } from '@/components/profile/DeleteAccountModal';
 import { CenteredModal, confirm, FormRow, LinkRow, ProfileAvatar, SettingToggle } from '@/components/profile/ProfileForms';
+import { InstallAppButton } from '@/components/InstallAppButton';
+import { PolicyModal } from '@/components/PolicyModal';
+import { SurveyModal } from '@/components/SurveyModal';
 import { ScreenHeader } from '@/components/ScreenHeader';
 import { Card, CardHeader, Divider, Field, Ionicons, PrimaryButton, T, type IconName } from '@/components/ui';
+import { modeDescriptions, modeTitles, useNotificationPlan } from '@/lib/notificationAgent';
 import { useAppLock } from '@/lib/appLock';
+import { isCalendarSyncAvailable, isStatusProblem, statusText, useCalendarSyncStatus, type CalendarTargetStatus } from '@/lib/calendarSync';
+import { type LegalPolicyKey } from '@/lib/legalPolicies';
 import { HYDRATION_INTERVAL_OPTIONS, hydrationReminderMinutes, hydrationTipOfTheDay, syncHydrationReminders } from '@/lib/hydration';
 import { availableProviders, getMapsPreference, preferenceTitles, setMapsPreference, type MapsPreference } from '@/lib/maps';
 import { appearanceTitles, minutesLabel, normalizeSnapshot, standardRoutine, toArabicDigits, toneTitles, type AppAppearance, type NotificationTone } from '@/lib/model';
+import { setSpeechVolume, speakArabic } from '@/lib/voiceGuide';
 import { currentBuildKey, currentReleaseNote, versionText } from '@/lib/releaseNotes';
+import { loadLastSurvey, type LastSurvey } from '@/lib/survey';
 import { useStore } from '@/lib/store';
 import { metrics, useColors } from '@/theme';
 
@@ -28,11 +37,19 @@ const inform = (message: string) => (Platform.OS === 'web' ? window.alert(messag
 export default function SettingsScreen() {
   const colors = useColors();
   const { settings, updateSettings, snapshot, saveProfile, account, signOut, replaceSnapshot } = useStore();
+  const [deletingAccount, setDeletingAccount] = useState(false);
+  const calendarSync = useCalendarSyncStatus();
   const profile = snapshot.profile;
   const appLock = useAppLock();
   const [pickingTone, setPickingTone] = useState(false);
   const [showingAbout, setShowingAbout] = useState(false);
+  const [shownPolicy, setShownPolicy] = useState<LegalPolicyKey | null>(null);
   const [showingWhatsNew, setShowingWhatsNew] = useState(false);
+  const [takingSurvey, setTakingSurvey] = useState(false);
+  const [lastSurvey, setLastSurvey] = useState<LastSurvey | null>(null);
+  useEffect(() => {
+    loadLastSurvey().then(setLastSurvey);
+  }, []);
   const [mapsPreference, setMapsPref] = useState<MapsPreference>(getMapsPreference());
   const alzheimer = Boolean(profile?.isAlzheimerModeEnabled);
   const routine = profile?.routine ?? standardRoutine;
@@ -98,6 +115,17 @@ export default function SettingsScreen() {
     }
   };
 
+  useEffect(() => {
+    setSpeechVolume(settings.soundVolume ?? 1);
+  }, [settings.soundVolume]);
+
+  const stepVolume = (delta: number) => {
+    const next = Math.min(1, Math.max(0.1, Math.round(((settings.soundVolume ?? 1) + delta) * 10) / 10));
+    updateSettings({ soundVolume: next });
+    setSpeechVolume(next);
+    speakArabic('هكذا يُسمع صوت التذكير.');
+  };
+
   const selectTone = (tone: NotificationTone) => {
     if (Platform.OS !== 'web') Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     updateSettings({ tone });
@@ -124,6 +152,8 @@ export default function SettingsScreen() {
           </View>
         </Card>
 
+        <InstallAppButton />
+
         <Card>
           <CardHeader title="التنبيهات والأدوية" icon="notifications" tint={colors.warning} />
           <SettingToggle icon="medkit-outline" title="إشعارات الأدوية" value={settings.medicationNotifications} onChange={(v) => updateSettings({ medicationNotifications: v })} />
@@ -138,8 +168,14 @@ export default function SettingsScreen() {
           <Divider />
           <SettingToggle icon="megaphone-outline" title="مناسبات التوعية الصحية" subtitle="ثيم وإعلان في شهر سرطان الثدي واليوم العالمي للسكري وغيرها" value={settings.awarenessCampaigns} onChange={(v) => updateSettings({ awarenessCampaigns: v })} />
           <Divider />
+          <SettingToggle icon="shield-checkmark-outline" title="تحذيرات هيئة الغذاء والدواء" subtitle="من الموقع الرسمي sfda.gov.sa: ما يخصّ أدويتك فوراً، وتحذيرات الغذاء والدواء العامة مجمّعة" value={settings.sfdaAlerts} onChange={(v) => updateSettings({ sfdaAlerts: v })} />
+          <Divider />
+          <SettingToggle icon="thermometer-outline" title="تنبيه الحر قبل الجرعة" subtitle="قبل جرعة أدوية الضغط والمدرّات بنصف ساعة عند بلوغ الحرارة ٤٠°م، مع نصيحة بالماء. يرسل موقعاً تقريبياً إلى خدمة الطقس" value={settings.heatAlerts} onChange={(v) => updateSettings({ heatAlerts: v })} />
+          <Divider />
           <LinkRow icon={toneIcons[settings.tone]} title="صوت التنبيهات" value={toneTitles[settings.tone]} onPress={() => setPickingTone(true)} />
         </Card>
+
+        <NotificationPlanCard />
 
         <Card>
           <CardHeader title="تذكير شرب الماء" icon="water" tint={colors.appointment} />
@@ -211,9 +247,25 @@ export default function SettingsScreen() {
 
         <Card>
           <CardHeader title="التقويم والمواعيد" icon="calendar" tint={colors.appointment} />
-          <SettingToggle icon="calendar-outline" title="ربط تقويم الجهاز" subtitle="غير متاح في هذا الإصدار على أندرويد" value={false} disabled onChange={() => {}} />
+          <SettingToggle
+            icon="calendar-outline"
+            title="ربط تقويم الجهاز"
+            subtitle={isCalendarSyncAvailable ? 'تُضاف مواعيدك الطبية إلى تقويم «جرعة» على الجهاز مع تنبيه قبل الموعد' : 'غير متاح في المتصفح'}
+            value={settings.appleCalendarSync}
+            disabled={!isCalendarSyncAvailable}
+            onChange={(v) => updateSettings({ appleCalendarSync: v })}
+          />
+          <CalendarSyncStatusRow status={calendarSync.statuses.device} isSyncing={calendarSync.isSyncing} />
           <Divider />
-          <SettingToggle icon="globe-outline" title="ربط تقويم Google" subtitle="غير متاح في هذا الإصدار على أندرويد" value={false} disabled onChange={() => {}} />
+          <SettingToggle
+            icon="globe-outline"
+            title="ربط تقويم Google"
+            subtitle={isCalendarSyncAvailable ? 'عبر حساب Google المضاف إلى الهاتف' : 'غير متاح في المتصفح'}
+            value={settings.googleCalendarSync}
+            disabled={!isCalendarSyncAvailable}
+            onChange={(v) => updateSettings({ googleCalendarSync: v })}
+          />
+          <CalendarSyncStatusRow status={calendarSync.statuses.google} isSyncing={calendarSync.isSyncing} />
           <Divider />
           <SettingToggle icon="sync-outline" title="المزامنة التلقائية" subtitle="مع شركاء الرعاية فور أي تغيير" value={settings.autoSync} onChange={(v) => updateSettings({ autoSync: v })} />
           <Divider />
@@ -279,15 +331,17 @@ export default function SettingsScreen() {
           <Divider />
           <LinkRow icon="bug-outline" title="الإبلاغ عن مشكلة" onPress={() => feedbackMail('مشكلة في تطبيق جرعة', `الإصدار: ${currentBuildKey()}\nالجهاز: ${Platform.OS}\n\nوصف المشكلة:\n`)} />
           <Divider />
-          <LinkRow icon="help-buoy-outline" title="الأسئلة الشائعة" onPress={() => Linking.openURL('https://jorah.app/faq').catch(() => inform('تعذّر فتح الرابط.'))} />
+          <LinkRow icon="help-buoy-outline" title="الأسئلة الشائعة" onPress={() => router.push('/faq')} />
           <Divider />
-          <LinkRow icon="lock-closed-outline" title="سياسة الخصوصية" onPress={() => Linking.openURL('https://jorah.app/privacy').catch(() => inform('تعذّر فتح الرابط.'))} />
+          <LinkRow icon="lock-closed-outline" title="سياسة الخصوصية" onPress={() => setShownPolicy('privacy')} />
+          <Divider />
+          <LinkRow icon="document-text-outline" title="الشروط والأحكام" onPress={() => setShownPolicy('terms')} />
           <Divider />
           <LinkRow icon="information-circle-outline" title="حول جرعة" onPress={() => setShowingAbout(true)} />
           <Divider />
           <LinkRow icon="sparkles-outline" title="ما الجديد في هذا الإصدار" value={currentBuildKey()} onPress={() => setShowingWhatsNew(true)} />
           <Divider />
-          <LinkRow icon="star-outline" title="تقييم التطبيق" onPress={() => inform('سيتوفر التقييم بعد نشر التطبيق في Google Play.')} />
+          <LinkRow icon="star-outline" title="استطلاع الرأي" value={lastSurvey ? '★'.repeat(lastSurvey.rating) : null} onPress={() => setTakingSurvey(true)} />
         </Card>
 
         <Pressable
@@ -303,6 +357,11 @@ export default function SettingsScreen() {
           </Card>
         </Pressable>
 
+        <Pressable accessibilityRole="button" onPress={() => setDeletingAccount(true)} style={{ minHeight: 44, alignItems: 'center', justifyContent: 'center' }}>
+          <T size={14} weight="semibold" color={colors.alert}>{account?.isGuest ? 'حذف بياناتي من الجهاز' : 'حذف الحساب'}</T>
+        </Pressable>
+        <DeleteAccountModal visible={deletingAccount} onDismiss={() => setDeletingAccount(false)} />
+
         <T size={12} color={colors.textSecondary} center style={{ paddingTop: 4 }}>
           {versionText()}
         </T>
@@ -310,6 +369,17 @@ export default function SettingsScreen() {
 
       <CenteredModal visible={pickingTone} title="صوت التنبيهات" onDismiss={() => setPickingTone(false)}>
         <View style={{ gap: 8 }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 14, height: 50, borderRadius: metrics.innerRadius, backgroundColor: colors.field }}>
+            <Pressable accessibilityRole="button" accessibilityLabel="خفض الصوت" onPress={() => stepVolume(-0.1)} hitSlop={8}>
+              <Ionicons name="volume-low-outline" size={22} color={colors.textPrimary} />
+            </Pressable>
+            <View accessibilityLabel="درجة الصوت" style={{ flex: 1, height: 6, borderRadius: 3, backgroundColor: colors.textSecondary + '33', overflow: 'hidden', flexDirection: 'row-reverse' }}>
+              <View style={{ width: `${Math.round((settings.soundVolume ?? 1) * 100)}%`, backgroundColor: colors.success }} />
+            </View>
+            <Pressable accessibilityRole="button" accessibilityLabel="رفع الصوت" onPress={() => stepVolume(0.1)} hitSlop={8}>
+              <Ionicons name="volume-high-outline" size={22} color={colors.textPrimary} />
+            </Pressable>
+          </View>
           {tones.map((tone) => {
             const selected = settings.tone === tone;
             return (
@@ -324,10 +394,12 @@ export default function SettingsScreen() {
             );
           })}
           <T size={13} color={colors.textSecondary} style={{ marginTop: 6 }}>
-            خيار «تنبيه منطوق» يرنّ بنغمة النظام في شاشة القفل، ويقرأ نص التذكير بصوت عربي عندما يصل والتطبيق مفتوح. إن كان الهاتف على الصامت فلن يُسمع إلا التنبيه المنطوق.
+            خيار «تنبيه منطوق» يرنّ بنغمة النظام في شاشة القفل، ويقرأ نص التذكير بصوت عربي عندما يصل والتطبيق مفتوح. إن كان الهاتف على الصامت فلن يُسمع إلا التنبيه المنطوق. درجة الصوت أعلاه تخص القراءة المنطوقة داخل التطبيق، أما صوت الإشعار نفسه عند إغلاق التطبيق فيتحكم به صوت الهاتف.
           </T>
         </View>
       </CenteredModal>
+
+      <PolicyModal policy={shownPolicy} onDismiss={() => setShownPolicy(null)} />
 
       <CenteredModal visible={showingAbout} title="حول جرعة" onDismiss={() => setShowingAbout(false)}>
         <View style={{ alignItems: 'center', gap: 14 }}>
@@ -336,7 +408,7 @@ export default function SettingsScreen() {
             جرعة | Jor&apos;ah
           </T>
           <T size={13} color={colors.textSecondary} center>
-            منظّم الأدوية والمواعيد الطبية، مع رعاية مشتركة للعائلة ووضع ميسّر لكبار السن ومرضى الزهايمر. بياناتك الصحية تُحفظ مشفّرة ولا تُشارك مع أي طرف إعلاني.
+            جرعة منظّم للأدوية والمواعيد الطبية، مع رعاية مشتركة للعائلة ووضع ميسّر لكبار السن ومرضى الزهايمر. نواكب رؤية المملكة العربية السعودية في تطوير الصحة وجودة الحياة، ونبتكر تجربة صحية رقمية تخدم صحة المريض والقائمين على رعاية مرضاهم. بياناتك الصحية تُحفظ مشفّرة ولا تُشارك مع أي طرف إعلاني.
           </T>
           <T size={12} weight="semibold" color={colors.textSecondary}>
             {versionText()}
@@ -373,6 +445,60 @@ export default function SettingsScreen() {
         ))}
         <PrimaryButton title="رائع" icon="checkmark" tint={colors.primary} height={50} onPress={() => setShowingWhatsNew(false)} />
       </CenteredModal>
+      <SurveyModal visible={takingSurvey} uid={account?.uid ?? null} onDismiss={() => setTakingSurvey(false)} onSubmitted={setLastSurvey} />
     </View>
+  );
+}
+
+/** سطر حالة الربط تحت كل مفتاح (CalendarSyncStatusRow في iOS). */
+function CalendarSyncStatusRow({ status, isSyncing }: { status: CalendarTargetStatus; isSyncing: boolean }) {
+  const colors = useColors();
+  const text = statusText(status);
+  if (!text && !isSyncing) return null;
+  const problem = isStatusProblem(status);
+  return (
+    <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 8, paddingBottom: 6, paddingStart: 34 }}>
+      <Ionicons name={isSyncing ? 'sync-outline' : problem ? 'warning' : 'checkmark-circle'} size={14} color={isSyncing ? colors.textSecondary : problem ? colors.warning : colors.success} style={{ marginTop: 2 }} />
+      <T size={12} color={problem ? colors.warning : colors.textSecondary} style={{ flex: 1 }}>
+        {isSyncing ? 'جارٍ المزامنة…' : text}
+      </T>
+    </View>
+  );
+}
+
+/** بطاقة منسق الإشعارات: الوضع الحالي وأسبابه كما حدده الوكيل من حالة المستخدم واستخدامه (NotificationPlanCard في iOS). */
+function NotificationPlanCard() {
+  const colors = useColors();
+  const plan = useNotificationPlan();
+  if (!plan) return null;
+  const tint = plan.mode === 'calm' ? colors.success : plan.mode === 'standard' ? colors.tint : plan.mode === 'intensive' ? colors.warning : colors.alert;
+  const minutesText = (minutes: number | null) => (minutes === null ? '' : `${toArabicDigits(Math.floor(minutes / 60))}:${toArabicDigits(String(minutes % 60).padStart(2, '0'))}`);
+  return (
+    <Card>
+      <CardHeader title="منسق الإشعارات" icon="notifications-circle" tint={tint} />
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 6 }}>
+        <View style={{ paddingHorizontal: 10, paddingVertical: 4, borderRadius: 12, backgroundColor: tint + '24' }}>
+          <T size={12} weight="bold" color={tint}>{modeTitles[plan.mode]}</T>
+        </View>
+        <T size={12} color={colors.textSecondary} style={{ flex: 1 }}>{modeDescriptions[plan.mode]}</T>
+      </View>
+      <View style={{ gap: 4 }}>
+        {plan.reasons.map((reason) => (
+          <T key={reason} size={12} color={colors.textSecondary}>• {reason}</T>
+        ))}
+      </View>
+      <Divider />
+      <T size={11} color={colors.textSecondary}>
+        {[
+          plan.preAlertScope !== 'none' ? `تنبيه تمهيدي قبل ${toArabicDigits(plan.preAlertMinutes)} د (${plan.preAlertScope === 'all' ? 'كل الأدوية' : 'الحرجة'})` : 'بلا تنبيه تمهيدي',
+          plan.followUpMinutes.length ? `متابعات بعد ${plan.followUpMinutes.map((m) => toArabicDigits(m)).join('/')} د` : 'بلا متابعات',
+          plan.quietStartMinutes !== null ? `هدوء ${minutesText(plan.quietStartMinutes)}–${minutesText(plan.quietEndMinutes)}` : 'بلا ساعات هدوء',
+          `سقف غير العاجل ${toArabicDigits(plan.dailyCap)}/يوم`,
+          plan.useDigest ? `ملخص الساعة ${toArabicDigits(plan.digestHour)}:٠٠` : null,
+        ]
+          .filter(Boolean)
+          .join(' · ')}
+      </T>
+    </Card>
   );
 }

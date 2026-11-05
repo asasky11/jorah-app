@@ -88,17 +88,23 @@ private struct NextDoseCardContent: View {
                 CompanionDosesRow(companions: companions)
             }
 
-            HStack(spacing: 10) {
-                ActionButton(
-                    title: companions.isEmpty ? "تم التناول" : "تم تناول هذه فقط",
-                    symbolName: "checkmark",
-                    style: isDue ? .prominentGradient : .prominent,
-                    action: onTaken
-                )
-                SnoozeMenuButton(onSnooze: onSnooze)
+            if isDue {
+                HStack(spacing: 10) {
+                    ActionButton(
+                        title: companions.isEmpty ? "تم التناول" : "تم تناول هذه فقط",
+                        symbolName: "checkmark",
+                        style: .prominentGradient,
+                        action: onTaken
+                    )
+                    SnoozeMenuButton(onSnooze: onSnooze)
+                }
+            } else {
+                Label("يمكن تأكيد التناول عند موعد الجرعة", systemImage: "lock.fill")
+                    .font(.caption)
+                    .foregroundStyle(JorahColor.textSecondary)
             }
 
-            if !companions.isEmpty {
+            if isDue && !companions.isEmpty {
                 ActionButton(
                     title: "تم تناول الكل (\(companions.count + 1))",
                     symbolName: "checkmark.circle.fill",

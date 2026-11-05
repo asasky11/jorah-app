@@ -86,6 +86,7 @@ final class CloudSyncService {
                 ])
             status = .synced(.now)
         } catch {
+            AppHealthService.shared.report(.sync, "فشل رفع النسخة السحابية: \(error.localizedDescription)", context: "cloudSync")
             status = .failed(error.localizedDescription)
         }
         #else

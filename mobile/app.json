@@ -8,7 +8,12 @@
     "userInterfaceStyle": "automatic",
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "com.abdullahalmuwallad.jorah.rn"
+      "bundleIdentifier": "com.abdullahalmuwallad.jorah.rn",
+      "infoPlist": {
+        "ExpoLocalization_forcesRTL": true,
+        "NSSpeechRecognitionUsageDescription": "يحوّل جرعة كلامك إلى نص لإملاء اسم الدواء.",
+        "NSMicrophoneUsageDescription": "يستخدم جرعة الميكروفون لإملاء اسم الدواء بصوتك بدل كتابته."
+      }
     },
     "android": {
       "package": "com.abdullahalmuwallad.jorah",
@@ -39,9 +44,45 @@
         "android.permission.health.READ_STEPS",
         "android.permission.health.READ_MINDFULNESS",
         "android.permission.health.READ_BLOOD_GLUCOSE",
-        "android.permission.health.READ_WEIGHT"
+        "android.permission.health.READ_WEIGHT",
+        "RECORD_AUDIO",
+        "READ_CALENDAR",
+        "WRITE_CALENDAR",
+        "android.permission.ACCESS_BACKGROUND_LOCATION",
+        "android.permission.ACCESS_COARSE_LOCATION",
+        "android.permission.ACCESS_FINE_LOCATION",
+        "android.permission.CAMERA",
+        "android.permission.POST_NOTIFICATIONS",
+        "android.permission.READ_CONTACTS",
+        "android.permission.SCHEDULE_EXACT_ALARM",
+        "android.permission.USE_BIOMETRIC",
+        "android.permission.USE_FINGERPRINT",
+        "android.permission.VIBRATE",
+        "android.permission.health.READ_HEART_RATE",
+        "android.permission.health.READ_RESTING_HEART_RATE",
+        "android.permission.health.READ_HEART_RATE_VARIABILITY",
+        "android.permission.health.READ_OXYGEN_SATURATION",
+        "android.permission.health.READ_RESPIRATORY_RATE",
+        "android.permission.health.READ_BODY_TEMPERATURE",
+        "android.permission.health.READ_BLOOD_PRESSURE",
+        "android.permission.health.READ_SLEEP",
+        "android.permission.health.READ_STEPS",
+        "android.permission.health.READ_MINDFULNESS",
+        "android.permission.health.READ_BLOOD_GLUCOSE",
+        "android.permission.health.READ_WEIGHT",
+        "android.permission.RECORD_AUDIO",
+        "android.permission.READ_CALENDAR",
+        "android.permission.WRITE_CALENDAR",
+        "android.permission.FOREGROUND_SERVICE",
+        "android.permission.FOREGROUND_SERVICE_LOCATION",
+        "android.permission.WRITE_CONTACTS"
       ],
-      "googleServicesFile": "./google-services.json"
+      "googleServicesFile": "./google-services.json",
+      "config": {
+        "googleMaps": {
+          "apiKey": ""
+        }
+      }
     },
     "web": {
       "bundler": "metro",
@@ -49,6 +90,7 @@
     },
     "plugins": [
       "expo-router",
+      "./plugins/withEnglishJvmLocale",
       [
         "expo-localization",
         {
@@ -114,7 +156,20 @@
           }
         }
       ],
-      "@react-native-google-signin/google-signin"
+      "@react-native-google-signin/google-signin",
+      [
+        "expo-speech-recognition",
+        {
+          "microphonePermission": "يستخدم جرعة الميكروفون لإملاء اسم الدواء بصوتك بدل كتابته.",
+          "speechRecognitionPermission": "يحوّل جرعة كلامك إلى نص لإملاء اسم الدواء."
+        }
+      ],
+      [
+        "expo-calendar",
+        {
+          "calendarPermission": "يضيف جرعة مواعيدك الطبية إلى تقويم الجهاز ويحدّثها أو يحذفها عند تغييرها في التطبيق، عند تفعيل ربط التقويم من الإعدادات."
+        }
+      ]
     ],
     "scheme": "jorah",
     "experiments": {
@@ -125,6 +180,13 @@
       "eas": {
         "projectId": "b2bac609-44a5-4d2b-9a52-da5a8a6ea091"
       }
+    },
+    "owner": "abadi1984",
+    "runtimeVersion": {
+      "policy": "appVersion"
+    },
+    "updates": {
+      "url": "https://u.expo.dev/b2bac609-44a5-4d2b-9a52-da5a8a6ea091"
     }
   }
 }

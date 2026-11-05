@@ -512,8 +512,14 @@ private struct HealthStep: View {
                 .padding(.top, 10)
         }
 
+        FormCard(title: "الحساسية", symbolName: "allergens", tint: JorahColor.alert) {
+            IconTextField(symbolName: "text.alignright", placeholder: "حساسية أدوية أو أطعمة، مثل البنسلين (اختياري)", text: $draft.allergies)
+                .focused(isEditingText)
+                .adaptiveTextDirection(for: draft.allergies)
+        }
+
         FormCard(title: "ملاحظات صحية", symbolName: "note.text", tint: JorahColor.warning) {
-            IconTextField(symbolName: "text.alignright", placeholder: "حساسية أدوية، عمليات سابقة… (اختياري)", text: $draft.healthNotes)
+            IconTextField(symbolName: "text.alignright", placeholder: "عمليات سابقة، أمراض أخرى… (اختياري)", text: $draft.healthNotes)
                 .focused(isEditingText)
                 .adaptiveTextDirection(for: draft.healthNotes)
         }

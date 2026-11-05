@@ -8,6 +8,7 @@ struct AlertsView: View {
 
     @State private var openedAppointmentID: ReminderItem.ID?
     @State private var openedMedicationName: String?
+    @Environment(SFDAAlertService.self) private var sfdaAlerts: SFDAAlertService?
 
     var body: some View {
         // يُعاد التصنيف كل دقيقة لأن «فائت» و«مستحق الآن» يعتمدان على الوقت.
@@ -72,6 +73,17 @@ struct AlertsView: View {
                                 ForEach(feed.upcomingAppointments) { item in
                                     UpcomingRow(item: item, showsDate: true) { openedAppointmentID = item.id }
                                 }
+                            }
+                        }
+
+                        if let sfdaAlerts, !sfdaAlerts.alerts.isEmpty {
+                            let prioritized = sfdaAlerts.prioritized(for: model.medications.map(\.name))
+                            let hasMatch = prioritized.contains { !$0.matched.isEmpty }
+                            AlertSection(title: "تحذيرات هيئة الغذاء والدواء", symbolName: "checkmark.shield.fill", tint: hasMatch ? JorahColor.alert : JorahColor.primary, count: sfdaAlerts.alerts.count) {
+                                ForEach(prioritized.prefix(6), id: \.alert.id) { pair in
+                                    SFDAAlertRow(alert: pair.alert, matched: pair.matched)
+                                }
+                                SFDASourceRow(fetchedAt: sfdaAlerts.fetchedAt, lastError: sfdaAlerts.lastError)
                             }
                         }
                     }
@@ -328,6 +340,91 @@ private struct AgentMessageRow: View {
         }
         .padding(12)
         .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+}
+
+/// تحذير رسمي من هيئة الغذاء والدواء، مع وسم الدواء المطابق إن وُجد؛ يفتح الصفحة الرسمية.
+private struct SFDAAlertRow: View {
+    let alert: SFDAAlert
+    let matched: [String]
+
+    @Environment(\.openURL) private var openURL
+
+    private var tint: Color {
+        if !matched.isEmpty { return JorahColor.alert }
+        return alert.section == .drug ? JorahColor.warning : JorahColor.primary
+    }
+
+    var body: some View {
+        Button { openURL(alert.url) } label: {
+            HStack(alignment: .top, spacing: 12) {
+                Image(systemName: alert.section.symbolName)
+                    .font(.headline)
+                    .foregroundStyle(.white)
+                    .frame(width: 40, height: 40)
+                    .background(tint, in: Circle())
+                VStack(alignment: .leading, spacing: 4) {
+                    if !matched.isEmpty {
+                        Text("يخصّ \(matched.joined(separator: "، "))")
+                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(JorahColor.alert)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(JorahColor.alert.opacity(0.14), in: Capsule())
+                    }
+                    Text(alert.title)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(JorahColor.textPrimary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if let summary = alert.summary {
+                        Text(summary)
+                            .font(.caption)
+                            .foregroundStyle(JorahColor.textSecondary)
+                            .lineLimit(3)
+                    }
+                    Text("\(alert.source.title) · \(alert.section.title) · \(alert.date)")
+                        .font(.caption2)
+                        .foregroundStyle(JorahColor.textSecondary.opacity(0.8))
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "arrow.up.forward.app")
+                    .font(.caption)
+                    .foregroundStyle(JorahColor.textSecondary)
+            }
+            .padding(12)
+            .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.pressable)
+    }
+}
+
+/// سطر المرجع الرسمي وآخر تحديث.
+private struct SFDASourceRow: View {
+    let fetchedAt: Date?
+    let lastError: String?
+
+    @Environment(\.openURL) private var openURL
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Button { openURL(SFDAAlertParser.sourceURLs[.warnings]!) } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "link")
+                        .font(.caption)
+                    Text("المرجع الرسمي: الهيئة العامة للغذاء والدواء (sfda.gov.sa)" + (fetchedAt.map { " · حُدّث " + $0.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted).locale(Locale(identifier: "ar"))) } ?? ""))
+                        .font(.caption.weight(.semibold))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .foregroundStyle(JorahColor.tint)
+            }
+            .buttonStyle(.pressable)
+            if let lastError {
+                Text(lastError)
+                    .font(.caption2)
+                    .foregroundStyle(JorahColor.textSecondary)
+            }
+        }
     }
 }
 

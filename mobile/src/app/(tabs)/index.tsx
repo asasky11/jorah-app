@@ -13,7 +13,7 @@ import { NextDoseCard } from '@/components/home/NextDoseCard';
 import { TodayTimeline } from '@/components/home/TodayTimeline';
 import { WeekStrip } from '@/components/home/WeekStrip';
 import { Card, EmptyState, Ionicons, SecondaryButton, T } from '@/components/ui';
-import { useAlzheimerMode } from '@/lib/alzheimerMode';
+import { setCaregiverViewActive, useAlzheimerMode, useCaregiverViewActive } from '@/lib/alzheimerMode';
 import { useActiveCampaign } from '@/lib/campaigns';
 import { isSameDay } from '@/lib/model';
 import { useStore, useToday } from '@/lib/store';
@@ -27,12 +27,13 @@ import { metrics, useColors } from '@/theme';
 export default function Home() {
   const isAlzheimerMode = useAlzheimerMode();
   const { saveProfile } = useStore();
-  const [caregiverView, setCaregiverView] = useState(false);
+  // الحالة مشتركة مع شريط التبويبات حتى يختفي عن شاشة المريض الميسّرة (كما في iOS حيث تحل محل التطبيق كله).
+  const caregiverView = useCaregiverViewActive();
 
   if (isAlzheimerMode && !caregiverView) {
-    return <AlzheimerHome onOpenFullApp={() => setCaregiverView(true)} onDisableMode={() => saveProfile({ isAlzheimerModeEnabled: false })} />;
+    return <AlzheimerHome onOpenFullApp={() => setCaregiverViewActive(true)} onDisableMode={() => saveProfile({ isAlzheimerModeEnabled: false })} />;
   }
-  return <StandardHome showsReturnBanner={isAlzheimerMode} onReturnToPatient={() => setCaregiverView(false)} />;
+  return <StandardHome showsReturnBanner={isAlzheimerMode} onReturnToPatient={() => setCaregiverViewActive(false)} />;
 }
 
 function StandardHome({ showsReturnBanner, onReturnToPatient }: { showsReturnBanner: boolean; onReturnToPatient: () => void }) {

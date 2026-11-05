@@ -259,6 +259,10 @@ service cloud.firestore {
     }
 
     // Optional string field: absent, or a string within length bounds.
+    function isScore(value) {
+      return value is int && value >= 1 && value <= 5;
+    }
+
     function optionalString(data, field, minimum, maximum) {
       return !(field in data) || (data[field] is string && data[field].size() >= minimum && data[field].size() <= maximum);
     }
@@ -275,10 +279,17 @@ service cloud.firestore {
     }
 
     // The signed-in user is the person a partner invite is addressed to.
+    // The email must be verified by the provider: otherwise anyone could sign up with the victim's
+    // address (email/password, unverified) and read the invite code addressed to them.
+    function hasVerifiedEmail() {
+      return 'email' in request.auth.token
+        && request.auth.token.email is string
+        && request.auth.token.get('email_verified', false) == true;
+    }
+
     function isInvitee(contactKey) {
       return isAuthenticated()
-        && 'email' in request.auth.token
-        && request.auth.token.email is string
+        && hasVerifiedEmail()
         && request.auth.token.email.lower() == contactKey;
     }
 
@@ -539,8 +550,7 @@ service cloud.firestore {
     function followerEmailMatches(data) {
       return !('email' in data)
         || (isValidEmail(data.email)
-            && 'email' in request.auth.token
-            && request.auth.token.email is string
+            && hasVerifiedEmail()
             && request.auth.token.email.lower() == data.email);
     }
 
@@ -647,7 +657,12 @@ service cloud.firestore {
       // Only the addressed person (by sign-in email) or the inviting patient can read it.
       allow get: if isInvitee(contactKey) || (isAuthenticated() && resource.data.patientUID == request.auth.uid);
       allow list: if false;
-      allow create, update: if isAuthenticated() && isValidPartnerInvite(request.resource.data, contactKey);
+      allow create: if isAuthenticated() && isValidPartnerInvite(request.resource.data, contactKey);
+      // Only the patient who issued the invite may replace it; otherwise anyone could point a pending
+      // invite at their own account while keeping the real patient's name.
+      allow update: if isAuthenticated()
+        && resource.data.patientUID == request.auth.uid
+        && isValidPartnerInvite(request.resource.data, contactKey);
       allow delete: if isInvitee(contactKey) || (isAuthenticated() && resource.data.patientUID == request.auth.uid);
     }
 
@@ -713,9 +728,13 @@ service cloud.firestore {
       // Family activity feed: patient and linked caregivers write their own events and read all of them.
       match /careFeed/{eventID} {
         allow read: if isOwner(uid) || isFollower(uid);
-        allow create: if (isOwner(uid) || isFollower(uid)) && isValidCareFeedEvent(request.resource.data);
+        // Dose confirmations, help requests and agent alerts come only from the patient's own device;
+        // a follower posting them could make other caregivers believe a dose was taken.
+        allow create: if isValidCareFeedEvent(request.resource.data)
+          && (isOwner(uid)
+              || (isFollower(uid) && !(request.resource.data.kind in ['doseTaken', 'helpRequest', 'agentAlert'])));
         allow update: if false;
-        allow delete: if isOwner(uid) || (isAuthenticated() && resource.data.authorUID == request.auth.uid);
+        allow delete: if isOwner(uid) || (isFollower(uid) && resource.data.authorUID == request.auth.uid);
       }
 
       // Linked caregivers: self-registration only with a valid invite from this patient.
@@ -724,11 +743,14 @@ service cloud.firestore {
       // (see isValidPatientNotificationsUpdate) without touching the caregiver's identity fields.
       match /followers/{followerUID} {
         allow read: if isOwner(uid) || (isAuthenticated() && request.auth.uid == followerUID);
+        // The invite must be redeemed in this same batch (`get` sees the pre-write state): a follower the
+        // patient removed cannot come back with the already-redeemed, still-unexpired code.
         allow create: if (isAuthenticated()
             && request.auth.uid == followerUID
             && followerUID != uid
             && hasOnlyAllowedFields(['code', 'name', 'joinedAt', 'email', 'role'])
-            && isValidFollower(request.resource.data, uid))
+            && isValidFollower(request.resource.data, uid)
+            && !('redeemedBy' in get(/databases/$(database)/documents/invites/$(request.resource.data.code)).data))
           || isValidOwnerCreatedFollower(request.resource.data, uid, followerUID);
 
         allow update: if (isAuthenticated()
@@ -750,6 +772,75 @@ service cloud.firestore {
           && isValidCompanion(request.resource.data);
         allow delete: if isOwner(uid) || (isAuthenticated() && request.auth.uid == followerUID);
       }
+    }
+
+    // Error reports from the app-health agent (developer-only read via console/Admin SDK).
+    // Document id is `<uid>-<issueId>`; technical fields only, never health content.
+    match /errorReports/{reportID} {
+      allow read: if false;
+      allow create, update: if isAuthenticated()
+        && reportID.matches('^' + request.auth.uid + '-.*')
+        && request.resource.data.uid == request.auth.uid
+        && hasRequiredFields(['uid', 'platform', 'kind', 'severity', 'message', 'count', 'updatedAt'])
+        && hasOnlyAllowedFields(['uid', 'platform', 'osVersion', 'appVersion', 'build', 'kind', 'severity', 'status', 'message', 'stack', 'route', 'context', 'suggestedFix', 'userNote', 'count', 'firstAt', 'lastAt', 'updatedAt'])
+        && request.resource.data.kind in ['crash', 'jsError', 'promise', 'network', 'permission', 'sync', 'data', 'performance', 'console']
+        && request.resource.data.severity in ['critical', 'high', 'medium', 'low']
+        && request.resource.data.message is string && request.resource.data.message.size() <= 500
+        && request.resource.data.count is int && request.resource.data.count >= 1 && request.resource.data.count <= 100000
+        && request.resource.data.updatedAt is timestamp
+        && optionalString(request.resource.data, 'stack', 0, 2000)
+        && optionalString(request.resource.data, 'route', 0, 120)
+        && optionalString(request.resource.data, 'context', 0, 120)
+        && optionalString(request.resource.data, 'suggestedFix', 0, 300)
+        && optionalString(request.resource.data, 'userNote', 0, 500)
+        && optionalString(request.resource.data, 'platform', 1, 20)
+        && optionalString(request.resource.data, 'osVersion', 0, 40)
+        && optionalString(request.resource.data, 'appVersion', 0, 40)
+        && optionalString(request.resource.data, 'build', 0, 40)
+        && optionalString(request.resource.data, 'status', 0, 20)
+        && optionalString(request.resource.data, 'firstAt', 0, 40)
+        && optionalString(request.resource.data, 'lastAt', 0, 40);
+      allow delete: if false;
+    }
+
+    // User opinion survey from Settings (overall rating, ease of use, useful features, recommendation, comment).
+    // Document id is `<uid>-<id>`; write-once by the author, read only through the Admin SDK (Laravel dashboard).
+    // إحصائيات الاستخدام (جلسات وثوانٍ لكل يوم): يكتبها صاحبها فقط وتقرؤها لوحة التحكم عبر Admin SDK.
+    match /usageStats/{uid} {
+      allow read, list: if false;
+      allow create, update: if isOwner(uid)
+        && request.resource.data.uid == uid
+        && hasRequiredFields(['uid', 'platform', 'lastActiveAt', 'days'])
+        && hasOnlyAllowedFields(['uid', 'platform', 'appVersion', 'build', 'osVersion', 'lastActiveAt', 'days'])
+        && request.resource.data.platform in ['ios', 'android', 'web']
+        && request.resource.data.lastActiveAt == request.time
+        && request.resource.data.days is map
+        && request.resource.data.days.size() <= 120
+        && optionalString(request.resource.data, 'appVersion', 0, 40)
+        && optionalString(request.resource.data, 'build', 0, 40)
+        && optionalString(request.resource.data, 'osVersion', 0, 40);
+      allow delete: if false;
+    }
+
+    match /surveyResponses/{responseID} {
+      allow read, list: if false;
+      allow create: if isAuthenticated()
+        && responseID.matches('^' + request.auth.uid + '-.*')
+        && request.resource.data.uid == request.auth.uid
+        && hasRequiredFields(['uid', 'platform', 'rating', 'smoothness', 'design', 'access', 'createdAt'])
+        && hasOnlyAllowedFields(['uid', 'platform', 'appVersion', 'build', 'osVersion', 'rating', 'smoothness', 'design', 'access', 'suggestions', 'trigger', 'createdAt'])
+        && request.resource.data.platform in ['ios', 'android', 'web']
+        && isScore(request.resource.data.rating)
+        && isScore(request.resource.data.smoothness)
+        && isScore(request.resource.data.design)
+        && isScore(request.resource.data.access)
+        && (!('trigger' in request.resource.data) || request.resource.data.trigger in ['auto', 'manual'])
+        && request.resource.data.createdAt == request.time
+        && optionalString(request.resource.data, 'suggestions', 0, 1000)
+        && optionalString(request.resource.data, 'appVersion', 0, 40)
+        && optionalString(request.resource.data, 'build', 0, 40)
+        && optionalString(request.resource.data, 'osVersion', 0, 40);
+      allow update, delete: if false;
     }
 
     // Everything else is denied.

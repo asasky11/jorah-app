@@ -1,5 +1,7 @@
 import * as Crypto from 'expo-crypto';
 
+import type { DosageForm } from './dosageForm';
+
 /**
  * نماذج البيانات بنفس صيغة JSON التي يكتبها تطبيق iOS في `users/{uid}/data/snapshot`.
  *
@@ -55,6 +57,12 @@ export interface MedicationInfo {
   remainingCount: number;
   lowStockThreshold: number;
   isCritical: boolean;
+  /** الشكل الصيدلاني (حبوب افتراضياً للبيانات القديمة). */
+  dosageForm?: DosageForm;
+  /** مقدار الجرعة الواحدة بوحدة الشكل الصيدلاني. */
+  doseAmount?: number;
+  /** عدّاد أنصاف الوحدات المستهلكة قبل خصم وحدة كاملة. */
+  consumedHalves?: number;
   [key: string]: unknown;
 }
 
@@ -104,6 +112,7 @@ export interface MedicalProfile {
   ageGroup: AgeGroup;
   conditions: ChronicCondition[];
   healthNotes?: string;
+  allergies?: string;
   isAlzheimerModeEnabled?: boolean;
   caregiverPhone?: string;
   prefersLightInterface?: boolean;
@@ -241,6 +250,8 @@ export interface AppSettings {
   refillReminders: boolean;
   timeSensitiveAlerts: boolean;
   tone: NotificationTone;
+  /** درجة صوت القراءة المنطوقة داخل التطبيق، من ٠٫١ إلى ١ (يطابق AppSettings.soundVolume). */
+  soundVolume: number;
   appleCalendarSync: boolean;
   googleCalendarSync: boolean;
   autoSync: boolean;
@@ -255,6 +266,10 @@ export interface AppSettings {
   shareHealthWithCaregivers: boolean;
   waterReminders: boolean;
   waterIntervalHours: number;
+  /** إشعارات تحذيرات هيئة الغذاء والدواء (المطابقة لأدوية المريض فوراً، والعامة مجمّعة). */
+  sfdaAlerts: boolean;
+  /** تنبيه الحر قبل جرعات الأدوية المتأثرة به (الجرعة التكيفية). */
+  heatAlerts: boolean;
   [key: string]: unknown;
 }
 
@@ -265,6 +280,7 @@ export const defaultSettings = (): AppSettings => ({
   refillReminders: true,
   timeSensitiveAlerts: true,
   tone: 'gentleBell',
+  soundVolume: 1,
   appleCalendarSync: false,
   googleCalendarSync: false,
   autoSync: true,
@@ -279,6 +295,8 @@ export const defaultSettings = (): AppSettings => ({
   shareHealthWithCaregivers: false,
   waterReminders: false,
   waterIntervalHours: 2,
+  sfdaAlerts: true,
+  heatAlerts: true,
 });
 
 export const appearanceTitles: Record<AppAppearance, string> = { system: 'تلقائي', dark: 'داكن', light: 'فاتح' };
@@ -516,9 +534,18 @@ function repeatSummary(doses: ReminderItem[]): string {
 }
 
 export function medicationOverviews(snapshot: Pick<Snapshot, 'items' | 'medications'>, now = new Date()): MedicationOverview[] {
+  // تجميع الجرعات حسب اسم الدواء مرة واحدة بدل فلترة وفرز كل العناصر لكل دواء على حدة.
+  const dosesByName = new Map<string, ReminderItem[]>();
+  for (const item of snapshot.items) {
+    if (item.type !== 'medication') continue;
+    const group = dosesByName.get(item.title);
+    if (group) group.push(item);
+    else dosesByName.set(item.title, [item]);
+  }
+  for (const group of dosesByName.values()) group.sort((x, y) => new Date(x.time).getTime() - new Date(y.time).getTime());
   return snapshot.medications
     .map((info) => {
-      const doses = dosesOf(snapshot.items, info.name);
+      const doses = dosesByName.get(info.name) ?? [];
       const graceEdge = now.getTime() - OVERDUE_GRACE_MS;
       const next =
         doses.find((d) => d.status === 'pending' && new Date(d.time).getTime() >= graceEdge) ?? doses.find((d) => d.status === 'pending');
@@ -572,6 +599,9 @@ export function adherenceHistory(items: ReminderItem[], name: string, days = 7, 
 
 // MARK: - التنبيهات (HomeModel.alertFeed)
 
+/** الجرعة الدوائية لا يُتخذ عليها إجراء (تناول، تأجيل، تخطٍّ) قبل موعدها المجدول؛ قبله تُعرض للتذكير فقط (HomeModel.canAct). */
+export const canActOnDose = (item: ReminderItem, nowMs: number = Date.now()) => item.type !== 'medication' || new Date(item.time).getTime() <= nowMs;
+
 export interface AlertFeed {
   overdue: ReminderItem[];
   dueNow: ReminderItem[];
@@ -589,7 +619,7 @@ export function alertFeed(snapshot: Pick<Snapshot, 'items' | 'medications'>, now
     if (!isSameDay(time, now)) continue;
     if (item.type === 'medication' && item.status === 'pending') {
       if (time.getTime() + OVERDUE_GRACE_MS < nowMs) feed.overdue.push(item);
-      else if (time.getTime() <= nowMs + OVERDUE_GRACE_MS) feed.dueNow.push(item);
+      else if (time.getTime() <= nowMs) feed.dueNow.push(item);
       else feed.laterToday.push(item);
     } else if (item.type === 'appointment' && time.getTime() > nowMs) {
       feed.laterToday.push(item);

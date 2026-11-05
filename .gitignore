@@ -12,3 +12,7 @@ client_*.apps.googleusercontent.com*.plist
 
 # Firebase CLI deploy cache
 .firebase/
+
+# Firebase client config carries API keys: keep local only (restrict the key in Google Cloud too)
+jor'ah App/GoogleService-Info.plist
+android-kotlin/app/google-services.json

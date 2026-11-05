@@ -1,3 +1,4 @@
+import { dosageFormOf, dosageFormSpecs } from './dosageForm';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Constants, { ExecutionEnvironment } from 'expo-constants';
 import * as Notifications from 'expo-notifications';
@@ -18,6 +19,8 @@ import {
   type ZoneEvent,
 } from './model';
 import { useStore } from './store';
+import { logAgent } from './agentSupervisor';
+import { routeNotification } from './notificationAgent';
 
 /**
  * مساعد الرعاية الذكي (InsightsAgent.swift): يحلّل البيانات على الجهاز فقط ويستخرج أنماطاً ونصائح،
@@ -245,7 +248,7 @@ function stockInsights(medications: MedicationInfo[]): BehaviorInsight[] {
       icon: 'cube',
       severity: out ? 'urgent' : 'attention',
       title: out ? `نفدت علبة ${info.name}` : `علبة ${info.name} تقارب النفاد`,
-      detail: `المتبقي ${info.remainingCount} من ${info.packageSize} حبة.`,
+      detail: `المتبقي ${info.remainingCount} من ${info.packageSize} ${dosageFormSpecs[dosageFormOf(info)].packageUnit}.`,
       suggestion: 'اطلب العلبة قبل النفاد بيومين على الأقل؛ انقطاع الدواء يربك روتين المريض أكثر من أي شيء.',
       action: { kind: 'refill', name: info.name },
       actionTitle: 'تأكيد إعادة التعبئة',
@@ -511,16 +514,19 @@ async function ensureAssistantChannel(): Promise<boolean> {
 /** إشعار فوري من المساعد (NotificationService.post في iOS). */
 export async function postAssistantNotification(id: string, title: string, body: string): Promise<void> {
   if (!(await ensureAssistantChannel())) return;
-  try {
-    await Notifications.scheduleNotificationAsync({
-      identifier: id,
-      content: { title, body, sound: true, data: { assistant: true } },
-      // null = فوري؛ على أندرويد يُستخدم قناة التطبيق الافتراضية.
-      trigger: null,
-    });
-  } catch (error) {
-    console.warn('تعذر إرسال إشعار المساعد:', error);
-  }
+  // رسائل المساعد غير عاجلة: منسق الإشعارات يرسلها الآن أو يجمعها في الملخص حسب حالة المستخدم.
+  await routeNotification({ id, title, body, kind: 'assistant' }, async () => {
+    try {
+      await Notifications.scheduleNotificationAsync({
+        identifier: id,
+        content: { title, body, sound: true, data: { assistant: true } },
+        // null = فوري؛ على أندرويد يُستخدم قناة التطبيق الافتراضية.
+        trigger: null,
+      });
+    } catch (error) {
+      console.warn('تعذر إرسال إشعار المساعد:', error);
+    }
+  });
 }
 
 async function scheduleDailyStatus(body: string): Promise<void> {
@@ -607,6 +613,7 @@ export function useInsights(): InsightsValue {
       if (fresh.length) {
         for (const insight of fresh) {
           await postAssistantNotification(`assistant.${insight.id}`, insight.title, `${insight.detail} ${insight.suggestion}`);
+          logAgent('insights', 'رصد نمط', 'info', insight.title);
         }
         updateState(owner, (s) => {
           let next = s;
@@ -626,6 +633,7 @@ export function useInsights(): InsightsValue {
   const dismiss = useCallback(
     (insight: BehaviorInsight) => {
       if (!owner) return;
+      logAgent('insights', 'تجاهل توصية', 'overridden', insight.title);
       updateState(owner, (s) => ({ ...s, dismissed: { ...s.dismissed, [insight.id]: new Date().toISOString() } }));
     },
     [owner]
@@ -652,6 +660,7 @@ export function useInsights(): InsightsValue {
           break;
       }
       const changeTitle = insight.actionTitle ?? 'تم تطبيق تعديل';
+      logAgent('insights', 'تطبيق توصية', 'accepted', insight.title);
       // يُبلَّغ المستخدم بكل تغيير يجريه المساعد على جدوله.
       postAssistantNotification(`assistant.change.${insight.id}`, 'تم تعديل الجدول', `${changeTitle} بناءً على: ${insight.title}`);
       const now = new Date();

@@ -28,10 +28,14 @@ const LAST_OWNER_KEY = 'jorah.safeZone.lastOwner';
 const eventsKey = (owner: string) => `jorah.safeZoneEvents.${owner}`;
 const outsideKey = (owner: string) => `jorah.safeZoneOutside.${owner}`;
 
-/** الموقع غير متاح على الويب؛ والمراقبة الخلفية غير متاحة في Expo Go على أندرويد. */
-const locationUnavailable = Platform.OS === 'web';
+/**
+ * الموقع في المقدمة متاح على كل المنصات (على الويب عبر geolocation في المتصفح)؛
+ * المراقبة الخلفية والسياج الجغرافي غير متاحين على الويب ولا في Expo Go على أندرويد.
+ */
+const locationUnavailable = false;
+const geofencingUnavailable = Platform.OS === 'web';
 const backgroundUnavailable =
-  locationUnavailable || (Platform.OS === 'android' && Constants.executionEnvironment === ExecutionEnvironment.StoreClient);
+  geofencingUnavailable || (Platform.OS === 'android' && Constants.executionEnvironment === ExecutionEnvironment.StoreClient);
 
 export type LocationAuthorization = 'notDetermined' | 'denied' | 'whenInUse' | 'always';
 
@@ -535,7 +539,7 @@ export async function handleGeofenceEvent(eventType: Location.LocationGeofencing
   updateOutside(eventType === Location.LocationGeofencingEventType.Exit, point);
 }
 
-if (!locationUnavailable) {
+if (!geofencingUnavailable) {
   try {
     TaskManager.defineTask<GeofenceTaskData>(GEOFENCE_TASK, async ({ data, error }) => {
       if (error || !data) return;

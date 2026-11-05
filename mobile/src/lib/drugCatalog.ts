@@ -1,6 +1,8 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { Platform } from 'react-native';
 
 import type { IntakeInstruction, MedicalProfile } from './model';
+import { RONZAC_SOURCE_TITLE, RONZAC_SOURCE_URL, ronzacEntries, ronzacLookup } from './ronzacCatalog';
 
 /**
  * كتالوج الأدوية المحلي (Models/DrugCatalog.swift) وخدمة التعرف الذكي (Services/DrugLookupService.swift):
@@ -150,6 +152,14 @@ export interface DrugEntry {
   caregiverNote: string;
   /** بطاقة أضافها المستخدم بعد التعرف الذكي (لا من الكتالوج المدمج). */
   isLearned?: boolean;
+  /** المصدر الرسمي الذي أُخذ منه التعريف (مثل هيئة الغذاء والدواء أو RxNorm). */
+  source?: string;
+  /** رابط المصدر للتحقق. */
+  sourceURL?: string;
+  /** تاريخ التحقق ISO. */
+  verifiedAt?: string;
+  /** هل الفئة الدوائية من مصدر رسمي (الكتالوج أو ATC)؟ وإلا فهي غير محددة ولا تُستخدم في التعارضات. */
+  isClassVerified?: boolean;
 }
 
 export interface NormalizedDrug {
@@ -342,7 +352,7 @@ function matchScore(inputKey: string, tokens: string[], brandKey: string): numbe
   }
 
   if (brandIsPhrase) {
-    const foldedBrand = phoneticFold(brandKey);
+    const foldedBrand = cachedFoldedBrandKey(brandKey);
     const foldedInput = phoneticFold(inputKey);
     if (foldedInput === foldedBrand) return 90;
     if ([...foldedInput].length >= 4 && foldedBrand.startsWith(foldedInput)) return 75;
@@ -350,7 +360,7 @@ function matchScore(inputKey: string, tokens: string[], brandKey: string): numbe
   }
 
   let best = 0;
-  const foldedBrand = phoneticFold(brandKey);
+  const foldedBrand = cachedFoldedBrandKey(brandKey);
   for (const token of tokens) {
     const tokenLength = [...token].length;
     if (tokenLength >= 3 && brandKey.startsWith(token)) best = Math.max(best, 80);
@@ -438,7 +448,30 @@ export function forget(latinIngredient: string): void {
 
 // MARK: - المطابقة
 
-export const allEntries = (): DrugEntry[] => [...entries, ...learnedEntries];
+/** الكتالوج المدمج (الأدوية المسجلة ثم مكملات رونزاك من موقعها الرسمي) مع ما تعلّمه التطبيق من المستخدم. */
+export const allEntries = (): DrugEntry[] => [...entries, ...ronzacEntries, ...learnedEntries];
+
+/** مفاتيح الأسماء التجارية ثابتة، فتُحسب مرة واحدة بدل إعادة حسابها لكل دواء مع كل حرف يُكتب. */
+const brandKeyCache = new Map<string, string>();
+const foldedBrandKeyCache = new Map<string, string>();
+
+function cachedBrandKey(brand: string): string {
+  let key = brandKeyCache.get(brand);
+  if (key === undefined) {
+    key = normalizedKey(brand);
+    brandKeyCache.set(brand, key);
+  }
+  return key;
+}
+
+function cachedFoldedBrandKey(brandKey: string): string {
+  let folded = foldedBrandKeyCache.get(brandKey);
+  if (folded === undefined) {
+    folded = phoneticFold(brandKey);
+    foldedBrandKeyCache.set(brandKey, folded);
+  }
+  return folded;
+}
 
 /** المرشّحون الأقرب للنص المكتوب مرتبين بالثقة. */
 export function matches(name: string, limit = 4): DrugMatch[] {
@@ -450,7 +483,7 @@ export function matches(name: string, limit = 4): DrugMatch[] {
   for (const candidate of allEntries()) {
     let best: { brand: string; score: number; length: number } | null = null;
     for (const brand of candidate.brands) {
-      const brandKey = normalizedKey(brand);
+      const brandKey = cachedBrandKey(brand);
       if (!brandKey) continue;
       const score = matchScore(inputKey, tokens, brandKey);
       const length = [...brandKey].length;
@@ -605,9 +638,19 @@ export function suggestedInstruction(cls: DrugClass): IntakeInstruction {
 
 // MARK: - التعرف الذكي (DrugLookupService)
 
-export type LookupSource = 'rxNorm';
+export type LookupSource = 'sfda' | 'ronzac' | 'rxNorm';
 
-export const lookupSourceTitles: Record<LookupSource, string> = { rxNorm: 'قاعدة RxNorm الدوائية' };
+export const lookupSourceTitles: Record<LookupSource, string> = {
+  sfda: 'قائمة الأدوية البشرية لهيئة الغذاء والدواء',
+  ronzac: RONZAC_SOURCE_TITLE,
+  rxNorm: 'قاعدة RxNorm الدوائية',
+};
+
+export const lookupSourceURLs: Record<LookupSource, string> = {
+  sfda: 'https://www.sfda.gov.sa/ar/drugs-list',
+  ronzac: RONZAC_SOURCE_URL,
+  rxNorm: 'https://rxnav.nlm.nih.gov/',
+};
 
 export interface DrugLookupResult {
   brandName: string;
@@ -618,6 +661,17 @@ export interface DrugLookupResult {
   source: LookupSource;
   patientTip: string | null;
   caregiverNote: string | null;
+  /** رابط صفحة المصدر التي أُخذت منها البيانات. */
+  sourceURL?: string;
+  /** الاسم التجاري العربي كما سجّلته الهيئة. */
+  arabicBrand?: string;
+  /** التركيز والشكل الصيدلاني كما سجّلتهما الهيئة. */
+  strength?: string;
+  dosageForm?: string;
+  /** هل الفئة الدوائية موثّقة (من الكتالوج أو من رمز ATC رسمي)؟ */
+  isClassVerified: boolean;
+  /** البطاقة الموثّقة في الكتالوج لهذه المادة إن وُجدت؛ تُستعار منها الفئة والنصائح السريرية. */
+  catalogEntry?: DrugEntry;
 }
 
 export class LookupError extends Error {
@@ -633,40 +687,218 @@ export const hasLatinLetters = (text: string) => /[a-zA-Z]/.test(text);
 
 /** بطاقة كتالوج جاهزة للحفظ من نتيجة التعرف، بتوقيت وتعليمات مشتقة من الفئة. */
 export function makeEntry(result: DrugLookupResult): DrugEntry {
-  const instruction = suggestedInstruction(result.drugClass);
   const brands: string[] = [];
-  for (const brand of [result.brandName, result.latinIngredient, result.arabicIngredient]) {
+  for (const brand of [result.brandName, result.arabicBrand, result.latinIngredient, result.arabicIngredient]) {
     if (!brand) continue;
     const key = normalizedKey(brand);
     if (!brands.some((b) => normalizedKey(b) === key)) brands.push(brand);
   }
+  const registered = result.source === 'sfda'
+    ? `مسجل لدى هيئة الغذاء والدواء${result.arabicBrand ? ` باسم «${result.arabicBrand}»` : ''}${result.strength ? `، التركيز ${result.strength}` : ''}${result.dosageForm ? `، ${result.dosageForm}` : ''}.`
+    : '';
+  // المادة موجودة في الكتالوج الموثّق: تُستعار بطاقتها كاملة (الفئة والتوقيت والنصائح السريرية) ويُضاف الاسم الجديد فقط.
+  if (result.catalogEntry) {
+    const base = result.catalogEntry;
+    return {
+      ...base,
+      brands,
+      caregiverNote: registered ? `${base.caregiverNote} ${registered}` : base.caregiverNote,
+      isLearned: true,
+      source: lookupSourceTitles[result.source],
+      sourceURL: result.sourceURL ?? lookupSourceURLs[result.source],
+      verifiedAt: new Date().toISOString(),
+      isClassVerified: true,
+    };
+  }
+  const instruction = suggestedInstruction(result.drugClass);
+  // لا تأليف: الفئة إما موثّقة برمز ATC رسمي أو تُعلن صراحة أنها غير محددة، والنصيحة عامة مشتقة من طريقة التناول فقط.
+  const classText = result.isClassVerified
+    ? `الفئة ${drugClassTitles[result.drugClass]} وفق تصنيف ATC في ${lookupSourceTitles.rxNorm}.`
+    : 'الفئة الدوائية غير محددة بعد (لم تتوفر في المصادر الرسمية)، فلا تُحسب التعارضات لهذا الدواء؛ راجع الصيدلي.';
   return {
     ingredient: result.arabicIngredient,
     latinIngredient: result.latinIngredient,
     brands,
-    drugClass: result.drugClass,
-    timing: suggestedTiming(result.drugClass),
-    defaultInstruction: instruction,
-    patientTip: result.patientTip ?? patientTip('', instruction),
-    caregiverNote: result.caregiverNote ?? `تعرُّف آلي عبر ${lookupSourceTitles[result.source]}: الفئة ${drugClassTitles[result.drugClass]}. تحقق من الصيدلي عند أول صرف.`,
+    drugClass: result.isClassVerified ? result.drugClass : 'otherMedication',
+    timing: result.isClassVerified ? suggestedTiming(result.drugClass) : 'anyTime',
+    defaultInstruction: result.isClassVerified ? instruction : 'none',
+    patientTip: result.patientTip ?? patientTip('', result.isClassVerified ? instruction : 'none'),
+    caregiverNote: result.caregiverNote ?? [`تعريف من ${lookupSourceTitles[result.source]}.`, registered, classText, 'تحقق من الصيدلي عند أول صرف.'].filter(Boolean).join(' '),
     isLearned: true,
+    source: lookupSourceTitles[result.source],
+    sourceURL: result.sourceURL ?? lookupSourceURLs[result.source],
+    verifiedAt: new Date().toISOString(),
+    isClassVerified: result.isClassVerified,
   };
 }
 
-/** يتعرف على الاسم (RxNorm للأسماء الإنجليزية) أو يرمي LookupError. */
+/** يحفظ نتيجة تعرف موثّقة في الكتالوج المتعلَّم ويعيد البطاقة. */
+export function learnFromLookup(result: DrugLookupResult): DrugEntry {
+  const entry = makeEntry(result);
+  learn(entry);
+  return entry;
+}
+
+/**
+ * يتعرف على الاسم من المصادر الرسمية بالترتيب: قائمة الأدوية البشرية لهيئة الغذاء والدواء (الاسم التجاري المسجل
+ * في السعودية ← الاسم العلمي)، ثم الموقع الرسمي لرونزاك للمكملات الغذائية (يفهم العربية والإنجليزية)، ثم RxNorm
+ * (المادة الفعالة وتصنيف ATC). لا يؤلّف شيئاً: ما لا يُعثر عليه يُرمى notFound.
+ * قائمة الهيئة وRxNorm تبحثان بالاسم اللاتيني كما هو مطبوع على العبوة؛ موقع رونزاك يقبل الاسم العربي أيضاً.
+ */
 export async function lookupDrug(rawName: string, signal?: AbortSignal): Promise<DrugLookupResult> {
   const brand = brandName(rawName);
   if ([...brand].length < 2) throw new LookupError('notFound');
-  if (!hasLatinLetters(brand)) throw new LookupError('notFound');
+  const latin = hasLatinLetters(brand);
+  let offline = false;
+  if (latin) {
+    try {
+      const official = await sfdaLookup(brand, signal);
+      if (official) return official;
+    } catch (error) {
+      if ((error as Error)?.name === 'AbortError') throw error;
+      offline = true;
+    }
+  }
+  try {
+    const supplement = await ronzacLookup(brand, signal);
+    if (supplement) return supplement;
+  } catch (error) {
+    if ((error as Error)?.name === 'AbortError') throw error;
+    offline = true;
+  }
+  if (!latin) throw new LookupError(offline ? 'offline' : 'notFound');
   try {
     const result = await rxNormLookup(brand, signal);
     if (result) return result;
   } catch (error) {
-    if (error instanceof LookupError) throw error;
+    if (error instanceof LookupError && error.code === 'notFound') throw error;
     if ((error as Error)?.name === 'AbortError') throw error;
-    throw new LookupError('offline');
+    offline = true;
   }
-  throw new LookupError('notFound');
+  throw new LookupError(offline ? 'offline' : 'notFound');
+}
+
+// MARK: - قائمة الأدوية البشرية لهيئة الغذاء والدواء (المرجع الرسمي السعودي)
+
+const SFDA_LIST_URL = 'https://www.sfda.gov.sa/ar/drugs-list';
+
+/** أملاح وصيغ تُحذف من الاسم العلمي للوصول إلى المادة الفعالة (AMLODIPINE BESILATE ← amlodipine). */
+const SALT_WORDS = new Set([
+  'hydrochloride', 'hcl', 'besilate', 'besylate', 'mesilate', 'mesylate', 'maleate', 'succinate', 'tartrate', 'fumarate', 'citrate', 'sulfate', 'sulphate',
+  'acetate', 'phosphate', 'sodium', 'potassium', 'calcium', 'magnesium', 'trihydrate', 'monohydrate', 'dihydrate', 'sesquihydrate', 'anhydrous', 'hemihydrate',
+  'bromide', 'hydrobromide', 'tosylate', 'medoxomil', 'cilexetil', 'arginine', 'axetil', 'pivoxil', 'etexilate', 'benzoate', 'lactate', 'oxalate', 'dipropionate',
+  'propionate', 'valerate', 'furoate', 'micronized', 'base', 'free', 'as', 'bp', 'usp', 'ph', 'eur',
+]);
+
+export interface SFDARegistration {
+  scientificName: string;
+  tradeName: string;
+  strength: string;
+  dosageForm: string;
+  detailURL: string | null;
+}
+
+/** يحوّل الاسم العلمي للهيئة إلى مادة فعالة بصيغة الكتالوج اللاتينية؛ التركيبات تُفصل بـ «/». */
+export function latinIngredientFromScientific(scientific: string): string {
+  const known = new Set(allEntries().map((e) => e.latinIngredient));
+  const parts = scientific
+    .toLowerCase()
+    .split(/[,+]|\s+and\s+/)
+    .map((part) => {
+      const full = part.replace(/[()]/g, ' ').replace(/\s+/g, ' ').trim();
+      // «potassium chloride» و«sodium bicarbonate» مواد بحد ذاتها في الكتالوج، فلا تُحذف أملاحها.
+      if (known.has(full)) return full;
+      const words = full.split(' ').filter(Boolean);
+      const kept = words.filter((w) => !SALT_WORDS.has(w));
+      return (kept.length ? kept : words).join(' ').trim();
+    })
+    .filter(Boolean);
+  return parts.join('/');
+}
+
+/** يقرأ صفوف جدول القائمة الرسمية (الاسم العلمي، الاسم التجاري، التركيز، الشكل الصيدلاني، التفاصيل). */
+export function parseSFDAList(html: string): SFDARegistration[] {
+  const decode = (text: string) =>
+    text.replace(/<[^>]+>/g, ' ').replace(/&quot;/g, '"').replace(/&amp;/g, '&').replace(/&#039;/g, "'").replace(/&nbsp;|\u00a0/g, ' ').replace(/\s+/g, ' ').trim();
+  const rows: SFDARegistration[] = [];
+  for (const row of html.matchAll(/<tr[^>]*>([\s\S]*?)<\/tr>/g)) {
+    const cells = [...row[1].matchAll(/<td[^>]*>([\s\S]*?)<\/td>/g)].map((c) => c[1]);
+    if (cells.length < 4) continue;
+    const scientificName = decode(cells[0]);
+    const tradeName = decode(cells[1]);
+    if (!scientificName || !tradeName) continue;
+    const href = cells[5] ? /href="([^"]+)"/.exec(cells[5])?.[1] : undefined;
+    rows.push({
+      scientificName,
+      tradeName,
+      strength: decode(cells[2]),
+      dosageForm: decode(cells[3]),
+      detailURL: href ? `https://www.sfda.gov.sa${href.replace(/&amp;/g, '&')}` : null,
+    });
+  }
+  return rows;
+}
+
+/** يختار التسجيلة الأقرب للاسم المكتوب: أول صف اسمه التجاري يحوي الاسم، وإلا أول صف. */
+function pickRegistration(brand: string, rows: SFDARegistration[]): SFDARegistration | null {
+  if (!rows.length) return null;
+  const key = normalizedKey(brand);
+  return rows.find((r) => normalizedKey(r.tradeName).includes(key)) ?? rows[0];
+}
+
+async function sfdaLookup(brand: string, signal?: AbortSignal): Promise<DrugLookupResult | null> {
+  if (Platform.OS === 'web') return null; // المتصفح يمنع جلب موقع خارجي (CORS).
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 12000);
+  const onAbort = () => controller.abort();
+  signal?.addEventListener('abort', onAbort);
+  let html: string;
+  try {
+    const response = await fetch(`${SFDA_LIST_URL}?TradeName=${encodeURIComponent(brand)}`, { headers: { 'Accept-Language': 'ar', Accept: 'text/html' }, signal: controller.signal });
+    if (!response.ok) throw new LookupError('offline');
+    html = await response.text();
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', onAbort);
+  }
+  const registration = pickRegistration(brand, parseSFDAList(html));
+  if (!registration) return null;
+  const latin = latinIngredientFromScientific(registration.scientificName);
+  if (!latin) return null;
+  const sourceURL = `${SFDA_LIST_URL}?TradeName=${encodeURIComponent(brand)}`;
+  const base = { brandName: brand, sourceURL, arabicBrand: registration.tradeName, strength: registration.strength, dosageForm: registration.dosageForm, source: 'sfda' as const };
+  // المادة في الكتالوج الموثّق: الفئة والنصائح من بطاقته، والاسم التجاري الجديد من الهيئة.
+  const catalogEntry = allEntries().find((e) => !e.isLearned && (e.latinIngredient === latin || e.latinIngredient === latin.replace(/\//g, '-')));
+  if (catalogEntry) {
+    return { ...base, latinIngredient: catalogEntry.latinIngredient, arabicIngredient: catalogEntry.ingredient, drugClass: catalogEntry.drugClass, confidence: 95, patientTip: null, caregiverNote: null, isClassVerified: true, catalogEntry };
+  }
+  // المادة غير معروفة في الكتالوج: الفئة من تصنيف ATC الرسمي عبر RxNorm إن توفرت، وإلا تُعلن غير محددة.
+  let drugClass: DrugClass = 'otherMedication';
+  let isClassVerified = false;
+  try {
+    const first = latin.split('/')[0];
+    const candidate = await rxNormCandidate(first, signal);
+    if (candidate) {
+      const codes = await rxNormATCCodes(candidate.rxcui, signal);
+      if (codes.length) {
+        drugClass = drugClassFromATC(codes);
+        isClassVerified = true;
+      }
+    }
+  } catch {
+    // RxNorm اختياري هنا؛ غيابه لا يلغي التسجيلة الرسمية.
+  }
+  const scientific = registration.scientificName.toLowerCase();
+  return {
+    ...base,
+    latinIngredient: latin,
+    arabicIngredient: scientific.split(/[,+]/).map((p) => capitalize(p.trim())).join(' / '),
+    drugClass,
+    confidence: 90,
+    patientTip: null,
+    caregiverNote: null,
+    isClassVerified,
+  };
 }
 
 const RXNORM_BASE = 'https://rxnav.nlm.nih.gov/REST/';
@@ -732,8 +964,10 @@ async function rxNormLookup(brand: string, signal?: AbortSignal): Promise<DrugLo
     drugClass: drugClassFromATC(atcCodes),
     confidence: Math.max(50, Math.min(candidate.score, 90)),
     source: 'rxNorm',
+    sourceURL: `https://mor.nlm.nih.gov/RxNav/search?searchBy=RXCUI&searchTerm=${candidate.rxcui}`,
     patientTip: null,
     caregiverNote: null,
+    isClassVerified: atcCodes.length > 0,
   };
 }
 
@@ -1031,7 +1265,7 @@ export const entries: DrugEntry[] = [
   entry('سيتاغليبتين', 'sitagliptin', ['جانوفيا', 'januvia', 'سيتاغليبتين', 'sitagliptin', 'جانوميت', 'janumet', 'جليبتن', 'glipten', 'سيتاجوب', 'جولين', 'ويزوفانت', 'سيتاجيا', 'سيبونتا', 'كرينتيفا', 'سيتافيا', 'ميلقلبتن', 'سيتاقلو', 'سيتا', 'سيتانوفا', 'جنوفيا', 'سيتاجين', 'جانور', 'باليفيو', 'كرونوماكس', 'سيتاميند', 'جوليستا'], 'dpp4Inhibitor', 'anyTime', 'none', 'في الوقت نفسه كل يوم مع أو بدون أكل.', 'آمن نسبياً لكبار السن؛ تُعدَّل مع ضعف الكلى.'),
   entry('فيلداغليبتين', 'vildagliptin', ['جالفس', 'galvus', 'فيلداغليبتين', 'vildagliptin', 'جالفوس ميت', 'galvusmet', 'فلداتين', 'valdatin', 'جافيلدا', 'gavilda', 'فيلجات', 'vilgat', 'Iylus', 'جالديفا', 'فيديا', 'فيلدس', 'VILDATIN', 'چاڤيلدا', 'جيوفد', 'فيتريت', 'VILTIN', 'جالرا'], 'dpp4Inhibitor', 'withMeals', 'none', 'صباحاً ومساءً.', 'يُراقَب الكبد.'),
   entry('ليناغليبتين', 'linagliptin', ['تراجينتا', 'trajenta', 'ليناغليبتين', 'linagliptin', 'لافيندا', 'lavinda', 'ديكسي', 'ليجين', 'جنتارولي', 'تراليكس', 'لينترا', 'ليبتن', 'نيولينا', 'لينكسلين', 'ليناجينت'], 'dpp4Inhibitor', 'anyTime', 'none', 'في الوقت نفسه كل يوم.', 'لا يحتاج تعديلاً مع ضعف الكلى.'),
-  entry('إمباغليفلوزين', 'empagliflozin', ['جارديانس', 'jardiance', 'امباغليفلوزين', 'empagliflozin', 'جوتيرك', 'ايمبا', 'مونزیفا', 'جاردينس', 'إمباماك'], 'sglt2Inhibitor', 'morning', 'none', 'صباحاً مع كوب ماء، واشرب ماءً كافياً خلال اليوم.', 'التهابات بولية وجفاف؛ يُوقف عند المرض الحاد أو الصيام الطويل.'),
+  entry('إمباغليفلوزين', 'empagliflozin', ['جارديانس', 'جاردانديا', 'jardiance', 'امباغليفلوزين', 'empagliflozin', 'جوتيرك', 'ايمبا', 'مونزیفا', 'جاردينس', 'إمباماك'], 'sglt2Inhibitor', 'morning', 'none', 'صباحاً مع كوب ماء، واشرب ماءً كافياً خلال اليوم.', 'التهابات بولية وجفاف؛ يُوقف عند المرض الحاد أو الصيام الطويل.'),
   entry('داباغليفلوزين', 'dapagliflozin', ['فورسيجا', 'forxiga', 'داباغليفلوزين', 'dapagliflozin', 'دابنزو', 'ديزيروجا', 'Dapazin', 'دابكسيجا', 'فورسدابا', 'Dapxiga', 'ديفيا', 'ديفينوس', 'ديباكسا', 'جريبدي', 'اكسيجا', 'بافازين'], 'sglt2Inhibitor', 'morning', 'none', 'صباحاً مع كوب ماء، واشرب ماءً كافياً خلال اليوم.', 'التهابات بولية وجفاف؛ يُوقف عند المرض الحاد.'),
   entry('سيماغلوتيد', 'semaglutide', ['اوزمبك', 'اوزيمبك', 'ozempic', 'ريبيلسس', 'rybelsus', 'سيماغلوتيد', 'semaglutide', 'ريبلسس'], 'glp1Agonist', 'anyTime', 'none', 'حقنة أسبوعية في اليوم نفسه؛ تناول وجبات صغيرة.', 'غثيان شائع في البداية؛ يُراقَب الجفاف وهبوط السكر مع الأنسولين.'),
   entry('ليراغلوتيد', 'liraglutide', ['فيكتوزا', 'victoza', 'ساكسيندا', 'saxenda', 'ليراغلوتيد', 'liraglutide', 'زيليسا', 'ايفونانز', 'ليجرا', 'ساكسِندا', 'فكتوزا'], 'glp1Agonist', 'anyTime', 'none', 'حقنة يومية في الوقت نفسه.', 'غثيان شائع في البداية؛ يُراقَب هبوط السكر مع الأنسولين.'),
@@ -1147,7 +1381,7 @@ export const entries: DrugEntry[] = [
   entry('بريدنيزولون', 'prednisolone', ['بريدنيزولون', 'prednisolone', 'prednisone', 'ديلتاكورتريل', 'deltacortril', 'سولوبريد', 'solupred', 'برينا', 'prena', 'ريسليفا', 'ريدي', 'Zylone', 'بريلون', 'جوبيزون', 'GUPISONE', 'بريدو', 'إيزولون'], 'corticosteroid', 'morning', 'withFood', 'مع الإفطار دفعة واحدة، ولا تتوقف فجأة.', 'يرفع السكر والضغط؛ لا يُوقف فجأة بعد أسبوعين.'),
   entry('ديكساميثازون', 'dexamethasone', ['ديكساميثازون', 'dexamethasone', 'ديكادرون', 'decadron', 'فورتيكورتين', 'fortecortin', 'أدريكسا', 'adrixa', 'ديمزون', 'ديكساميثازون صوديوم فوسفات', 'تيكاتروم'], 'corticosteroid', 'morning', 'withFood', 'مع الإفطار.', 'يرفع السكر بشدة؛ أرق وتقلّب مزاج.'),
   entry('هيدروكورتيزون', 'hydrocortisone', ['هيدروكورتيزون', 'hydrocortisone', 'سولوكورتيف', 'solu-cortef', 'كورتيديرم', 'cortiderm', 'إيكوتريف', 'ikotref', 'كورتيدا', 'هيدروزون'], 'corticosteroid', 'morning', 'withFood', 'الجرعة الأكبر صباحاً مع الإفطار.', 'لا يُوقف فجأة؛ تُضاعف الجرعة عند المرض بتعليمات الطبيب.'),
-  entry('ميثوتريكسات', 'methotrexate', ['ميثوتريكسات', 'methotrexate', 'تريكسال', 'trexall', 'ميتوجيكت', 'metoject', 'روكسار', 'Jylamvo', 'تركسان'], 'immunosuppressant', 'anyTime', 'none', 'مرة واحدة في الأسبوع فقط، في اليوم نفسه.', 'خطأ الجرعة اليومية قاتل؛ يُؤخذ مع حمض الفوليك ويُراقَب الدم والكبد.'),
+  entry('ميثوتريكسات', 'methotrexate', ['ميثوتريكسات', 'methotrexate', 'تراكسات', 'traxate', 'تريكسال', 'trexall', 'ميتوجيكت', 'metoject', 'روكسار', 'Jylamvo', 'تركسان'], 'immunosuppressant', 'anyTime', 'none', 'مرة واحدة في الأسبوع فقط، في اليوم نفسه.', 'خطأ الجرعة اليومية قاتل؛ يُؤخذ مع حمض الفوليك ويُراقَب الدم والكبد.'),
   entry('أزاثيوبرين', 'azathioprine', ['ايموران', 'imuran', 'ازاثيوبرين', 'azathioprine', 'أزاثيوبرين كو'], 'immunosuppressant', 'withMeals', 'withFood', 'مع الأكل.', 'يُراقَب الدم؛ خطر مع ألوبيورينول.'),
   entry('تامسولوسين', 'tamsulosin', ['اومنيك', 'omnic', 'تامسولوسين', 'tamsulosin', 'فلوماكس', 'flomax', 'بروستا تاب', 'prosta-tab', 'تاموسيمب', 'هارنال', 'اومنك اوكاس', 'نوستام', 'تامفركس', 'اوكسينتيل', 'جامسیت'], 'alphaBlocker', 'evening', 'withFood', 'بعد العشاء في الوقت نفسه، وانهض ببطء.', 'دوخة عند الوقوف؛ يُخبَر طبيب العيون قبل عملية الساد.'),
   entry('ألفوزوسين', 'alfuzosin', ['زاترال', 'xatral', 'الفوزوسين', 'alfuzosin', 'يوريتاب', 'uritab', 'هاي آلفا', 'يوريتاب إل', 'كزاترال إل', 'زيفورا اكس ال', 'ابو الفوزوسين'], 'alphaBlocker', 'evening', 'withFood', 'بعد العشاء مباشرة.', 'دوخة عند الوقوف.'),
@@ -1228,11 +1462,18 @@ export const entries: DrugEntry[] = [
   entry('ليتروزول', 'letrozole', ['روزليت', 'rozlet', 'فيمارا', 'femara', 'ليتروزول', 'letrozole', 'ليتارا', 'فيمابلكس', 'فيماار', 'TREZOL', 'زورولا'], 'otherMedication', 'anyTime', 'none', 'قرص واحد يومياً في وقت ثابت.', 'مثبط أروماتاز لسرطان الثدي؛ هشاشة عظام وآلام مفاصل، يحتاج فيتامين د وكالسيوم.'),
   entry('إكزيمستان', 'exemestane', ['إيزولوك', 'ezoloc', 'أروماسين', 'aromasin', 'إكزيمستان', 'exemestane', 'زيميتان', 'أريكسا', 'أرومابلكس'], 'otherMedication', 'withMeals', 'withFood', 'بعد الأكل مرة يومياً.', 'مثبط أروماتاز لسرطان الثدي؛ هشاشة عظام وهبّات ساخنة.'),
   entry('كابسيتابين', 'capecitabine', ['كاتابينا', 'catabina', 'زيلودا', 'xeloda', 'كابسيتابين', 'capecitabine', 'كابيسيتابين بي', 'بيتاكرو', 'أسيدا', 'كسيلودا', 'Emcap', 'ديروجت', 'كابسيتابين نيابوليس', 'اكسيلوباين'], 'otherMedication', 'withMeals', 'withFood', 'خلال نصف ساعة بعد الوجبة، مرتين يومياً.', 'كيماوي فموي؛ إسهال ومتلازمة اليد والقدم، وتداخل خطر مع الوارفارين.'),
-  entry('أبيراتيرون', 'abiraterone', ['تيجارون', 'tigaron', 'زايتيجا', 'zytiga', 'أبيراتيرون', 'abiraterone', 'فيلوماكستو', 'ابيتايل', 'ABREMIA', 'إيراتين', 'ابروتين', 'أبيراتيرون اسيتات نيابوليس', 'ابوديكس', 'أبيراتيرون اس بي', 'ستاماجين'], 'otherMedication', 'morning', 'emptyStomach', 'على معدة فارغة: قبل الأكل بساعة أو بعده بساعتين.', 'لسرطان البروستاتا مع بريدنيزون؛ يرفع الضغط ويخفض البوتاسيوم، وتُراقَب الكبد.'),
+  entry('أبيراتيرون', 'abiraterone', ['تيجارون', 'tigaron', 'زايتيجا', 'زيطيبا', 'zytiga', 'أبيراتيرون', 'abiraterone', 'فيلوماكستو', 'ابيتايل', 'ABREMIA', 'إيراتين', 'ابروتين', 'أبيراتيرون اسيتات نيابوليس', 'ابوديكس', 'أبيراتيرون اس بي', 'ستاماجين'], 'otherMedication', 'morning', 'emptyStomach', 'على معدة فارغة: قبل الأكل بساعة أو بعده بساعتين.', 'لسرطان البروستاتا مع بريدنيزون؛ يرفع الضغط ويخفض البوتاسيوم، وتُراقَب الكبد.'),
   entry('سونيتينيب', 'sunitinib', ['ريموستا', 'remosta', 'سوتنت', 'sutent', 'سونيتينيب', 'sunitinib', 'SUTEXA', 'سنتينيب فارماكير', 'رينوليب', 'رينيس', 'سوتكسب'], 'otherMedication', 'anyTime', 'none', 'مرة يومياً في وقت ثابت، مع الأكل أو بدونه.', 'علاج موجّه للكلى والجهاز الهضمي؛ يرفع الضغط ويؤثر على الغدة الدرقية والقلب.'),
   entry('تيموزولوميد', 'temozolomide', ['لاجونا', 'lagona', 'تيمودال', 'temodal', 'تيموزولوميد', 'temozolomide', 'زولوميد', 'تيجوزول'], 'otherMedication', 'bedtime', 'emptyStomach', 'على معدة فارغة قبل النوم مع كوب ماء، ولا تفتح الكبسولة.', 'كيماوي لأورام الدماغ؛ غثيان (يُعطى مضاد غثيان قبله) وتثبيط نخاع العظم.'),
   entry('روفلوميلاست', 'roflumilast', ['روفلاست', 'roflast', 'دالريسب', 'daxas', 'daliresp', 'روفلوميلاست', 'roflumilast'], 'bronchodilator', 'anyTime', 'none', 'قرص واحد يومياً في وقت ثابت.', 'للانسداد الرئوي المزمن؛ نقص وزن وإسهال وتقلب مزاج، يُتجنب مع الاكتئاب.'),
   entry('مستخلص اللبلاب', 'ivy leaf extract', ['إيزيبان', 'ezipan', 'بروسبان', 'prospan', 'لبلاب', 'ivy', 'هيديرا', 'hedera'], 'otherMedication', 'anyTime', 'none', 'ملعقة شراب مرتين إلى ثلاثاً يومياً للسعال.', 'عشبي للبلغم؛ آمن، ويُؤخذ بعيداً عن مثبطات السعال.'),
   entry('ديسلوراتادين/سودوإيفيدرين', 'desloratadine-pseudoephedrine', ['لورينيز دي', 'lorinase d', 'إيريوس دي', 'aerius d', 'كلارينيز دي'], 'decongestant', 'morning', 'none', 'صباحاً؛ قد يسبب أرقاً إن أُخذ مساءً.', 'مزيل احتقان مع مضاد هيستامين؛ يرفع الضغط والنبض، يُتجنب مع الضغط والقلب والبروستاتا.'),
+  // أدوية الأورام وأمراض الدم (قائمة سدير للأدوية): معظمها يُعطى في المستشفى، وتُسجَّل في التطبيق لمتابعة المواعيد والأعراض.
+  entry('دوسيتاكسيل', 'docetaxel', ['تاكسوتير', 'taxotere', 'دوسيتاكسيل', 'docetaxel', 'دوسيتاكسل'], 'otherMedication', 'anyTime', 'none', 'جلسة كيماوي بالوريد في المستشفى؛ سجّل موعدها واشرب ماءً كافياً قبلها.', 'كيماوي وريدي؛ يثبّط نخاع العظم، ويُراقَب احتباس السوائل والأعصاب الطرفية، ويُعطى كورتيزون قبله.'),
+  entry('ليناليدوميد', 'lenalidomide', ['ريفليميد', 'ريڤليميد', 'revlimid', 'ليناليدوميد', 'lenalidomide'], 'immunosuppressant', 'anyTime', 'none', 'كبسولة يومياً في وقت ثابت حسب دورة العلاج، ولا تفتحها.', 'لعلاج الورم النقوي؛ خطر جلطات (يُعطى معه أسبرين أو مضاد تخثر)، وتُراقَب الصورة الدموية أسبوعياً في البداية.'),
+  entry('بورتيزوميب', 'bortezomib', ['فيلكيد', 'velcade', 'ڤالتروزا', 'valtroza', 'بورتيزوميب', 'بورتزوميب', 'bortezomib'], 'otherMedication', 'anyTime', 'none', 'حقنة في المستشفى حسب الجدول؛ أخبر الطبيب عن أي تنميل أو خدر.', 'لعلاج الورم النقوي؛ اعتلال أعصاب طرفية وهبوط ضغط عند الوقوف، ويُراقَب السكر والصفائح.'),
+  entry('أزاسيتيدين', 'azacitidine', ['فيزيدا', 'vidaza', 'أزاسيتيدين', 'azacitidine'], 'otherMedication', 'anyTime', 'none', 'حقنة تحت الجلد في المستشفى لسبعة أيام كل دورة.', 'لمتلازمة خلل التنسج النقوي؛ غثيان وتثبيط نخاع العظم، ويُراقَب موضع الحقن.'),
+  entry('بيميتريكسيد', 'pemetrexed', ['أليمترا', 'alimta', 'بيميتريكسيد', 'pemetrexed'], 'otherMedication', 'anyTime', 'none', 'جلسة بالوريد في المستشفى؛ لا تنسَ حمض الفوليك وفيتامين ب١٢ قبلها كما وصف الطبيب.', 'كيماوي وريدي؛ يلزم حمض الفوليك وب١٢ مسبقاً، ويُتجنب مضاد الالتهاب قبله وبعده، وتُراقَب الكلى.'),
+  entry('داساتينيب', 'dasatinib', ['سبرايسيل', 'sprycel', 'داساتينيب', 'dasatinib'], 'otherMedication', 'anyTime', 'none', 'قرص واحد يومياً في وقت ثابت، مع الأكل أو بدونه، ولا تكسره.', 'علاج موجّه لسرطان الدم؛ احتباس سوائل حول الرئة ونزيف، ويُفصل عن مثبطات الحموضة بساعتين.'),
   entry('يوديد البوتاسيوم', 'potassium iodide', ['تيرودا', 'teroda', 'يوديد البوتاسيوم', 'potassium iodide', 'ki'], 'antithyroid', 'withMeals', 'withFood', 'مع الأكل والماء لتخفيف تهيج المعدة، وبتعليمات الطبيب فقط.', 'لحماية الغدة من اليود المشع أو قبل جراحة الدرقية؛ لا يُستخدم مع فرط الحساسية لليود.'),
 ];

@@ -5,6 +5,9 @@ import SwiftUI
 struct AddOptionsPopup: View {
     let onSelect: (ReminderType) -> Void
     let onDismiss: () -> Void
+    let onImportPrescription: () -> Void
+    /// تسجيل عرض أو أثر جانبي (كان زراً في الشريط السفلي).
+    let onLogSymptom: () -> Void
     let onActivateSimplifiedMode: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -35,6 +38,42 @@ struct AddOptionsPopup: View {
                 }
 
                 FormDivider()
+
+                Button(action: onImportPrescription) {
+                    HStack(spacing: 10) {
+                        Image(systemName: "doc.text.viewfinder")
+                            .font(.body.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 32, height: 32)
+                            .background(JorahColor.appointment, in: Circle())
+                        Text("من صورة وصفة")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(JorahColor.textPrimary)
+                        Spacer(minLength: 0)
+                    }
+                    .frame(minHeight: JorahMetrics.minTouchTarget)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.pressable)
+                .accessibilityHint("يستخرج عدة أدوية من صورة شاشة الوصفة ويضيفها دفعة واحدة")
+
+                Button(action: onLogSymptom) {
+                    HStack(spacing: 10) {
+                        Image(systemName: "waveform.path.ecg")
+                            .font(.body.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 32, height: 32)
+                            .background(JorahColor.warning, in: Circle())
+                        Text("تسجيل عرض أو أثر جانبي")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(JorahColor.textPrimary)
+                        Spacer(minLength: 0)
+                    }
+                    .frame(minHeight: JorahMetrics.minTouchTarget)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.pressable)
+                .accessibilityHint("يفتح نافذة لتسجيل ما تشعر به ليظهر للطبيب في التقرير")
 
                 Button {
                     isConfirmingSimplifiedMode = true
@@ -135,7 +174,7 @@ private struct AddOptionTile: View {
 #Preview {
     ZStack {
         JorahColor.background.ignoresSafeArea()
-        AddOptionsPopup(onSelect: { _ in }, onDismiss: {}, onActivateSimplifiedMode: {})
+        AddOptionsPopup(onSelect: { _ in }, onDismiss: {}, onImportPrescription: {}, onLogSymptom: {}, onActivateSimplifiedMode: {})
     }
     .environment(\.layoutDirection, .rightToLeft)
     .environment(\.locale, Locale(identifier: "ar"))

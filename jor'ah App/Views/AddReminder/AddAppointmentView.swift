@@ -1,3 +1,4 @@
+import PhotosUI
 import SwiftUI
 
 /// نافذة إضافة موعد طبي (تظهر في وسط الشاشة): نوع الموعد والطبيب، الموقع، التاريخ والوقت والتنبيه المسبق.
@@ -18,8 +19,15 @@ struct AddAppointmentView: View {
     @State private var isShowingHelp = false
     /// الملف الطبي (المستشفى ورقم الملف) المرتبط بالموعد.
     @State private var hospitalRecordID: UUID?
-    /// تظهر عند لصق نص لا يُعرَف كرسالة موعد من «موعدي».
+    /// تظهر عند لصق نص أو صورة أو كلام لا يُعرَف كموعد.
     @State private var showsUnrecognizedPasteAlert = false
+    /// خطوة اختيار طريقة الإدخال تسبق النموذج عند إضافة موعد جديد.
+    @State private var phase: Phase
+    @State private var photoSelection: PhotosPickerItem?
+    @State private var isRecognizingImage = false
+    @State private var speech = SpeechTranscriber(maxDuration: 30)
+
+    private enum Phase { case chooseMethod, form }
 
     @Environment(\.openInMaps) private var openInMaps
 
@@ -35,6 +43,7 @@ struct AddAppointmentView: View {
         _date = State(initialValue: existing?.time ?? .now)
         _leadTime = State(initialValue: existing.map { ReminderLeadTime.matching($0.reminderLeadTime) } ?? .twoHours)
         _hospitalRecordID = State(initialValue: existing?.hospitalRecordID)
+        _phase = State(initialValue: existing == nil ? .chooseMethod : .form)
     }
 
     private var hospitalRecords: [HospitalRecord] { profile?.hospitalRecords ?? [] }
@@ -49,38 +58,174 @@ struct AddAppointmentView: View {
         VStack(spacing: 0) {
             ModalHeader(title: isEditing ? "تعديل الموعد" : "إضافة موعد", onCancel: onDismiss, onHelp: { isShowingHelp = true })
 
+            if phase == .chooseMethod {
+                methodChooser
+            } else {
+                formContent
+            }
+        }
+        // عند اختيار ملف طبي والموقع فارغ أو يساوي مستشفى الملف السابق، يُملأ الموقع باسم المستشفى.
+        .onChange(of: hospitalRecordID) { oldID, newID in
+            let trimmed = location.trimmingCharacters(in: .whitespaces)
+            let previousName = hospitalRecords.first { $0.id == oldID }?.hospitalName
+            guard trimmed.isEmpty || trimmed == previousName else { return }
+            location = hospitalRecords.first { $0.id == newID }?.hospitalName ?? ""
+        }
+        .onChange(of: photoSelection) {
+            guard let photoSelection else { return }
+            recognizeScreenshot(photoSelection)
+        }
+        .onChange(of: speech.phase) {
+            if speech.phase == .done { applyText(speech.transcript, source: .voice) }
+        }
+        .onDisappear { speech.reset() }
+        .alert("إرشادات سريعة", isPresented: $isShowingHelp) {
+            Button("حسناً", role: .cancel) {}
+        } message: {
+            Text("اكتب نوع الموعد واسم الطبيب، واختر الملف الطبي للمستشفى ليظهر رقم ملفك مع الموعد. أضف عنوان العيادة ليظهر زر الخريطة، والتنبيه المسبق يصلك قبل الموعد بالمدة المختارة.")
+        }
+        .alert("لم نفهم تفاصيل الموعد", isPresented: $showsUnrecognizedPasteAlert) {
+            Button("حسناً", role: .cancel) {}
+        } message: {
+            Text("تأكد أن النص أو الصورة أو الكلام يحوي تخصص الموعد أو مكانه مع يومه أو وقته، أو أدخل الموعد يدوياً.")
+        }
+        .tint(JorahColor.tint)
+    }
+
+    // MARK: - طرق الإدخال
+
+    private enum InputSource { case screenshot, paste, voice }
+
+    /// الخطوة الأولى لإضافة موعد جديد: صورة الشاشة، لصق النص، الصوت، أو الإدخال اليدوي.
+    private var methodChooser: some View {
+        FitOrScroll {
+            VStack(spacing: JorahMetrics.cardSpacing) {
+                FormCard(title: "كيف تريد إضافة الموعد؟", symbolName: "calendar.badge.plus", tint: JorahColor.appointment) {
+                    Text("اختر الطريقة الأسهل لك، وسنعبّئ بيانات الموعد تلقائياً لتراجعها قبل الحفظ.")
+                        .font(.footnote)
+                        .foregroundStyle(JorahColor.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.bottom, 8)
+
+                    PhotosPicker(selection: $photoSelection, matching: .images) {
+                        MethodRow(
+                            symbolName: "photo.on.rectangle",
+                            tint: JorahColor.appointment,
+                            title: isRecognizingImage ? "جارٍ قراءة الصورة…" : "من صورة الشاشة",
+                            subtitle: "ارفع لقطة شاشة لرسالة الموعد أو تطبيق «موعدي»"
+                        )
+                    }
+                    .buttonStyle(.pressable)
+                    .disabled(isRecognizingImage)
+
+                    FormDivider()
+
+                    // PasteButton يتجنب نافذة إذن اللصق، ويبقى مرئياً كزر النظام مع شرح فوقه.
+                    HStack(spacing: 12) {
+                        Image(systemName: "doc.on.clipboard")
+                            .font(.body.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 40, height: 40)
+                            .background(JorahColor.success, in: Circle())
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("لصق نص الرسالة")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(JorahColor.textPrimary)
+                            Text("انسخ رسالة التذكير ثم اضغط لصق")
+                                .font(.caption)
+                                .foregroundStyle(JorahColor.textSecondary)
+                        }
+                        Spacer(minLength: 4)
+                        PasteButton(payloadType: String.self) { strings in
+                            guard let text = strings.first else { return }
+                            applyText(text, source: .paste)
+                        }
+                        .labelStyle(.iconOnly)
+                        .buttonBorderShape(.capsule)
+                        .tint(JorahColor.success)
+                    }
+                    .frame(minHeight: JorahMetrics.minTouchTarget)
+
+                    FormDivider()
+
+                    voiceRow
+
+                    FormDivider()
+
+                    Button {
+                        withAnimation(.spring(duration: 0.3)) { phase = .form }
+                    } label: {
+                        MethodRow(symbolName: "square.and.pencil", tint: JorahColor.warning, title: "إدخال يدوي", subtitle: "اكتب بيانات الموعد بنفسك")
+                    }
+                    .buttonStyle(.pressable)
+                }
+            }
+            .padding(JorahMetrics.screenMargin)
+        }
+    }
+
+    /// صف التسجيل الصوتي: بدء، إيقاف مع المؤقت، ثم التحليل.
+    private var voiceRow: some View {
+        Button {
+            switch speech.phase {
+            case .recording: speech.stop()
+            case .transcribing: break
+            default: speech.start()
+            }
+        } label: {
+            switch speech.phase {
+            case .recording:
+                MethodRow(symbolName: "stop.fill", tint: JorahColor.alert, title: "إيقاف التسجيل (\(Int(speech.elapsed)) ث)", subtitle: "تحدث بوضوح: التخصص، المكان، اليوم والساعة")
+            case .transcribing:
+                MethodRow(symbolName: "waveform", tint: JorahColor.appointment, title: "جارٍ فهم كلامك…", subtitle: "لحظات ويُعبَّأ الموعد")
+            case .failed(let message):
+                MethodRow(symbolName: "mic.fill", tint: JorahColor.alert, title: "إعادة المحاولة بالصوت", subtitle: message)
+            default:
+                MethodRow(symbolName: "mic.fill", tint: JorahColor.alert, title: "بالصوت", subtitle: "مثال: «موعد عيادة الأسنان في مستشفى الملك فهد يوم الأحد الساعة ٥ مساءً»")
+            }
+        }
+        .buttonStyle(.pressable)
+        .disabled(speech.phase == .transcribing)
+        .accessibilityHint("يسجّل كلامك ويحوّله إلى موعد")
+    }
+
+    /// يحلل النص المستخرج (لصق أو OCR أو كلام) ويملأ الحقول ثم ينتقل إلى النموذج للمراجعة.
+    private func applyText(_ text: String, source: InputSource) {
+        guard let parsed = AppointmentTextParser.parse(text) else {
+            showsUnrecognizedPasteAlert = true
+            return
+        }
+        withAnimation(.spring(duration: 0.3)) {
+            title = "موعد \(parsed.specialty)"
+            if let location = parsed.location { self.location = location }
+            date = parsed.date
+            if let url = parsed.attachedURL, notes.isEmpty {
+                notes = "رابط من الرسالة: \(url.absoluteString)"
+            }
+            phase = .form
+        }
+    }
+
+    /// يحمّل لقطة الشاشة المختارة ويستخرج نصها عبر Vision ثم يحلله.
+    private func recognizeScreenshot(_ item: PhotosPickerItem) {
+        isRecognizingImage = true
+        Task {
+            let data = try? await item.loadTransferable(type: Data.self)
+            let text = if let data { await PrescriptionTextRecognizer.recognizeText(in: data) } else { String?.none }
+            await MainActor.run {
+                isRecognizingImage = false
+                photoSelection = nil
+                if let text { applyText(text, source: .screenshot) } else { showsUnrecognizedPasteAlert = true }
+            }
+        }
+    }
+
+    // MARK: - النموذج
+
+    private var formContent: some View {
+        VStack(spacing: 0) {
             FitOrScroll {
                 VStack(spacing: JorahMetrics.cardSpacing) {
-                    // لصق رسالة موعد من «موعدي» (وزارة الصحة) لتعبئة التخصص والموقع والتاريخ تلقائياً؛ لا تظهر عند التعديل.
-                    if !isEditing {
-                        FormCard(title: "رسالة موعد من موعدي", symbolName: "envelope.badge", tint: JorahColor.appointment) {
-                            Text("وصلتك رسالة تذكير بموعد من وزارة الصحة؟ انسخها ثم الصقها هنا لتعبئة الحقول تلقائياً.")
-                                .font(.footnote)
-                                .foregroundStyle(JorahColor.textSecondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                                .padding(.bottom, 10)
-
-                            PasteButton(payloadType: String.self) { strings in
-                                guard let text = strings.first else { return }
-                                if let parsed = MOHAppointmentSMSParser.parse(text) {
-                                    withAnimation(.spring(duration: 0.3)) {
-                                        title = "موعد \(parsed.specialty)"
-                                        if let location = parsed.location { self.location = location }
-                                        date = parsed.date
-                                        if let url = parsed.attachedURL, notes.isEmpty {
-                                            notes = "رابط من الرسالة: \(url.absoluteString)"
-                                        }
-                                    }
-                                } else {
-                                    showsUnrecognizedPasteAlert = true
-                                }
-                            }
-                            .buttonBorderShape(.roundedRectangle(radius: JorahMetrics.innerCornerRadius))
-                            .tint(JorahColor.appointment)
-                            .frame(maxWidth: .infinity)
-                        }
-                    }
-
                     FormCard(title: "معلومات الموعد", symbolName: "stethoscope", tint: JorahColor.appointment) {
                         IconTextField(symbolName: "textformat", placeholder: "نوع الموعد (مثال: مراجعة طبيب الأسنان)", text: $title)
                             .adaptiveTextDirection(for: title)
@@ -152,24 +297,6 @@ struct AddAppointmentView: View {
                 .padding(.horizontal, JorahMetrics.screenMargin)
                 .padding(.bottom, JorahMetrics.screenMargin)
         }
-        // عند اختيار ملف طبي والموقع فارغ أو يساوي مستشفى الملف السابق، يُملأ الموقع باسم المستشفى.
-        .onChange(of: hospitalRecordID) { oldID, newID in
-            let trimmed = location.trimmingCharacters(in: .whitespaces)
-            let previousName = hospitalRecords.first { $0.id == oldID }?.hospitalName
-            guard trimmed.isEmpty || trimmed == previousName else { return }
-            location = hospitalRecords.first { $0.id == newID }?.hospitalName ?? ""
-        }
-        .alert("إرشادات سريعة", isPresented: $isShowingHelp) {
-            Button("حسناً", role: .cancel) {}
-        } message: {
-            Text("اكتب نوع الموعد واسم الطبيب، واختر الملف الطبي للمستشفى ليظهر رقم ملفك مع الموعد. أضف عنوان العيادة ليظهر زر الخريطة، والتنبيه المسبق يصلك قبل الموعد بالمدة المختارة.")
-        }
-        .alert("لم يتم التعرّف على الرسالة", isPresented: $showsUnrecognizedPasteAlert) {
-            Button("حسناً", role: .cancel) {}
-        } message: {
-            Text("تأكد أن النص المنسوخ هو رسالة تذكير بموعد من منظومة «موعدي» التابعة لوزارة الصحة.")
-        }
-        .tint(JorahColor.tint)
     }
 
     /// عند التعديل نسمح بتاريخ الموعد الأصلي حتى لو كان في الماضي.
@@ -206,6 +333,40 @@ struct AddAppointmentView: View {
             model.add([item])
         }
         onDismiss()
+    }
+}
+
+/// صف طريقة إدخال: أيقونة ملونة، عنوان، وشرح قصير.
+private struct MethodRow: View {
+    let symbolName: String
+    let tint: Color
+    let title: String
+    let subtitle: String
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: symbolName)
+                .font(.body.weight(.semibold))
+                .foregroundStyle(.white)
+                .frame(width: 40, height: 40)
+                .background(tint, in: Circle())
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(JorahColor.textPrimary)
+                Text(subtitle)
+                    .font(.caption)
+                    .foregroundStyle(JorahColor.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .multilineTextAlignment(.leading)
+            }
+            Spacer(minLength: 4)
+            Image(systemName: "chevron.left")
+                .font(.caption.weight(.bold))
+                .foregroundStyle(JorahColor.textSecondary)
+        }
+        .frame(minHeight: JorahMetrics.minTouchTarget)
+        .contentShape(Rectangle())
     }
 }
 

@@ -12,10 +12,12 @@ import { doc, onSnapshot, serverTimestamp, setDoc } from 'firebase/firestore';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Platform } from 'react-native';
 
+import { deductDose } from './dosageForm';
 import { arabicAuthError, auth, db, isFirebaseConfigured } from './firebase';
 import { isGoogleSignInAvailable, signInWithGoogle as googleSignIn, signOutOfGoogle } from './googleSignIn';
 import {
   defaultSettings,
+  canActOnDose,
   emptySnapshot,
   isoDate,
   medicationOccurrences,
@@ -31,7 +33,14 @@ import {
   type SafeZone,
   type Snapshot,
 } from './model';
-import { prepareNotifications, SNOOZE_ACTION, syncDoseNotifications, TAKEN_ACTION } from './notifications';
+import { currentNotificationPlan, recordDoseActionFromApp, recordNotificationResponse } from './notificationAgent';
+import { syncHeatAlerts } from './heatAlert';
+import { feelingFromAction, postImmediateNotification, prepareNotifications, scheduleCheckInNotification, SNOOZE_ACTION, syncDoseNotifications, TAKEN_ACTION } from './notifications';
+import { feelingTitles, isNegativeFeeling, loadDoseCheckIns, newCheckIn, reassuranceTips, saveDoseCheckIn, type CheckInFeeling } from './doseCheckIn';
+import { evaluateDoseCheckIn, toleranceTitles } from './medicationResponse';
+import { reportIssue } from './appHealth';
+import { entriesFor, getPolicy, loadSupervisor, logAgent } from './agentSupervisor';
+import { publishAgentNote } from './careFeed';
 
 export interface Account {
   uid: string | null;
@@ -93,7 +102,9 @@ interface StoreValue {
   signOut: () => Promise<void>;
   // البيانات
   saveProfile: (profile: Partial<MedicalProfile>) => void;
-  markTaken: (id: string) => void;
+  markTaken: (id: string, fromNotification?: boolean) => void;
+  /** يسجّل شعور المريض بعد جرعة ويمرّره إلى المقيّم الدوائي (handleDoseCheckIn في iOS). */
+  recordDoseCheckIn: (itemId: string, feeling: CheckInFeeling) => Promise<void>;
   snooze: (id: string) => void;
   skip: (id: string) => void;
   addMedication: (medication: NewMedication) => void;
@@ -135,7 +146,7 @@ const SNOOZE_MS = 15 * 60 * 1000;
 const EMPTY_SNAPSHOT = emptySnapshot();
 
 export function StoreProvider({ children }: { children: ReactNode }) {
-  const [isReady, setReady] = useState(false);
+  const [isAuthReady, setReady] = useState(false);
   const [hasCompletedOnboarding, setOnboarding] = useState(false);
   const [account, setAccount] = useState<Account | null>(null);
   /** البيانات موسومة بمالكها، فلا تظهر بيانات حساب تحت حساب آخر أثناء التبديل. `dirty` = تعديل محلي لم يُحفظ بعد. */
@@ -150,6 +161,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   /** مالك البيانات المحلية الحالية: معرّف الحساب أو «guest»؛ لكل حساب نسخته فلا تختلط البيانات. */
   const owner = account?.uid ?? (account?.isGuest ? 'guest' : null);
   const snapshot = useMemo(() => (owner && stored.owner === owner ? stored.data : EMPTY_SNAPSHOT), [owner, stored]);
+  // الجاهزية تشمل بيانات الحساب الحالي أيضاً: لو عُرض التنقل قبل تحميل الملف الطبي لانتقلت الحمايات (Stack.Protected)
+  // إلى شاشة إعداد الملف ثم إلى الرئيسية، فيضيع الرابط المباشر (مثل /safe-zone عند إعادة تحميل الصفحة على الويب).
+  const isReady = isAuthReady && (owner === null || stored.owner === owner);
   const uid = account?.uid ?? null;
   const syncStatus = useMemo<SyncStatus>(
     () => (!db || !uid ? { kind: 'local' } : cloudStatus.uid === uid ? cloudStatus.status : { kind: 'syncing' }),
@@ -171,6 +185,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     snapshotRef.current = snapshot;
   }, [snapshot]);
+  const ownerRef = useRef(owner);
+  useEffect(() => {
+    ownerRef.current = owner;
+  }, [owner]);
+  const accountRef = useRef(account);
+  useEffect(() => {
+    accountRef.current = account;
+  }, [account]);
 
   // MARK: الإقلاع
 
@@ -250,6 +272,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       });
       setCloudStatus({ uid, status: { kind: 'synced', at: new Date() } });
     } catch (error) {
+      reportIssue('sync', `فشل رفع النسخة السحابية: ${(error as Error).message}`, { context: 'cloudSync' });
       setCloudStatus({ uid, status: { kind: 'failed', message: (error as Error).message } });
     }
   }, []);
@@ -407,7 +430,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   );
 
   const markTaken = useCallback(
-    (id: string) =>
+    (id: string, fromNotification = false) => {
+      const item = snapshotRef.current.items.find((candidate) => candidate.id === id);
+      // لا تأكيد لجرعة قبل موعدها المجدول (كما في HomeModel.canAct).
+      if (item && !canActOnDose(item)) return;
+      // سؤال «كيف تشعر؟» بعد ساعتين من أول تأكيد لهذه الجرعة.
+      if (item && item.type === 'medication' && item.status !== 'taken') scheduleCheckInNotification(item);
+      // التأكيد من داخل التطبيق بعد موعد الجرعة يُحسب استجابة لمنسق الإشعارات.
+      if (item && item.type === 'medication' && item.status !== 'taken' && !fromNotification) recordDoseActionFromApp(item);
       updateItem(
         id,
         (item) => (item.status === 'taken' ? item : { ...item, status: 'taken', completedAt: isoDate(new Date()) }),
@@ -416,21 +446,51 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             ? snapshot
             : {
                 ...snapshot,
-                // خصم حبة من مخزون الدواء كما في iOS.
+                // خصم مقدار الجرعة من مخزون الدواء حسب شكله الصيدلاني كما في iOS.
                 medications: snapshot.medications.map((medication) =>
-                  medication.name === item.title
-                    ? { ...medication, remainingCount: Math.max(0, medication.remainingCount - 1) }
-                    : medication
+                  medication.name === item.title ? { ...medication, ...deductDose(medication) } : medication
                 ),
               }
-      ),
+      );
+    },
     [updateItem]
+  );
+
+  const recordDoseCheckIn = useCallback(
+    async (itemId: string, feeling: CheckInFeeling) => {
+      const currentOwner = ownerRef.current;
+      if (!currentOwner) return;
+      const current = snapshotRef.current;
+      const doseTitle = current.items.find((item) => item.id === itemId)?.title ?? 'الدواء';
+      const entry = newCheckIn(itemId, doseTitle, feeling);
+      await loadDoseCheckIns(currentOwner);
+      const all = await saveDoseCheckIn(currentOwner, entry);
+      const tip = reassuranceTips[feeling];
+      if (tip) postImmediateNotification(`checkinTip.${itemId}`, feelingTitles[feeling], tip);
+      // المقيّم الدوائي: تقييم فوري بلا أي تعديل تلقائي على الجرعات، ويُسجَّل لدى المشرف.
+      await loadSupervisor();
+      const finding = evaluateDoseCheckIn({ latest: entry, medications: current.medications, doseCheckIns: all, profile: current.profile, minimumCheckIns: getPolicy().responseMinCheckIns });
+      logAgent('medicationResponse', 'تقييم بعد الجرعة', 'info', `${doseTitle}: ${feelingTitles[feeling]} → ${toleranceTitles[finding.tolerance]}`);
+      if (!isNegativeFeeling(feeling)) return;
+      if (finding.patientMessage) postImmediateNotification(`response.${itemId}`, `عن ${doseTitle}`, finding.patientMessage);
+      // ملاحظة واحدة للعائلة عن الدواء نفسه في الأسبوع، حتى لا تتكرر التنبيهات.
+      const weekLog = entriesFor('medicationResponse', 7);
+      const uid = accountRef.current?.uid ?? null;
+      if (finding.caregiverNote && uid && !weekLog.some((e) => e.action === 'تنبيه العائلة' && e.detail === doseTitle)) {
+        const published = await publishAgentNote(uid, finding.caregiverNote, 'other', doseTitle);
+        if (published) logAgent('medicationResponse', 'تنبيه العائلة', 'accepted', doseTitle);
+      }
+      if (finding.suggestsDoctor && !weekLog.some((e) => e.action === 'تصعيد للطبيب' && e.detail === doseTitle)) {
+        logAgent('medicationResponse', 'تصعيد للطبيب', 'info', doseTitle);
+      }
+    },
+    []
   );
 
   const snooze = useCallback(
     (id: string) =>
       updateItem(id, (item) => {
-        if (item.status !== 'pending') return item;
+        if (item.status !== 'pending' || !canActOnDose(item)) return item;
         const base = Math.max(new Date(item.time).getTime(), Date.now());
         return { ...item, time: isoDate(new Date(base + SNOOZE_MS)), snoozeCount: (item.snoozeCount ?? 0) + 1 };
       }),
@@ -438,7 +498,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   );
 
   const skip = useCallback(
-    (id: string) => updateItem(id, (item) => ({ ...item, status: 'skipped', completedAt: isoDate(new Date()) })),
+    (id: string) => updateItem(id, (item) => (canActOnDose(item) ? { ...item, status: 'skipped', completedAt: isoDate(new Date()) } : item)),
     [updateItem]
   );
 
@@ -645,22 +705,29 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     if (!owner) return;
     const timer = setTimeout(() => {
       prepareNotifications().then((granted) => {
-        if (granted) return syncDoseNotifications(snapshot.items);
+        if (!granted) return;
+        return syncDoseNotifications(snapshot.items, currentNotificationPlan()).then(() => syncHeatAlerts(snapshot.items, snapshot.profile, snapshot.settings?.heatAlerts ?? true));
       });
     }, 1000);
     return () => clearTimeout(timer);
-  }, [owner, snapshot.items]);
+  }, [owner, snapshot.items, snapshot.profile, snapshot.settings?.heatAlerts]);
 
   useEffect(() => {
     if (Platform.OS === 'web') return;
     const subscription = Notifications.addNotificationResponseReceivedListener((response) => {
-      const itemId = response.notification.request.content.data?.itemId as string | undefined;
+      const data = response.notification.request.content.data ?? {};
+      const itemId = data.itemId as string | undefined;
       if (!itemId) return;
-      if (response.actionIdentifier === TAKEN_ACTION) markTaken(itemId);
+      // منسق الإشعارات يتعلم سرعة الاستجابة من زمن الضغط مقارنة بموعد الإشعار.
+      const scheduledAt = typeof data.scheduledAt === 'number' ? data.scheduledAt : response.notification.date;
+      const feeling = feelingFromAction(response.actionIdentifier);
+      recordNotificationResponse(feeling ? 'checkIn' : data.kind === 'dose' || data.kind === 'followUp' ? 'dose' : 'other', (Date.now() - scheduledAt) / 60000);
+      if (response.actionIdentifier === TAKEN_ACTION) markTaken(itemId, true);
       if (response.actionIdentifier === SNOOZE_ACTION) snooze(itemId);
+      if (feeling) recordDoseCheckIn(itemId, feeling);
     });
     return () => subscription.remove();
-  }, [markTaken, snooze]);
+  }, [markTaken, snooze, recordDoseCheckIn]);
 
   const value = useMemo<StoreValue>(
     () => ({
@@ -683,6 +750,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       signOut,
       saveProfile,
       markTaken,
+      recordDoseCheckIn,
       snooze,
       skip,
       addMedication,
@@ -708,7 +776,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     }),
     [
       isReady, hasCompletedOnboarding, completeOnboarding, account, snapshot, settings, attachments, syncStatus, owner,
-      signIn, signInWithGoogle, register, resetPassword, continueAsGuest, signOut, saveProfile, markTaken, snooze, skip, addMedication, deleteMedication,
+      signIn, signInWithGoogle, register, resetPassword, continueAsGuest, signOut, saveProfile, markTaken, recordDoseCheckIn, snooze, skip, addMedication, deleteMedication,
       removeMedicationCompletely, updateMedication, refillMedication, shiftUpcomingDoses, addAppointment, addItems, replaceItem, removeItem,
       setReminderLeadTime, addAttachment, removeAttachment, addCaregiver, updateCaregiver, removeCaregiver, replaceCaregivers, setSafeZone,
       updateSettings, replaceSnapshot,

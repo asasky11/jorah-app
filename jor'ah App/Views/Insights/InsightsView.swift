@@ -10,9 +10,14 @@ struct InsightsView: View {
     let profile: MedicalProfile?
 
     @State private var appliedMessage: String?
+    @Environment(DoseCheckInStore.self) private var doseCheckIns: DoseCheckInStore?
+    @Environment(DailyCheckInStore.self) private var dailyCheckIns: DailyCheckInStore?
 
     var body: some View {
         let report = agent.analyze(home: home, monitor: monitor, caregivers: caregivers, profile: profile)
+        let responseReport = MedicationResponseAgent.analyze(
+            home: home, doseCheckIns: doseCheckIns?.entries ?? [], dailyCheckIns: dailyCheckIns?.entries ?? [], profile: profile
+        )
         let actionable = report.insights.filter { $0.action != nil }
 
         ZStack {
@@ -23,6 +28,8 @@ struct InsightsView: View {
                     AgentHeaderCard(report: report)
 
                     AdherenceTrendCard(last7: report.adherenceLast7, previous7: report.adherencePrevious7)
+
+                    MedicationResponseSummaryCard(report: responseReport)
 
                     InsightsSection(insights: report.insights, agent: agent) { insight in
                         apply(insight)

@@ -3,6 +3,9 @@ import { ActivityIndicator, Image, KeyboardAvoidingView, Platform, Pressable, Sc
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { Field, Ionicons, PrimaryButton, T } from '@/components/ui';
+import { InstallAppButton } from '@/components/InstallAppButton';
+import { PolicyModal } from '@/components/PolicyModal';
+import { type LegalPolicyKey } from '@/lib/legalPolicies';
 import { useStore } from '@/lib/store';
 import { metrics, useColors } from '@/theme';
 
@@ -13,6 +16,7 @@ export default function Login() {
   const colors = useColors();
   const { signIn, signInWithGoogle, googleSignInAvailable, register, resetPassword, continueAsGuest, cloudAvailable } = useStore();
   const [mode, setMode] = useState<Mode>('signIn');
+  const [shownPolicy, setShownPolicy] = useState<LegalPolicyKey | null>(null);
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -189,8 +193,27 @@ export default function Login() {
           <T size={11} color={colors.textSecondary} center style={{ marginTop: 12 }}>
             🔒 حسابك نفسه يعمل على تطبيق جرعة في الآيفون، وبياناتك تتزامن بينهما.
           </T>
+
+          <View style={{ flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 8 }}>
+            <Pressable onPress={() => setShownPolicy('privacy')} hitSlop={8} accessibilityRole="button">
+              <T size={12} weight="semibold" color={colors.success}>
+                سياسة الخصوصية
+              </T>
+            </Pressable>
+            <T size={12} color={colors.textSecondary}>
+              ·
+            </T>
+            <Pressable onPress={() => setShownPolicy('terms')} hitSlop={8} accessibilityRole="button">
+              <T size={12} weight="semibold" color={colors.success}>
+                الشروط والأحكام
+              </T>
+            </Pressable>
+          </View>
+
+          <InstallAppButton compact />
         </ScrollView>
       </KeyboardAvoidingView>
+      <PolicyModal policy={shownPolicy} onDismiss={() => setShownPolicy(null)} />
     </SafeAreaView>
   );
 }

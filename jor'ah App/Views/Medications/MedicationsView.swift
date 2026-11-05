@@ -37,9 +37,15 @@ struct MedicationsView: View {
     var profile: MedicalProfile? = nil
     var caregiverNames: [String] = []
     @Binding var isDetailPresented: Bool
+    /// تسجيل عرض يُفتح من جذر الشاشة (MainTabView) ليظهر فوق الشريط السفلي لا تحته.
+    var onLogSymptom: () -> Void = {}
+    /// إضافة دواء من الكتالوج بالاسم المختار؛ يُفتح النموذج من الجذر ليظهر فوق الشريط السفلي.
+    var onAddMedication: (String) -> Void = { _ in }
 
 
     @State private var openedMedicationName: String?
+    @State private var isShowingSymptomLog = false
+    @State private var isShowingCatalog = false
     @AppStorage("jorah.medications.sort") private var sortOrder: MedicationSortOrder = .nextDose
 
     private func sorted(_ overviews: [MedicationOverview]) -> [MedicationOverview] {
@@ -55,7 +61,13 @@ struct MedicationsView: View {
         case .stock:
             return overviews.sorted { $0.info.stockFraction < $1.info.stockFraction }
         case .name:
-            return overviews.sorted { $0.info.name.localizedStandardCompare($1.info.name) == .orderedAscending }
+            // ترتيب أبجدي عربي صريح: لا يتأثر بلغة الجهاز، ويعامل «أ إ آ ا» والتشكيل كحرف واحد.
+            let arabic = Locale(identifier: "ar")
+            let options: String.CompareOptions = [.caseInsensitive, .diacriticInsensitive, .widthInsensitive, .numeric]
+            return overviews.sorted {
+                let result = $0.info.name.compare($1.info.name, options: options, range: nil, locale: arabic)
+                return result == .orderedSame ? $0.info.name < $1.info.name : result == .orderedAscending
+            }
         }
     }
 
@@ -68,13 +80,17 @@ struct MedicationsView: View {
             ZStack {
                 AmbientBackground()
 
-                ScrollView {
+                ScrollView(.vertical) {
                     VStack(spacing: JorahMetrics.cardSpacing) {
                         MedicationsSummaryCard(activeCount: overviews.count, lowStockCount: lowStock.count)
 
                         ForEach(model.duplicateMedicationPairs()) { pair in
                             DuplicateWarningCard(pair: pair)
                         }
+
+                        SymptomLogButton(onLog: onLogSymptom, onShowLog: { isShowingSymptomLog = true })
+
+                        DrugCatalogEntryCard { isShowingCatalog = true }
 
                         WasfatyRefillCard()
 
@@ -99,12 +115,21 @@ struct MedicationsView: View {
                     .padding(.vertical, 8)
                     .frame(maxWidth: 560)
                     .frame(maxWidth: .infinity)
+                    // يثبّت العرض على عرض الشاشة فلا تنزاح البطاقات أفقياً مع السحب.
+                    .containerRelativeFrame(.horizontal)
                 }
                 .scrollIndicators(.hidden)
+                .scrollBounceBehavior(.basedOnSize, axes: .vertical)
                 .tabBarInset()
             }
             .navigationTitle("الأدوية")
             .toolbarTitleDisplayMode(.inline)
+            .navigationDestination(isPresented: $isShowingSymptomLog) {
+                SymptomLogListView()
+            }
+            .navigationDestination(isPresented: $isShowingCatalog) {
+                DrugCatalogView(model: model, profile: profile, onAddToMedications: onAddMedication)
+            }
             .navigationDestination(item: $openedMedicationName) { name in
                 MedicationDetailsView(model: model, medicationName: name, profile: profile, caregiverNames: caregiverNames)
 
@@ -112,9 +137,91 @@ struct MedicationsView: View {
 
         }
         .onChange(of: openedMedicationName) {
-            isDetailPresented = openedMedicationName != nil
+            isDetailPresented = openedMedicationName != nil || isShowingCatalog
+        }
+        .onChange(of: isShowingCatalog) {
+            isDetailPresented = openedMedicationName != nil || isShowingCatalog
         }
         .tint(JorahColor.tint)
+    }
+}
+
+/// بطاقة تدخل كتالوج الأدوية الذكي.
+private struct DrugCatalogEntryCard: View {
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                Image(systemName: "books.vertical.fill")
+                    .font(.title3)
+                    .foregroundStyle(.white)
+                    .frame(width: 40, height: 40)
+                    .background(JorahColor.primary, in: Circle())
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("كتالوج الأدوية الذكي")
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(JorahColor.textPrimary)
+                    Text("ابحث عن أي دواء: فئته، وقت تناوله، وتعارضه مع أدويتك")
+                        .font(.caption)
+                        .foregroundStyle(JorahColor.textSecondary)
+                        .multilineTextAlignment(.leading)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.backward")
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(JorahColor.textSecondary)
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity)
+            .glassCard(cornerRadius: JorahMetrics.innerCornerRadius)
+        }
+        .buttonStyle(.pressable)
+    }
+}
+
+/// زر تسجيل عرض يشعر به المريض، يفتح نافذة الاختيار.
+private struct SymptomLogButton: View {
+    let onLog: () -> Void
+    let onShowLog: () -> Void
+
+    var body: some View {
+        VStack(spacing: 6) {
+            logButton
+            Button(action: onShowLog) {
+                Label("سجل أعراضي", systemImage: "list.bullet.rectangle")
+                    .font(.footnote.weight(.semibold))
+                    .frame(maxWidth: .infinity, minHeight: JorahMetrics.minTouchTarget)
+            }
+            .buttonStyle(.pressable)
+        }
+    }
+
+    private var logButton: some View {
+        Button(action: onLog) {
+            HStack(spacing: 12) {
+                Image(systemName: "waveform.path.ecg.rectangle.fill")
+                    .font(.title3)
+                    .foregroundStyle(JorahColor.warning)
+                    .frame(width: 40, height: 40)
+                    .background(JorahColor.warning.opacity(0.14), in: Circle())
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("أشعر بعرض")
+                        .font(.headline)
+                        .foregroundStyle(JorahColor.textPrimary)
+                    Text("سجّل أثراً جانبياً أو تحسساً ليظهر للطبيب")
+                        .font(.caption)
+                        .foregroundStyle(JorahColor.textSecondary)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "plus.circle.fill")
+                    .foregroundStyle(JorahColor.warning)
+            }
+            .padding(JorahMetrics.cardPadding)
+            .frame(maxWidth: .infinity)
+            .glassCard()
+        }
+        .buttonStyle(.pressable)
     }
 }
 
@@ -309,38 +416,37 @@ struct StockBar: View {
         .preferredColorScheme(.light)
 }
 
-/// شريط اختيار ترتيب القائمة (رقائق أفقية).
+/// شريط اختيار ترتيب القائمة: رقائق تلتفّ على سطرين عند ضيق العرض بدل تمرير أفقي متداخل
+/// مع التمرير الرأسي (كان يسبب اهتزاز البطاقات وانزياحها أفقياً عند السحب).
 private struct SortBar: View {
     @Binding var sortOrder: MedicationSortOrder
 
     var body: some View {
-        ScrollView(.horizontal) {
-            HStack(spacing: 8) {
-                Label("ترتيب", systemImage: "arrow.up.arrow.down")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(JorahColor.textSecondary)
-                ForEach(MedicationSortOrder.allCases) { option in
-                    let isSelected = option == sortOrder
-                    Button {
-                        withAnimation(.spring(duration: 0.3)) { sortOrder = option }
-                    } label: {
-                        Label(option.title, systemImage: option.symbolName)
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(isSelected ? .white : JorahColor.textPrimary)
-                            .padding(.horizontal, 12)
-                            .frame(height: 34)
-                            .background(
-                                isSelected ? AnyShapeStyle(JorahColor.primary) : AnyShapeStyle(Color.primary.opacity(0.06)),
-                                in: Capsule()
-                            )
-                    }
-                    .buttonStyle(.pressable)
-                    .accessibilityAddTraits(isSelected ? .isSelected : [])
+        WrappingLayout(spacing: 8) {
+            Label("ترتيب", systemImage: "arrow.up.arrow.down")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(JorahColor.textSecondary)
+                .frame(height: 34)
+            ForEach(MedicationSortOrder.allCases) { option in
+                let isSelected = option == sortOrder
+                Button {
+                    withAnimation(.spring(duration: 0.3)) { sortOrder = option }
+                } label: {
+                    Label(option.title, systemImage: option.symbolName)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(isSelected ? .white : JorahColor.textPrimary)
+                        .padding(.horizontal, 12)
+                        .frame(height: 34)
+                        .background(
+                            isSelected ? AnyShapeStyle(JorahColor.primary) : AnyShapeStyle(Color.primary.opacity(0.06)),
+                            in: Capsule()
+                        )
                 }
+                .buttonStyle(.pressable)
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
             }
-            .padding(.vertical, 2)
         }
-        .scrollIndicators(.hidden)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

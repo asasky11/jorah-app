@@ -35,7 +35,7 @@ struct PrescriptionImportCard: View {
 
 /// نافذة الاستيراد: حقل لصق النص، زر رفع صورة الوصفة (تُحلَّل نصاً عبر OCR)، ثم قائمة الأدوية
 /// المكتشفة بثقة ليختار المستخدم ما يريد إضافته.
-private struct PrescriptionImportWindow: View {
+struct PrescriptionImportWindow: View {
     let model: HomeModel
     let onDismiss: () -> Void
 
@@ -110,6 +110,7 @@ private struct PrescriptionImportWindow: View {
                                     ExtractedMedicationRow(
                                         item: item,
                                         isSelected: selectedIDs.contains(item.id),
+                                        isAlreadyAdded: isAlreadyAdded(item),
                                         onToggle: { toggle(item.id) }
                                     )
                                     if index < extracted.count - 1 { FormDivider() }
@@ -152,8 +153,19 @@ private struct PrescriptionImportWindow: View {
 
     private func analyze() {
         extracted = PrescriptionImportParser.extractMedications(from: text)
-        selectedIDs = Set(extracted.map(\.id))
+        // الأدوية المضافة مسبقاً تُعرض للعلم لكن لا تُحدَّد ولا تُكرَّر.
+        selectedIDs = Set(extracted.filter { !isAlreadyAdded($0) }.map(\.id))
         hasAnalyzed = true
+    }
+
+    /// هل الدواء مضاف فعلاً؟ بالاسم نفسه، أو بنفس المادة الفعالة في الكتالوج (اسم تجاري آخر لنفس الدواء).
+    private func isAlreadyAdded(_ item: PrescriptionImportParser.ExtractedMedication) -> Bool {
+        let key = DrugCatalog.normalizedKey(item.name)
+        return model.medications.contains { existing in
+            if DrugCatalog.normalizedKey(existing.name) == key { return true }
+            guard let ingredientID = item.match?.entry.id else { return false }
+            return DrugCatalog.matches(for: existing.name, limit: 1).first(where: { $0.isConfident })?.entry.id == ingredientID
+        }
     }
 
     /// يحمّل بيانات الصورة المختارة ويستخرج نصها عبر Vision، ثم يضيفه إلى حقل النص القابل للتعديل.
@@ -179,7 +191,7 @@ private struct PrescriptionImportWindow: View {
 
     /// يسجّل كل دواء محدد ببطاقته الافتراضية، ويجدول جرعاته اليومية بعدد المرات المستخرج من النص.
     private func addSelected() {
-        for item in extracted where selectedIDs.contains(item.id) {
+        for item in extracted where selectedIDs.contains(item.id) && !isAlreadyAdded(item) {
             let doseTimes = ReminderItem.defaultDoseTimes(count: item.dosesPerDay)
             let occurrences = ReminderItem.medicationOccurrences(
                 title: item.name,
@@ -199,12 +211,13 @@ private struct PrescriptionImportWindow: View {
 private struct ExtractedMedicationRow: View {
     let item: PrescriptionImportParser.ExtractedMedication
     let isSelected: Bool
+    var isAlreadyAdded = false
     let onToggle: () -> Void
 
     var body: some View {
         Button(action: onToggle) {
             HStack(spacing: 12) {
-                Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                Image(systemName: isAlreadyAdded ? "checkmark.seal.fill" : (isSelected ? "checkmark.circle.fill" : "circle"))
                     .font(.title3)
                     .foregroundStyle(isSelected ? JorahColor.success : JorahColor.textSecondary)
                 VStack(alignment: .leading, spacing: 2) {
@@ -217,15 +230,23 @@ private struct ExtractedMedicationRow: View {
                         .lineLimit(1)
                 }
                 Spacer(minLength: 4)
-                Text(item.dosesPerDay == 1 ? "مرة/يوم" : "\(item.dosesPerDay) مرات/يوم")
-                    .font(.caption2.weight(.bold))
-                    .foregroundStyle(JorahColor.warning)
+                if isAlreadyAdded {
+                    Text("مضاف مسبقاً")
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(JorahColor.textSecondary)
+                } else {
+                    Text(item.dosesPerDay == 1 ? "مرة/يوم" : "\(item.dosesPerDay) مرات/يوم")
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(JorahColor.warning)
+                }
             }
             .frame(minHeight: JorahMetrics.minTouchTarget)
             .contentShape(Rectangle())
         }
         .buttonStyle(.pressable)
-        .accessibilityLabel("\(item.name)، \(item.dosesPerDay) مرات في اليوم")
+        .disabled(isAlreadyAdded)
+        .opacity(isAlreadyAdded ? 0.55 : 1)
+        .accessibilityLabel(isAlreadyAdded ? "\(item.name)، مضاف مسبقاً" : "\(item.name)، \(item.dosesPerDay) مرات في اليوم")
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
     }
 }

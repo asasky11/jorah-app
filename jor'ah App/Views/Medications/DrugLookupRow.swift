@@ -20,7 +20,16 @@ struct DrugLookupRow: View {
     @State private var phase: Phase = .idle
 
     var body: some View {
-        Group {
+        VStack(spacing: 0) {
+            // مرساة شفافة دائمة تحمل المهمة: الحالة الخاملة تعرض EmptyView والمهام لا تعمل على محتوى فارغ.
+            Color.clear
+                .frame(height: 0)
+                .task(id: name) {
+                    try? await Task.sleep(for: .milliseconds(900))
+                    guard !Task.isCancelled else { return }
+                    await lookup()
+                }
+            Group {
             switch phase {
             case .idle, .dismissed:
                 EmptyView()
@@ -45,14 +54,9 @@ struct DrugLookupRow: View {
                     Task { await lookup() }
                 }
             }
+            }
         }
         .animation(.spring(duration: 0.3), value: phase)
-        // يبدأ البحث بعد توقف الكتابة قليلاً، ويُلغى تلقائياً مع كل تغيير في الاسم.
-        .task(id: name) {
-            try? await Task.sleep(for: .milliseconds(900))
-            guard !Task.isCancelled else { return }
-            await lookup()
-        }
     }
 
     private func lookup() async {
@@ -127,6 +131,17 @@ private struct ResultCard: View {
                 Spacer(minLength: 0)
             }
 
+            if result.arabicBrand != nil || result.strength != nil {
+                Text([result.arabicBrand.map { "مسجل باسم «\($0)»" }, result.strength.flatMap { $0.isEmpty ? nil : "التركيز \($0)" }, result.dosageForm.flatMap { $0.isEmpty ? nil : $0 }].compactMap { $0 }.joined(separator: " · "))
+                    .font(.caption)
+                    .foregroundStyle(JorahColor.textSecondary)
+            }
+            if !result.isClassVerified {
+                Text("الفئة الدوائية غير محددة في المصادر الرسمية؛ لن تُحسب التعارضات لهذا الدواء.")
+                    .font(.caption)
+                    .foregroundStyle(JorahColor.warning)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             Text("تحقق من مطابقة الاسم العلمي مع ما على العبوة أو اسأل الصيدلي قبل الاعتماد. بعد الاعتماد تعمل التعارضات والجدولة الذكية لهذا الدواء.")
                 .font(.caption2)
                 .foregroundStyle(JorahColor.textSecondary)

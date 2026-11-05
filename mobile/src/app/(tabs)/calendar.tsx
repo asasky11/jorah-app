@@ -7,7 +7,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { AppointmentRow } from '@/components/appointments/AppointmentRow';
 import { MonthGrid, addMonths, hijriMonthTitle, monthTitle, startOfMonth } from '@/components/calendar/MonthGrid';
 import { Card, CardHeader, Divider, Ionicons, PillIcon, ProgressRing, T, type IconName } from '@/components/ui';
-import { appointmentConflicts, appointmentsInMonth, eventTypesByDay, formatTime, monthlyAdherence, type ReminderItem, type ReminderType } from '@/lib/model';
+import { canActOnDose, appointmentConflicts, appointmentsInMonth, eventTypesByDay, formatTime, monthlyAdherence, type ReminderItem, type ReminderType } from '@/lib/model';
 import { useStore, useToday } from '@/lib/store';
 import { useNow } from '@/lib/useNow';
 import { metrics, useColors } from '@/theme';
@@ -213,7 +213,7 @@ function DoseCard({ item }: { item: ReminderItem }) {
           </T>
         </View>
       </Pressable>
-      {item.status === 'pending' && (
+      {item.status === 'pending' && canActOnDose(item) && (
         <View style={{ flexDirection: 'row', gap: 8 }}>
           <ActionChip title="تم التناول" icon="checkmark-circle-outline" tint={colors.success} onPress={() => markTaken(item.id)} />
           <ActionChip title="تأجيل ١٥ د" icon="alarm-outline" tint={colors.warning} onPress={() => snooze(item.id)} />

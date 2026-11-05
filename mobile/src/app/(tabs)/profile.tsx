@@ -107,6 +107,8 @@ export default function Profile() {
           <RowDivider />
           <HubRow icon="id-card" title="بطاقة التعريف الطبية" subtitle="الاسم والأمراض والأدوية ورقم الطوارئ، للمشاركة والطباعة" tint={colors.primary} href="/medical-id" />
           <RowDivider />
+          <HubRow icon="document-text" title="تقرير الطبيب" subtitle="الأدوية والأعراض والقياسات الحيوية في ملف يقدَّم للطبيب" tint={colors.primary} href="/doctor-report" />
+          <RowDivider />
           <HubRow icon="watch" title="صحتي والساعة الذكية" subtitle="نبض القلب، الأكسجين، النوم، تخطيط القلب" tint="#C2185B" href="/health" />
           <RowDivider />
           <HubRow icon="checkbox" title="التقييمات الصحية" subtitle="اختبار خطر ما قبل السكري بنقاط لكل إجابة" tint={colors.primary} href="/assessments" />

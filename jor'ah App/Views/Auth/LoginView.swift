@@ -13,6 +13,7 @@ struct LoginView: View {
     @State private var password = ""
     @State private var confirmation = ""
     @State private var isShowingResetConfirmation = false
+    @State private var shownPolicy: LegalPolicy?
     @FocusState private var focusedField: Field?
 
     private enum Field { case name, email, password, confirmation }
@@ -91,7 +92,7 @@ struct LoginView: View {
                             GoogleSignInButton { model.signInWithGoogle() }
                         }
 
-                        AuthFooter(mode: $mode)
+                        AuthFooter(mode: $mode, onShowPolicy: { shownPolicy = $0 })
 
                         // تجربة التطبيق دون حساب ببيانات تجريبية تُحذف عند تسجيل الدخول لاحقاً.
                         Button {
@@ -125,6 +126,9 @@ struct LoginView: View {
                 .scrollDismissesKeyboard(.interactively)
                 .scrollIndicators(.hidden)
             }
+        }
+        .centeredModal(item: $shownPolicy) { policy in
+            PolicyWindow(policy: policy, onDismiss: { shownPolicy = nil })
         }
         .alert("تنبيه", isPresented: Binding(
             get: { model.errorMessage != nil },
@@ -332,6 +336,7 @@ struct GoogleLogo: View {
 /// التذييل: رابط التبديل بين الوضعين، ثم نص الخصوصية بخط 11 نقطة.
 private struct AuthFooter: View {
     @Binding var mode: AuthMode
+    let onShowPolicy: (LegalPolicy) -> Void
 
     var body: some View {
         VStack(spacing: 24) {
@@ -353,6 +358,15 @@ private struct AuthFooter: View {
                 .font(.system(size: 11))
                 .foregroundStyle(JorahColor.textSecondary)
                 .multilineTextAlignment(.center)
+
+            HStack(spacing: 6) {
+                Button(LegalPolicy.privacy.title) { onShowPolicy(.privacy) }
+                Text("·")
+                Button(LegalPolicy.terms.title) { onShowPolicy(.terms) }
+            }
+            .font(.system(size: 12, weight: .semibold))
+            .foregroundStyle(JorahColor.success)
+            .frame(minHeight: JorahMetrics.minTouchTarget)
         }
     }
 }

@@ -17,12 +17,19 @@ struct SettingsView: View {
     /// حالة ربط التقويم لعرضها تحت مفتاحي Apple وGoogle.
     @Environment(CalendarSyncService.self) private var calendarSync: CalendarSyncService?
     @Environment(ICloudBackupService.self) private var iCloudBackup: ICloudBackupService?
+    /// المرضى الذين هذا الحساب شريك رعاية لهم؛ يُزال منهم عند حذف الحساب.
+    @Environment(PatientLinkModel.self) private var patientLink: PatientLinkModel?
 
     @State private var isPickingTone = false
     @State private var isShowingAbout = false
+    @State private var shownPolicy: LegalPolicy?
     @State private var isShowingWhatsNew = false
+    @State private var isTakingSurvey = false
     @State private var isConfirmingSignOut = false
+    @State private var isDeletingAccount = false
     @State private var infoMessage: String?
+
+    /// الأعطال المفتوحة (بلا تحذيرات التطوير) لعرض عددها بجانب رابط سجل المطور.
 
     var body: some View {
         @Bindable var settingsModel = settingsModel
@@ -52,10 +59,16 @@ struct SettingsView: View {
                         FormDivider()
                         SettingToggle(symbolName: "megaphone.fill", title: "مناسبات التوعية الصحية", subtitle: "ثيم وإعلان في شهر سرطان الثدي واليوم العالمي للسكري وغيرها", isOn: $settingsModel.settings.awarenessCampaigns)
                         FormDivider()
+                        SettingToggle(symbolName: "checkmark.shield.fill", title: "تحذيرات هيئة الغذاء والدواء", subtitle: "من الموقع الرسمي sfda.gov.sa: ما يخصّ أدويتك فوراً، وتحذيرات الغذاء والدواء العامة مجمّعة", isOn: $settingsModel.settings.sfdaAlerts)
+                        FormDivider()
+                        SettingToggle(symbolName: "thermometer.sun.fill", title: "تنبيه الحر قبل الجرعة", subtitle: "قبل جرعة أدوية الضغط والمدرّات بنصف ساعة عند بلوغ الحرارة ٤٠°م، مع نصيحة بالماء. يرسل موقعاً تقريبياً إلى خدمة الطقس", isOn: $settingsModel.settings.heatAlerts)
+                        FormDivider()
                         SettingLinkRow(symbolName: settings.tone.symbolName, title: "صوت التنبيهات", value: settings.tone.title) {
                             isPickingTone = true
                         }
                     }
+
+                    NotificationPlanCard()
 
                     WaterReminderCard(settingsModel: settingsModel, routine: profileModel.profile?.routine ?? .standard)
 
@@ -113,17 +126,23 @@ struct SettingsView: View {
                         }
                         .buttonStyle(.pressable)
                         FormDivider()
-                        Link(destination: URL(string: "https://jorah.app/faq")!) {
+                        NavigationLink {
+                            FAQView()
+                        } label: {
                             SettingRowLabel(symbolName: "questionmark.bubble", title: "الأسئلة الشائعة", value: nil)
                         }
                         .buttonStyle(.pressable)
+                        FormDivider()
+                        SettingLinkRow(symbolName: LegalPolicy.privacy.symbolName, title: LocalizedStringKey(LegalPolicy.privacy.title), value: nil) { shownPolicy = .privacy }
+                        FormDivider()
+                        SettingLinkRow(symbolName: LegalPolicy.terms.symbolName, title: LocalizedStringKey(LegalPolicy.terms.title), value: nil) { shownPolicy = .terms }
                         FormDivider()
                         SettingLinkRow(symbolName: "info.circle", title: "حول جرعة", value: nil) { isShowingAbout = true }
                         FormDivider()
                         SettingLinkRow(symbolName: "sparkles", title: "ما الجديد في هذا الإصدار", value: ReleaseNotes.currentBuildKey) { isShowingWhatsNew = true }
                         FormDivider()
-                        SettingLinkRow(symbolName: "star", title: "تقييم التطبيق", value: nil) {
-                            infoMessage = "سيتوفر التقييم بعد نشر التطبيق في App Store."
+                        SettingLinkRow(symbolName: "star", title: "استطلاع الرأي", value: SurveyService.lastRating.map { String(repeating: "★", count: $0) }) {
+                            isTakingSurvey = true
                         }
                     }
 
@@ -136,6 +155,17 @@ struct SettingsView: View {
                             .frame(maxWidth: .infinity)
                             .frame(height: 52)
                             .glassCard(cornerRadius: JorahMetrics.innerCornerRadius)
+                    }
+                    .buttonStyle(.pressable)
+
+                    Button {
+                        isDeletingAccount = true
+                    } label: {
+                        Label(auth.account?.provider == .guest ? "حذف بياناتي من الجهاز" : "حذف الحساب", systemImage: "trash")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(JorahColor.alert)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: JorahMetrics.minTouchTarget)
                     }
                     .buttonStyle(.pressable)
 
@@ -153,15 +183,36 @@ struct SettingsView: View {
         }
         .navigationTitle("الإعدادات")
         .toolbarTitleDisplayMode(.inline)
-        .toolbar((isPickingTone || isShowingAbout || isShowingWhatsNew) ? .hidden : .visible, for: .navigationBar)
+        .toolbar((isPickingTone || isShowingAbout || isShowingWhatsNew || isDeletingAccount || isTakingSurvey || shownPolicy != nil) ? .hidden : .visible, for: .navigationBar)
+        .centeredModal(isPresented: $isTakingSurvey) {
+            SurveyWindow(uid: auth.account?.firebaseUID, onDismiss: { isTakingSurvey = false })
+        }
         .centeredModal(isPresented: $isShowingWhatsNew) {
             WhatsNewWindow(note: ReleaseNotes.current, onDismiss: { isShowingWhatsNew = false })
         }
         .centeredModal(isPresented: $isPickingTone) {
-            TonePickerWindow(selection: settingsModel.settings.tone, onSelect: { tone in
+            TonePickerWindow(selection: settingsModel.settings.tone, volume: $settingsModel.settings.soundVolume, onSelect: { tone in
                 settingsModel.settings.tone = tone
                 isPickingTone = false
             }, onDismiss: { isPickingTone = false })
+        }
+        .centeredModal(item: $shownPolicy) { policy in
+            PolicyWindow(policy: policy, onDismiss: { shownPolicy = nil })
+        }
+        .centeredModal(isPresented: $isDeletingAccount) {
+            DeleteAccountWindow(
+                auth: auth,
+                onConfirm: { password, apple in
+                    let patientUIDs = patientLink?.patients.map(\.uid) ?? []
+                    let succeeded = await auth.deleteAccount(password: password, apple: apple, followedPatientUIDs: patientUIDs)
+                    if succeeded {
+                        await iCloudBackup?.deleteBackup()
+                        isDeletingAccount = false
+                    }
+                    return succeeded
+                },
+                onDismiss: { isDeletingAccount = false }
+            )
         }
         .centeredModal(isPresented: $isShowingAbout) {
             AboutWindow(versionText: settingsModel.versionText, onDismiss: { isShowingAbout = false })
@@ -659,6 +710,7 @@ private struct SettingRowLabel: View {
 /// نافذة مركزية لاختيار نغمة التنبيه.
 private struct TonePickerWindow: View {
     let selection: NotificationTone
+    @Binding var volume: Double
     let onSelect: (NotificationTone) -> Void
     let onDismiss: () -> Void
 
@@ -666,11 +718,28 @@ private struct TonePickerWindow: View {
         VStack(spacing: 0) {
             ModalHeader(title: "صوت التنبيهات", onCancel: onDismiss)
             VStack(spacing: 8) {
+                HStack(spacing: 10) {
+                    Image(systemName: "speaker.fill")
+                        .font(.caption)
+                        .foregroundStyle(JorahColor.textSecondary)
+                    Slider(value: $volume, in: 0.1...1) { isEditing in
+                        // عند ترك المنزلق تُسمع العيّنة بالدرجة الجديدة.
+                        if !isEditing { TonePreviewPlayer.shared.preview(selection, volume: Float(volume)) }
+                    }
+                    .tint(JorahColor.success)
+                    Image(systemName: "speaker.wave.3.fill")
+                        .font(.caption)
+                        .foregroundStyle(JorahColor.textSecondary)
+                }
+                .padding(.horizontal, 14)
+                .frame(height: 50)
+                .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: JorahMetrics.innerCornerRadius, style: .continuous))
+                .accessibilityLabel("درجة الصوت")
                 ForEach(NotificationTone.allCases) { tone in
                     let isSelected = tone == selection
                     Button {
                         // تُسمع عيّنة النغمة فور الاختيار ليتأكد المستخدم أنها مسموعة على جهازه.
-                        TonePreviewPlayer.shared.preview(tone)
+                        TonePreviewPlayer.shared.preview(tone, volume: Float(volume))
                         onSelect(tone)
                     } label: {
                         HStack(spacing: 12) {
@@ -693,7 +762,7 @@ private struct TonePickerWindow: View {
                     }
                     .buttonStyle(.pressable)
                 }
-                Text("تُسمع عيّنة عند اختيار أي نغمة. خيار «تنبيه منطوق» يرنّ بنغمة النظام في شاشة القفل، ويقرأ نص التذكير بصوت عربي عندما يصل والتطبيق مفتوح. إن كان الهاتف على الصامت فلن يُسمع إلا التنبيه المنطوق.")
+                Text("تُسمع عيّنة عند اختيار أي نغمة. خيار «تنبيه منطوق» يرنّ بنغمة النظام في شاشة القفل، ويقرأ نص التذكير بصوت عربي عندما يصل والتطبيق مفتوح. إن كان الهاتف على الصامت فلن يُسمع إلا التنبيه المنطوق. درجة الصوت أعلاه تخص العيّنة والقراءة المنطوقة داخل التطبيق، أما صوت الإشعار نفسه عند إغلاق التطبيق فيتحكم به صوت الهاتف.")
                     .font(.footnote)
                     .foregroundStyle(JorahColor.textSecondary)
                     .padding(.top, 6)
@@ -727,7 +796,7 @@ private struct AboutWindow: View {
                 Text("جرعة | Jor'ah")
                     .font(.title3.weight(.bold))
                     .foregroundStyle(JorahColor.textPrimary)
-                Text("منظّم الأدوية والمواعيد الطبية، مع رعاية مشتركة للعائلة ووضع مبسّط لكبار السن ومرضى الزهايمر وأصحاب الأمراض المزمنة. بياناتك الصحية تُحفظ مشفّرة ولا تُشارك مع أي طرف إعلاني.")
+                Text("جرعة منظّم للأدوية والمواعيد الطبية، مع رعاية مشتركة للعائلة ووضع مبسّط لكبار السن ومرضى الزهايمر وأصحاب الأمراض المزمنة. نواكب رؤية المملكة العربية السعودية في تطوير الصحة وجودة الحياة، ونبتكر تجربة صحية رقمية تخدم صحة المريض والقائمين على رعاية مرضاهم. بياناتك الصحية تُحفظ مشفّرة ولا تُشارك مع أي طرف إعلاني.")
                     .font(.footnote)
                     .foregroundStyle(JorahColor.textSecondary)
                     .multilineTextAlignment(.center)

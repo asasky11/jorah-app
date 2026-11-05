@@ -81,9 +81,14 @@ private struct OnboardingPageView: View {
             Spacer(minLength: 0)
 
             if page.showsAppLogo {
-                AppLogoView(size: 136)
-                    .shadow(color: .black.opacity(0.12), radius: 16, y: 8)
-                    .accessibilityHidden(true)
+                VStack(spacing: 12) {
+                    AppLogoView(size: 136)
+                        .shadow(color: .black.opacity(0.12), radius: 16, y: 8)
+                        .accessibilityHidden(true)
+                    Text("تجربة صحية رقمية")
+                        .font(.headline)
+                        .foregroundStyle(JorahColor.textSecondary)
+                }
             } else {
                 OnboardingIcon(symbolName: page.symbolName, badgeSymbolName: page.badgeSymbolName, tint: page.tint)
             }

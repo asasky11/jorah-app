@@ -72,6 +72,7 @@ export function NextDoseCard({ item }: { item: ReminderItem }) {
           {isDue ? 'حان وقت الجرعة الآن، ماذا تريد أن تفعل؟' : remainingLabel(time.getTime() - now)}
         </T>
 
+        {isDue ? (
         <View style={{ flexDirection: 'row', gap: 10 }}>
           <PrimaryButton title="تم التناول" icon="checkmark" onPress={() => markTaken(item.id)} height={metrics.buttonHeight} style={{ flex: 1 }} />
           <SecondaryButton
@@ -91,6 +92,7 @@ export function NextDoseCard({ item }: { item: ReminderItem }) {
             />
           )}
         </View>
+        ) : null}
       </Card>
       {isDue && <PulsingBorder />}
     </View>

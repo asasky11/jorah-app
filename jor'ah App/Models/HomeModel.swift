@@ -193,9 +193,16 @@ final class HomeModel {
     private(set) var lastDoseAction: DoseAction?
 
     /// يسجّل تناول الجرعة ووقته الفعلي ويخصم حبة من مخزون الدواء إن كانت الجرعة معلّقة.
+    /// الجرعة الدوائية لا يُتخذ عليها إجراء (تناول، تأجيل، تخطٍّ) قبل موعدها المجدول؛ قبله تُعرض للتذكير فقط.
+    func canAct(on item: ReminderItem, now: Date = .now) -> Bool {
+        item.type != .medication || item.time <= now
+    }
+
     func markTaken(_ id: ReminderItem.ID, now: Date = .now) {
-        guard let item = item(withID: id), item.status != .taken else { return }
+        guard let item = item(withID: id), item.status != .taken, canAct(on: item, now: now) else { return }
         remember(.taken, for: item, at: now)
+        // منسق الإشعارات يتعلم سرعة الاستجابة من زمن التأكيد مقارنة بموعد الجرعة.
+        if item.type == .medication { NotificationAgent.shared.recordDoseAction(scheduledAt: item.time, now: now) }
         update(id) {
             $0.status = .taken
             $0.completedAt = now
@@ -210,7 +217,7 @@ final class HomeModel {
 
     /// يسجّل تناول عدة جرعات دفعة واحدة (الجرعات المتزامنة في بطاقة الجرعة التالية)؛ التراجع يعيدها كلها.
     func markTakenAll(_ ids: [ReminderItem.ID], now: Date = .now) {
-        let pending = ids.compactMap { item(withID: $0) }.filter { $0.status != .taken }
+        let pending = ids.compactMap { item(withID: $0) }.filter { $0.status != .taken && canAct(on: $0, now: now) }
         guard !pending.isEmpty else { return }
         for item in pending {
             update(item.id) {
@@ -228,7 +235,7 @@ final class HomeModel {
     }
 
     func skip(_ id: ReminderItem.ID, now: Date = .now) {
-        guard let item = item(withID: id), item.status == .pending else { return }
+        guard let item = item(withID: id), item.status == .pending, canAct(on: item, now: now) else { return }
         remember(.skipped, for: item, at: now)
         update(id) {
             $0.status = .skipped
@@ -248,7 +255,7 @@ final class HomeModel {
     /// عن موعدها الأصلي، حتى لا يسحبها التأجيل إلى وقت أبكر.
     @discardableResult
     func snooze(_ id: ReminderItem.ID, minutes: Int, now: Date = .now) -> Date? {
-        guard let item = item(withID: id), item.status == .pending else { return nil }
+        guard let item = item(withID: id), item.status == .pending, canAct(on: item, now: now) else { return nil }
         let newTime = max(item.time, now).addingTimeInterval(Double(max(1, minutes)) * 60)
         remember(.snoozed(until: newTime), for: item, at: now)
         update(id) {
@@ -495,7 +502,7 @@ extension HomeModel {
             case .medication where item.status == .pending:
                 if item.time.addingTimeInterval(grace) < now {
                     feed.overdue.append(item)
-                } else if item.time <= now.addingTimeInterval(grace) {
+                } else if item.time <= now {
                     feed.dueNow.append(item)
                 } else {
                     feed.laterToday.append(item)
@@ -570,8 +577,11 @@ extension HomeModel {
 
     /// ملخص لكل دواء نشط لقائمة الأدوية.
     func medicationOverviews(now: Date = .now) -> [MedicationOverview] {
-        medications.map { info in
-            let doses = doses(of: info.name)
+        // تجميع الجرعات حسب اسم الدواء مرة واحدة بدل فلترة وفرز كل العناصر لكل دواء على حدة.
+        let dosesByName = Dictionary(grouping: items.lazy.filter { $0.type == .medication }, by: \.title)
+            .mapValues { $0.sorted { $0.time < $1.time } }
+        return medications.map { info in
+            let doses = dosesByName[info.name] ?? []
             let nextDose = doses.first { $0.status == .pending && $0.time >= now.addingTimeInterval(-overdueGrace) }?.time
                 ?? doses.first { $0.status == .pending }?.time
             let schedule = info.schedule ?? MedicationSchedule.inferred(from: doses, calendar: calendar)
@@ -659,7 +669,9 @@ struct DayAdherence: Identifiable, Equatable {
 
 extension HomeModel {
     /// تقويم ميلادي ثابت لحسابات الشهر، لأن تقويم النظام قد يكون هجرياً.
-    private var gregorian: Calendar { Calendar(identifier: .gregorian) }
+    /// يُنشأ مرة واحدة: كان يُنشأ تقويم جديد عند كل مقارنة داخل حلقات التصفية فيُبطئ فتح شاشة التقويم.
+    private static let gregorianCalendar = Calendar(identifier: .gregorian)
+    private var gregorian: Calendar { Self.gregorianCalendar }
 
     /// جرعات الشهر التي حان وقتها حتى الآن، وكم منها تم تناوله.
     func monthlyAdherence(for month: Date, now: Date = .now) -> (taken: Int, due: Int) {
@@ -679,7 +691,11 @@ extension HomeModel {
 
     /// أزواج المواعيد المتقاربة (ضمن ساعة افتراضياً) في الشهر نفسه، لتنبيه المستخدم بالتعارض.
     func appointmentConflicts(inMonthOf month: Date, within interval: TimeInterval = 60 * 60) -> [(first: ReminderItem, second: ReminderItem)] {
-        let monthAppointments = appointments(inMonthOf: month)
+        appointmentConflicts(among: appointments(inMonthOf: month), within: interval)
+    }
+
+    /// التعارضات ضمن مواعيد مرتّبة زمنياً سبق حسابها، لتجنّب إعادة تصفية كل العناصر.
+    func appointmentConflicts(among monthAppointments: [ReminderItem], within interval: TimeInterval = 60 * 60) -> [(first: ReminderItem, second: ReminderItem)] {
         var conflicts: [(first: ReminderItem, second: ReminderItem)] = []
         for (index, first) in monthAppointments.enumerated() {
             for second in monthAppointments.dropFirst(index + 1) {

@@ -53,6 +53,7 @@ export default function ProfileSetup() {
     ageGroup: 'from40To59',
     conditions: [],
     healthNotes: '',
+    allergies: '',
     isAlzheimerModeEnabled: false,
     caregiverPhone: '',
     prefersLightInterface: false,
@@ -257,8 +258,13 @@ function HealthStep({ draft, update }: StepProps) {
       </Card>
 
       <Card>
+        <CardHeader title="الحساسية" icon="alert-circle" tint={colors.alert} />
+        <MultilineField icon="reorder-three-outline" placeholder="حساسية أدوية أو أطعمة، مثل البنسلين (اختياري)" value={draft.allergies ?? ''} onChangeText={(allergies) => update({ allergies })} />
+      </Card>
+
+      <Card>
         <CardHeader title="ملاحظات صحية" icon="document-text" tint={colors.warning} />
-        <MultilineField icon="reorder-three-outline" placeholder="حساسية أدوية، عمليات سابقة… (اختياري)" value={draft.healthNotes ?? ''} onChangeText={(healthNotes) => update({ healthNotes })} />
+        <MultilineField icon="reorder-three-outline" placeholder="عمليات سابقة، أمراض أخرى… (اختياري)" value={draft.healthNotes ?? ''} onChangeText={(healthNotes) => update({ healthNotes })} />
       </Card>
 
       <DailyRoutineCard routine={draft.routine ?? standardRoutine} onChange={(routine) => update({ routine })} />

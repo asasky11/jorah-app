@@ -80,6 +80,8 @@ struct AppSettings: Codable, Equatable {
     var refillReminders = true
     var timeSensitiveAlerts = true
     var tone: NotificationTone = .gentleBell
+    /// درجة صوت النغمة المسموعة داخل التطبيق (عيّنة الاختيار وقراءة التذكير المنطوقة)، من ٠٫١ إلى ١.
+    var soundVolume = 1.0
     var appleCalendarSync = false
     var googleCalendarSync = false
     var autoSync = true
@@ -101,6 +103,10 @@ struct AppSettings: Codable, Equatable {
     var waterReminders = false
     /// الفاصل بين تذكيرات الماء بالساعات (٢ أو ٣ أو ٤).
     var waterIntervalHours = 2
+    /// إشعارات تحذيرات هيئة الغذاء والدواء (المطابقة لأدوية المريض فوراً، والعامة مجمّعة).
+    var sfdaAlerts = true
+    /// تنبيه الحر قبل جرعات الأدوية المتأثرة به (الجرعة التكيفية)؛ يستخدم الموقع التقريبي لجلب الطقس.
+    var heatAlerts = true
 
     init() {}
 
@@ -114,6 +120,7 @@ struct AppSettings: Codable, Equatable {
         refillReminders = try container.decodeIfPresent(Bool.self, forKey: .refillReminders) ?? defaults.refillReminders
         timeSensitiveAlerts = try container.decodeIfPresent(Bool.self, forKey: .timeSensitiveAlerts) ?? defaults.timeSensitiveAlerts
         tone = try container.decodeIfPresent(NotificationTone.self, forKey: .tone) ?? defaults.tone
+        soundVolume = try container.decodeIfPresent(Double.self, forKey: .soundVolume) ?? defaults.soundVolume
         appleCalendarSync = try container.decodeIfPresent(Bool.self, forKey: .appleCalendarSync) ?? defaults.appleCalendarSync
         googleCalendarSync = try container.decodeIfPresent(Bool.self, forKey: .googleCalendarSync) ?? defaults.googleCalendarSync
         autoSync = try container.decodeIfPresent(Bool.self, forKey: .autoSync) ?? defaults.autoSync
@@ -128,6 +135,8 @@ struct AppSettings: Codable, Equatable {
         shareHealthWithCaregivers = try container.decodeIfPresent(Bool.self, forKey: .shareHealthWithCaregivers) ?? defaults.shareHealthWithCaregivers
         waterReminders = try container.decodeIfPresent(Bool.self, forKey: .waterReminders) ?? defaults.waterReminders
         waterIntervalHours = try container.decodeIfPresent(Int.self, forKey: .waterIntervalHours) ?? defaults.waterIntervalHours
+        sfdaAlerts = try container.decodeIfPresent(Bool.self, forKey: .sfdaAlerts) ?? defaults.sfdaAlerts
+        heatAlerts = try container.decodeIfPresent(Bool.self, forKey: .heatAlerts) ?? defaults.heatAlerts
     }
 }
 

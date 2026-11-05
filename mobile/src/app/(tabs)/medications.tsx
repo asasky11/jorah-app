@@ -1,26 +1,78 @@
 import { TAB_BAR_INSET } from './_layout';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Clipboard from 'expo-clipboard';
 import { router } from 'expo-router';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Alert, Linking, Modal, Platform, Pressable, ScrollView, View } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ScreenHeader } from '@/components/ScreenHeader';
 import { PillVisual } from '@/components/medications/PillVisual';
+import { PrescriptionImportCard } from '@/components/medications/PrescriptionImportCard';
 import { StockBar } from '@/components/medications/StockBar';
-import { Card, CardHeader, EmptyState, Ionicons, PrimaryButton, SecondaryButton, T } from '@/components/ui';
-import { formatTime, instructionTitles, isLowStock, medicationOverviews, minutesLabel, toArabicDigits, type MedicationOverview } from '@/lib/model';
+import { SymptomLogCard } from '@/components/medications/SymptomLogCard';
+import { Card, CardHeader, Chip, EmptyState, Ionicons, PrimaryButton, SecondaryButton, T, type IconName } from '@/components/ui';
+import { formatTime, instructionTitles, isLowStock, medicationOverviews, minutesLabel, stockFraction, toArabicDigits, type MedicationOverview } from '@/lib/model';
 import { useStore } from '@/lib/store';
 import { useNow } from '@/lib/useNow';
 import { parseRefillNotice, WASFATY_URL, type RefillNotice } from '@/lib/wasfatySMS';
 import { metrics, useColors } from '@/theme';
+
+/** ترتيب قائمة الأدوية (MedicationSortOrder في iOS). */
+type SortOrder = 'nextDose' | 'period' | 'stock' | 'name';
+
+const sortOptions: { value: SortOrder; title: string; icon: IconName }[] = [
+  { value: 'nextDose', title: 'الجرعة الأقرب', icon: 'time-outline' },
+  { value: 'period', title: 'فترة اليوم', icon: 'sunny-outline' },
+  { value: 'stock', title: 'المخزون', icon: 'cube-outline' },
+  { value: 'name', title: 'الاسم', icon: 'text-outline' },
+];
+
+const SORT_KEY = 'jorah.medications.sort';
+
+/**
+ * الترتيب الأبجدي عربي صريح: لا يتأثر بلغة الجهاز، ويعامل «أ إ آ ا» والتشكيل كحرف واحد، والأرقام رقمياً
+ * («كونكور ٥» قبل «كونكور ١٠»). عند التساوي يُستخدم ترتيب ثابت حتى لا تتبدل القائمة.
+ */
+const collator = new Intl.Collator('ar', { sensitivity: 'base', numeric: true });
+
+function sortOverviews(overviews: MedicationOverview[], order: SortOrder): MedicationOverview[] {
+  switch (order) {
+    case 'nextDose':
+      // medicationOverviews يرتبها أصلاً بالجرعة الأقرب.
+      return overviews;
+    case 'period':
+      // بأول وقت في جدول اليوم: الصباح فالظهر فالمساء فالليل.
+      return [...overviews].sort((a, b) => {
+        const first = a.dailyMinutes[0] ?? Number.MAX_SAFE_INTEGER;
+        const second = b.dailyMinutes[0] ?? Number.MAX_SAFE_INTEGER;
+        return first === second ? collator.compare(a.info.name, b.info.name) : first - second;
+      });
+    case 'stock':
+      return [...overviews].sort((a, b) => stockFraction(a.info) - stockFraction(b.info));
+    case 'name':
+      return [...overviews].sort((a, b) => collator.compare(a.info.name, b.info.name) || (a.info.name < b.info.name ? -1 : 1));
+  }
+}
 
 /** تبويب «الأدوية» (Views/Medications/MedicationsView.swift): ملخص المخزون، رسائل وصفتي، وقائمة الأدوية النشطة. */
 export default function Medications() {
   const colors = useColors();
   const { snapshot } = useStore();
   const now = useNow();
-  const overviews = useMemo(() => medicationOverviews(snapshot, new Date(now)), [snapshot, now]);
+  const [sortOrder, setSortOrder] = useState<SortOrder>('nextDose');
+  useEffect(() => {
+    AsyncStorage.getItem(SORT_KEY)
+      .then((saved) => {
+        if (sortOptions.some((option) => option.value === saved)) setSortOrder(saved as SortOrder);
+      })
+      .catch(() => undefined);
+  }, []);
+  const chooseSort = (order: SortOrder) => {
+    setSortOrder(order);
+    AsyncStorage.setItem(SORT_KEY, order).catch(() => undefined);
+  };
+  const overviews = useMemo(() => sortOverviews(medicationOverviews(snapshot, new Date(now)), sortOrder), [snapshot, now, sortOrder]);
   const lowStockCount = overviews.filter((o) => isLowStock(o.info)).length;
 
   return (
@@ -41,6 +93,23 @@ export default function Medications() {
           </View>
         </Card>
 
+        <PrescriptionImportCard />
+
+        <SymptomLogCard />
+
+        <Pressable accessibilityRole="button" onPress={() => router.push('/drug-catalog')}>
+          <Card style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+            <View style={{ width: 40, height: 40, borderRadius: 20, backgroundColor: colors.primary, alignItems: 'center', justifyContent: 'center' }}>
+              <Ionicons name="library" size={20} color="#fff" />
+            </View>
+            <View style={{ flex: 1, gap: 2 }}>
+              <T weight="bold" size={15}>كتالوج الأدوية الذكي</T>
+              <T size={12} color={colors.textSecondary}>ابحث عن أي دواء: فئته، وقت تناوله، وتعارضه مع أدويتك</T>
+            </View>
+            <Ionicons name="chevron-back" size={16} color={colors.textSecondary} />
+          </Card>
+        </Pressable>
+
         <WasfatyRefillCard />
 
         {overviews.length === 0 ? (
@@ -49,6 +118,16 @@ export default function Medications() {
           </Card>
         ) : (
           <View style={{ gap: 10 }}>
+            {/* رقائق الترتيب تلتفّ على أسطر عند ضيق العرض بدل تمرير أفقي متداخل مع التمرير الرأسي. */}
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                <Ionicons name="swap-vertical" size={14} color={colors.textSecondary} />
+                <T size={12} weight="semibold" color={colors.textSecondary}>ترتيب</T>
+              </View>
+              {sortOptions.map((option) => (
+                <Chip key={option.value} title={option.title} icon={option.icon} selected={sortOrder === option.value} onPress={() => chooseSort(option.value)} tint={colors.primary} />
+              ))}
+            </View>
             {overviews.map((overview) => (
               <MedicationOverviewCard key={overview.info.name} overview={overview} />
             ))}

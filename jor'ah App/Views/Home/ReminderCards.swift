@@ -22,11 +22,11 @@ private struct MedicationCardContent: View {
     let showsQuickActions: Bool
 
     private static let overdueGrace: TimeInterval = 15 * 60
-    /// تظهر الأزرار السريعة قبل الموعد بنصف ساعة.
-    private static let earlyWindow: TimeInterval = 30 * 60
+    /// الأزرار السريعة تظهر عند موعد الجرعة المجدول فقط؛ قبله تبقى البطاقة للتذكير.
+    private var isDue: Bool { item.time <= now }
 
     private var isActionable: Bool {
-        showsQuickActions && item.status == .pending && item.time.addingTimeInterval(-Self.earlyWindow) <= now
+        showsQuickActions && item.status == .pending && isDue
     }
 
     private var statusLine: (text: String, tint: Color)? {
@@ -127,7 +127,9 @@ private struct MedicationCardContent: View {
         .opacity(item.status == .pending ? 1 : 0.75)
         .animation(.spring(duration: 0.3), value: isActionable)
         .contextMenu {
-            if item.status == .pending {
+            if item.status == .pending && !isDue {
+                // جرعة لم يحن موعدها: لا إجراء عليها.
+            } else if item.status == .pending {
                 Button("تم التناول", systemImage: "checkmark.circle") {
                     model.markTaken(item.id)
                 }

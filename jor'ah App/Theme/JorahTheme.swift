@@ -72,16 +72,24 @@ extension StringProtocol {
     }
 }
 
+/// يحاذي النص حسب محتواه دون تغيير اتجاه التخطيط؛ تغيير `layoutDirection` أثناء الكتابة يُعيد تهيئة
+/// الحقل فيضيع الحرف المكتوب لحظة تبدّل الاتجاه، ويقلب الأيقونة المجاورة معه.
+private struct AdaptiveTextDirectionModifier: ViewModifier {
+    let text: String
+    @Environment(\.layoutDirection) private var layoutDirection
+
+    func body(content: Content) -> some View {
+        // `.leading` يتبع اتجاه الواجهة؛ إن خالف اتجاه النص اتجاه الواجهة (إنجليزي داخل واجهة عربية) نستخدم `.trailing`.
+        content.multilineTextAlignment(text.naturalWritingDirection == layoutDirection ? .leading : .trailing)
+    }
+}
+
 extension View {
-    /// يضبط اتجاه خانة نصية واحدة ومحاذاتها حسب محتواها الفعلي عند كل تغيير، بدل اتجاه الواجهة العام.
+    /// يحاذي خانة نصية حسب محتواها الفعلي (عربي → يمين، لاتيني → يسار) مع بقاء اتجاه التخطيط ثابتاً.
     /// يناسب حقول الاسم والعنوان والملاحظات التي قد تُكتب بالعربية أو الإنجليزية؛ لا يناسب حقول
     /// الأرقام أو البريد أو الهاتف التي تبقى يسارية دائماً بصرف النظر عن أول حرف.
     func adaptiveTextDirection(for text: some StringProtocol) -> some View {
-        // `.leading` يتبع الاتجاه المضبوط هنا: يمين للعربية ويسار للإنجليزية.
-        // (`.trailing` في اتجاه من اليمين لليسار يعني الجهة اليسرى، فكان يلصق النص العربي يساراً.)
-        return self
-            .environment(\.layoutDirection, text.naturalWritingDirection)
-            .multilineTextAlignment(.leading)
+        modifier(AdaptiveTextDirectionModifier(text: String(text)))
     }
 }
 
@@ -109,15 +117,30 @@ enum JorahMetrics {
 /// بطاقة زجاجية معتمة بحواف ناعمة وإطار مضيء خفيف، وهي الحاوية الأساسية في التطبيق.
 struct GlassCardModifier: ViewModifier {
     var cornerRadius: CGFloat
+    /// مفتاحان لشاشة المطوّر لعزل سبب البطء: الطمس المباشر والظل من أغلى ما يرسمه الـ GPU.
+    @AppStorage(DevPerformanceFlags.disableBlurKey) private var disableBlur = false
+    @AppStorage(DevPerformanceFlags.disableShadowKey) private var disableShadow = false
 
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         content
-            .background(.ultraThinMaterial, in: shape)
+            .background {
+                if disableBlur {
+                    shape.fill(JorahColor.background)
+                } else {
+                    shape.fill(.ultraThinMaterial)
+                }
+            }
             .background(JorahColor.cardSurface, in: shape)
             .overlay(shape.strokeBorder(Color.primary.opacity(0.08), lineWidth: 1))
-            .shadow(color: Color.black.opacity(0.08), radius: 10, x: 0, y: 5)
+            .shadow(color: Color.black.opacity(disableShadow ? 0 : 0.08), radius: disableShadow ? 0 : 10, x: 0, y: disableShadow ? 0 : 5)
     }
+}
+
+/// مفاتيح تجارب الأداء في شاشة المطوّر؛ الافتراضي مطفأ فلا أثر لها على المستخدم العادي.
+enum DevPerformanceFlags {
+    static let disableBlurKey = "jorah.dev.disableBlur"
+    static let disableShadowKey = "jorah.dev.disableShadow"
 }
 
 extension View {

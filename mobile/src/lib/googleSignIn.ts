@@ -10,7 +10,7 @@ import { Platform } from 'react-native';
  */
 
 /** معرّف عميل الويب (OAuth client_type 3 في google-services.json) الذي يصدر idToken لـ Firebase. */
-export const GOOGLE_WEB_CLIENT_ID = process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID ?? '971411962242-gf39md791i98fa4edpndsnginp32n6ne.apps.googleusercontent.com';
+export const GOOGLE_WEB_CLIENT_ID = process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID ?? '';
 
 type GoogleSigninModule = typeof import('@react-native-google-signin/google-signin');
 
@@ -55,6 +55,8 @@ export async function signInWithGoogle(auth: Auth): Promise<GoogleSignInResult> 
       if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') return { status: 'cancelled' };
       if (code === 'auth/popup-blocked') return { status: 'error', message: 'حظر المتصفح نافذة تسجيل Google. اسمح بالنوافذ المنبثقة ثم حاول مجدداً.' };
       if (code === 'auth/unauthorized-domain') return { status: 'error', message: 'هذا النطاق غير مسموح به في إعدادات Firebase. أضفه ضمن Authorized domains ثم حاول مجدداً.' };
+      // مفتاح واجهة Firebase مقيّد بمواقع محددة في Google Cloud ولا يشمل نطاق الموقع أو نطاق معالج تسجيل الدخول.
+      if (code.startsWith('auth/requests-from-referer')) return { status: 'error', message: 'مفتاح Firebase مقيّد بمواقع لا تشمل هذا الموقع. من Google Cloud ← Credentials أضف نطاق الموقع ونطاق jorah-app.firebaseapp.com إلى قيود المفتاح.' };
       const message = (error as { message?: string })?.message;
       return { status: 'error', message: message ? `تعذر تسجيل الدخول عبر Google: ${message}` : 'تعذر تسجيل الدخول عبر Google.' };
     }
@@ -79,8 +81,12 @@ export async function signInWithGoogle(auth: Auth): Promise<GoogleSignInResult> 
     if (code === statusCodes.SIGN_IN_CANCELLED) return { status: 'cancelled' };
     if (code === statusCodes.IN_PROGRESS) return { status: 'error', message: 'تسجيل الدخول جارٍ بالفعل.' };
     if (code === statusCodes.PLAY_SERVICES_NOT_AVAILABLE) return { status: 'error', message: 'خدمات Google Play غير متوفرة أو تحتاج تحديثاً على هذا الجهاز.' };
-    if (code === 'DEVELOPER_ERROR' || code === '10') {
-      return { status: 'error', message: 'إعداد Google غير مكتمل لهذا البناء (بصمة SHA-1 أو معرّف العميل). راجع FIREBASE_SETUP.md.' };
+    // DEVELOPER_ERROR (الرمز 10): بصمة مفتاح توقيع هذا البناء غير مسجّلة في Firebase لتطبيق أندرويد، أو معرّف عميل الويب خاطئ.
+    if (code === 'DEVELOPER_ERROR' || code === '10' || String((error as { message?: string })?.message ?? '').includes('DEVELOPER_ERROR')) {
+      return {
+        status: 'error',
+        message: 'هذه النسخة من التطبيق غير مسجّلة لتسجيل Google بعد. ثبّت أحدث نسخة من جرعة، أو سجّل بالبريد وكلمة المرور الآن.',
+      };
     }
     const message = (error as { message?: string })?.message;
     return { status: 'error', message: message ? `تعذر تسجيل الدخول عبر Google: ${message}` : 'تعذر تسجيل الدخول عبر Google.' };

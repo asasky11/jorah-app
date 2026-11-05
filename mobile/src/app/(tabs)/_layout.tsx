@@ -1,8 +1,11 @@
 import { Tabs } from 'expo-router';
+import { useState } from 'react';
 import { Pressable, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AddButton } from '@/components/AddButton';
+import { SymptomLogModal } from '@/components/medications/SymptomLogCard';
+import { usePatientSimplifiedView } from '@/lib/alzheimerMode';
 import { Ionicons, T, type IconName } from '@/components/ui';
 import { metrics, useColors } from '@/theme';
 
@@ -28,6 +31,11 @@ type TabBarProps = {
 function FloatingTabBar({ state, navigation }: TabBarProps) {
   const colors = useColors();
   const insets = useSafeAreaInsets();
+  // شاشة المريض الميسّرة بلا شريط تبويبات ولا زر إضافة (كما في iOS)، حتى لا يغطي أزرارها السفلية.
+  const isPatientView = usePatientSimplifiedView();
+  const [loggingSymptom, setLoggingSymptom] = useState(false);
+  const isHomeTab = state.routes[state.index]?.name === 'index';
+  if (isPatientView && isHomeTab) return null;
   const renderTab = (tab: (typeof tabs)[number]) => {
     const index = state.routes.findIndex((route: { name: string }) => route.name === tab.name);
     const focused = state.index === index;
@@ -72,13 +80,15 @@ function FloatingTabBar({ state, navigation }: TabBarProps) {
           }}
         >
           {tabs.slice(0, 2).map(renderTab)}
+          {/* فراغ بعرض الزر + 16 تحت زر الإضافة، بين تبويبين وتبويبين ليتوسطه الزر. */}
           <View style={{ width: 74 }} />
           {tabs.slice(2).map(renderTab)}
         </View>
         <View style={{ position: 'absolute', top: 0, alignItems: 'center' }}>
-          <AddButton inline />
+          <AddButton inline onLogSymptom={() => setLoggingSymptom(true)} />
         </View>
       </View>
+      <SymptomLogModal visible={loggingSymptom} onDismiss={() => setLoggingSymptom(false)} />
     </View>
   );
 }

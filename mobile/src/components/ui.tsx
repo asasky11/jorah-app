@@ -21,6 +21,15 @@ import { fonts, metrics, pillColors, useColors } from '@/theme';
 export type IconName = ComponentProps<typeof Ionicons>['name'];
 
 /**
+ * مقاسات النص والأيقونة المتناسقة مع ارتفاع عنصر التحكم (زر، خانة، شريحة): النص نحو ٣٣٪ من الارتفاع
+ * بين ١٣ و١٨، والأيقونة أكبر منه بنقطتين، فلا يبدو النص ضئيلاً في زر كبير ولا خانقاً في زر صغير.
+ */
+export function controlScale(height: number): { font: number; icon: number } {
+  const font = Math.min(18, Math.max(13, Math.round(height * 0.33)));
+  return { font, icon: font + 2 };
+}
+
+/**
  * نص عربي بخط Cairo. لا نحدد `textAlign` إلا للتوسيط: الجذر مضبوط على `direction: 'rtl'`
  * فتكون البداية يميناً على أندرويد والويب (أندرويد يقلب left/right في RTL فلا نستخدمهما).
  */
@@ -35,6 +44,7 @@ export function T({
   const colors = useColors();
   return (
     <Text
+      maxFontSizeMultiplier={metrics.maxFontScale}
       {...props}
       style={[
         {
@@ -110,6 +120,7 @@ export function PrimaryButton({
 }) {
   const colors = useColors();
   const background = tint ?? colors.success;
+  const scale = controlScale(height);
   return (
     <Pressable
       accessibilityRole="button"
@@ -138,8 +149,8 @@ export function PrimaryButton({
         <ActivityIndicator color="#fff" />
       ) : (
         <>
-          {icon && <Ionicons name={icon} size={18} color="#fff" />}
-          <T weight="bold" size={16} color="#fff" center>
+          {icon && <Ionicons name={icon} size={scale.icon} color="#fff" />}
+          <T weight="bold" size={scale.font} color="#fff" center numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={{ flexShrink: 1 }}>
             {title}
           </T>
         </>
@@ -165,6 +176,7 @@ export function SecondaryButton({
 }) {
   const colors = useColors();
   const tint = color ?? colors.textPrimary;
+  const scale = controlScale(height);
   return (
     <Pressable
       accessibilityRole="button"
@@ -185,8 +197,8 @@ export function SecondaryButton({
         style,
       ]}
     >
-      {icon && <Ionicons name={icon} size={18} color={tint} />}
-      <T weight="semibold" size={15} color={tint} center>
+      {icon && <Ionicons name={icon} size={scale.icon} color={tint} />}
+      <T weight="semibold" size={scale.font} color={tint} center numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={{ flexShrink: 1 }}>
         {title}
       </T>
     </Pressable>
@@ -198,7 +210,7 @@ export function Field({ icon, style, ...props }: TextInputProps & { icon: IconNa
   return (
     <View
       style={{
-        height: 50,
+        height: metrics.fieldHeight,
         borderRadius: metrics.innerRadius,
         backgroundColor: colors.field,
         flexDirection: 'row',
@@ -207,12 +219,14 @@ export function Field({ icon, style, ...props }: TextInputProps & { icon: IconNa
         gap: 10,
       }}
     >
-      <Ionicons name={icon} size={20} color={colors.textSecondary} />
+      <Ionicons name={icon} size={controlScale(metrics.fieldHeight).icon} color={colors.textSecondary} />
       <TextInput
         placeholderTextColor={colors.textSecondary}
+        maxFontSizeMultiplier={metrics.maxFontScale}
         {...props}
         style={[
-          { flex: 1, height: '100%', fontFamily: fonts.regular, fontSize: 15, color: colors.textPrimary },
+          // paddingVertical صفر وتوسيط عمودي صريح حتى لا يُقصّ خط Cairo داخل الخانة ثابتة الارتفاع.
+          { flex: 1, height: '100%', paddingVertical: 0, textAlignVertical: 'center', fontFamily: fonts.regular, fontSize: controlScale(metrics.fieldHeight).font, color: colors.textPrimary },
           style,
         ]}
       />
@@ -230,17 +244,17 @@ export function Chip({ title, selected, onPress, tint, icon }: { title: string; 
       accessibilityState={{ selected }}
       onPress={onPress}
       style={{
-        minHeight: 38,
+        minHeight: metrics.chipHeight,
         paddingHorizontal: 14,
-        borderRadius: 19,
+        borderRadius: metrics.chipHeight / 2,
         backgroundColor: selected ? active : colors.field,
         flexDirection: 'row',
         alignItems: 'center',
         gap: 6,
       }}
     >
-      {icon && <Ionicons name={icon} size={15} color={selected ? '#fff' : colors.textSecondary} />}
-      <T weight="semibold" size={14} color={selected ? '#fff' : colors.textPrimary}>
+      {icon && <Ionicons name={icon} size={controlScale(metrics.chipHeight).icon - 1} color={selected ? '#fff' : colors.textSecondary} />}
+      <T weight="semibold" size={controlScale(metrics.chipHeight).font + 1} color={selected ? '#fff' : colors.textPrimary} style={{ flexShrink: 1 }}>
         {title}
       </T>
     </Pressable>

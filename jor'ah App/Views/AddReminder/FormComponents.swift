@@ -5,6 +5,8 @@ struct FormCard<Content: View>: View {
     let title: LocalizedStringKey
     let symbolName: String
     let tint: Color
+    /// المسافة الرأسية بين عناصر البطاقة؛ صفر افتراضياً، وتُرفع في النماذج المزدحمة كجدولة الدواء.
+    var contentSpacing: CGFloat = 0
     @ViewBuilder let content: Content
 
     var body: some View {
@@ -19,10 +21,12 @@ struct FormCard<Content: View>: View {
                     .font(.headline)
                     .foregroundStyle(JorahColor.textPrimary)
             }
-            VStack(spacing: 0) {
+            VStack(spacing: contentSpacing) {
                 content
             }
         }
+        // عرض كامل دائماً: الإطار داخل الخلفية الزجاجية، فلا تنكمش البطاقة القصيرة المحتوى.
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(JorahMetrics.cardPadding)
         .glassCard()
     }

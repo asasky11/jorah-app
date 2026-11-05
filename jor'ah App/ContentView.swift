@@ -13,6 +13,7 @@ struct ContentView: View {
     @State private var caregiverModel = CaregiverModel()
     /// يجدول إشعارات الجرعات والمواعيد من بيانات `homeModel`.
     @State private var reminderScheduler = ReminderScheduler()
+    @State private var notificationAgent = NotificationAgent.shared
     @State private var safeZoneMonitor = SafeZoneMonitor()
     /// صورة المنزل ورسالة العودة الصوتية لشاشة الطوارئ؛ مملوكة للجذر لتبقى متزامنة بين الإعدادات ووضع الزهايمر.
     @State private var returnHomeMedia = ReturnHomeMediaStore()
@@ -42,12 +43,14 @@ struct ContentView: View {
     /// سجل العائلة (حلقة الرعاية) وخدمته السحابية والمنبه العاطفي.
     @State private var careFeedStore = CareFeedStore()
     @State private var careFeedService = CareFeedService()
+    @State private var sfdaAlerts = SFDAAlertService()
     @State private var familiarVoice = FamiliarVoiceStore()
 
     /// ينشر تنبيه الألم الشديد من بطاقة المزاج والأعراض اليومية إلى شريك الرعاية.
     @State private var symptomShare = SymptomShareService()
     /// متابعة ما بعد الجرعة (سؤال الساعتين) وبطاقة المزاج والأعراض اليومية.
     @State private var doseCheckInStore = DoseCheckInStore()
+    @State private var symptomLogStore = SymptomLogStore()
     @State private var dailyCheckInStore = DailyCheckInStore()
     @State private var isShowingDailyCheckIn = false
     /// تاريخ آخر عرض لبطاقة اليوم (ثوانٍ منذ 1970)، فلا تُعرض أكثر من مرة في اليوم.
@@ -89,6 +92,13 @@ struct ContentView: View {
     /// وقت آخر شريك عُرف انضمامه، حتى يُعلَم المريض بالجدد فقط.
     @AppStorage("jorah.followers.lastSeenAt") private var lastFollowerSeenAt: Double = 0
     @State private var isShowingWhatsNew = false
+    /// استطلاع الرأي التلقائي بعد مدة استخدام محددة (SurveyPrompt).
+    @State private var isShowingSurveyPrompt = false
+    /// الموعد الذي أكّد المريض وصوله للتو (تظهر له بطاقة الوصول بعد سؤال «هل وصلت؟»).
+    @State private var confirmedArrivalID: ReminderItem.ID?
+    /// الموعد الذي حان وقته وتُعرض له نافذة «حان وقت موعدك»، والمواعيد التي عُرضت نافذتها سابقاً.
+    @State private var dueAppointmentID: ReminderItem.ID?
+    @State private var dueShownIDs: Set<ReminderItem.ID> = []
     /// شريك قبل الدعوة للتو، لعرض نافذة الإعلام.
     @State private var joinedFollower: FollowerRecord?
     /// دعوة واردة ببريد المستخدم من مريض يريد مشاركة رعايته.
@@ -181,8 +191,26 @@ struct ContentView: View {
             streakDays: homeModel.currentStreakDays(),
             familiarAssets: profileModel.profile?.isAlzheimerModeEnabled == true
                 ? familiarVoice.assets(for: homeModel.medications.map(\.name))
-                : [:]
+                : [:],
+            agentPlan: notificationAgent.plan
         )
+    }
+
+    /// مدخلات منسق الإشعارات: الجرعات والملف الطبي والمتابعات بعد الجرعة.
+    /// يتغيّر عند فتح التطبيق أو تغيّر الجرعات المعلّقة أو توفّر الموقع، فيُعاد حساب تنبيهات الحر.
+    private var heatAlertKey: [String] {
+        let pending = homeModel.items.filter { $0.type == .medication && $0.status == .pending }
+        return [
+            "\(scenePhase)",
+            "\(settingsModel.settings.heatAlerts)",
+            "\(pending.count)",
+            "\(pending.map(\.time.timeIntervalSince1970).reduce(0, +))",
+            "\((safeZoneMonitor.currentLocation ?? safeZoneMonitor.homeLocation) != nil)"
+        ]
+    }
+
+    private var notificationAgentInput: NotificationAgent.Input {
+        NotificationAgent.Input(items: homeModel.items, profile: profileModel.profile, doseCheckIns: doseCheckInStore.entries)
     }
 
 
@@ -197,15 +225,17 @@ struct ContentView: View {
 
     // السلسلة مقسّمة إلى دوال لأن المترجم يعجز عن التحقق من أنواع سلسلة واحدة بهذا الطول.
     var body: some View {
-        watchWiring(engagementWiring(lifecycleWiring(safeZoneWiring(rootScreen))))
+        watchWiring(arrivalWiring(appointmentWiring(engagementWiring(lifecycleWiring(safeZoneWiring(rootScreen))))))
             .environment(health)
             .environment(dailyCheckInStore)
             .environment(doseCheckInStore)
+            .environment(symptomLogStore)
 
             .environment(healthShare)
             .environment(vitalsStore)
             .environment(careFeedStore)
             .environment(careFeedService)
+            .environment(sfdaAlerts)
             .environment(familiarVoice)
 
 
@@ -215,6 +245,9 @@ struct ContentView: View {
             // نغمة الإشعارات المختارة تُطبَّق على كل الإشعارات المحلية.
             .onChange(of: settingsModel.settings.tone, initial: true) { _, tone in
                 NotificationService.shared.preferredTone = tone
+            }
+            .onChange(of: settingsModel.settings.soundVolume, initial: true) { _, volume in
+                announcer.volume = Float(volume)
             }
             .onChange(of: settingsModel.settings.awarenessCampaigns) { refreshCampaign() }
             .environment(\.activeCampaign, activeCampaign)
@@ -687,6 +720,106 @@ struct ContentView: View {
         )
     }
 
+    private var dueAppointmentBinding: Binding<ReminderItem?> {
+        Binding(
+            get: { dueAppointmentID.flatMap { homeModel.item(withID: $0) } },
+            set: { if $0 == nil { dueAppointmentID = nil } }
+        )
+    }
+
+    /// سؤال «هل وصلت؟» يظهر لحين تأكيد المريض.
+    private var arrivalQuestionBinding: Binding<ReminderItem?> {
+        Binding(
+            get: {
+                guard let id = arrivalMonitor.arrivedAppointmentID, confirmedArrivalID != id else { return nil }
+                return homeModel.item(withID: id)
+            },
+            set: { if $0 == nil, confirmedArrivalID == nil { arrivalMonitor.acknowledgeArrival() } }
+        )
+    }
+
+    /// بطاقة الوصول بعد تأكيد المريض.
+    private var arrivalCardBinding: Binding<ReminderItem?> {
+        Binding(
+            get: {
+                guard let id = arrivalMonitor.arrivedAppointmentID, confirmedArrivalID == id else { return nil }
+                return homeModel.item(withID: id)
+            },
+            set: { if $0 == nil { arrivalMonitor.acknowledgeArrival(); confirmedArrivalID = nil } }
+        )
+    }
+
+    /// المواعيد الطبية: مراقبة الوصول، نافذة «حان وقت موعدك»، فتح الخريطة عند التحرك، وسؤال «هل وصلت؟».
+    private func appointmentWiring(_ view: some View) -> some View {
+        view
+        // المواعيد: تحويل العناوين إلى إحداثيات ثم مراقبة نطاق ٥٠ متراً حول المستشفى في نافذة الموعد.
+        .onChange(of: homeModel.items.filter { $0.type == .appointment }.map { "\($0.id)|\($0.location ?? "")|\($0.time.timeIntervalSince1970)|\($0.hasDestination)|\($0.status.rawValue)" }, initial: true) {
+            Task { await syncAppointmentArrival() }
+        }
+        // عند حلول وقت الموعد: نافذة «حان وقت موعدك» مع بدء التوجيه على الخريطة.
+        .task {
+            while !Task.isCancelled {
+                presentDueAppointmentIfNeeded()
+                try? await Task.sleep(for: .seconds(30))
+            }
+        }
+        .centeredModal(item: dueAppointmentBinding) { appointment in
+            AppointmentDueWindow(
+                appointment: appointment,
+                onStartNavigation: {
+                    startNavigation(to: appointment)
+                    dueAppointmentID = nil
+                },
+                onDismiss: { dueAppointmentID = nil }
+            )
+        }
+        // التحرك نحو الموعد: تُفتح الخريطة تلقائياً بالتوجيه إلى الوجهة.
+        .onChange(of: arrivalMonitor.travelStartedAppointmentID) { _, id in
+            guard let id, let appointment = homeModel.item(withID: id) else { return }
+            arrivalMonitor.acknowledgeTravelStart()
+            dueAppointmentID = nil
+            startNavigation(to: appointment)
+        }
+    }
+
+    /// نافذتا الوصول: سؤال «هل وصلت؟» ثم بطاقة الوصول بعد التأكيد.
+    private func arrivalWiring(_ view: some View) -> some View {
+        view
+        // دخول نطاق موقع الموعد: أولاً يُسأل المريض «هل وصلت إلى الموقع؟».
+        .centeredModal(item: arrivalQuestionBinding) { appointment in
+            ArrivalConfirmationWindow(
+                appointment: appointment,
+                onArrived: { confirmedArrivalID = appointment.id },
+                onNotYet: { arrivalMonitor.declineArrival(appointment.id) }
+            )
+        }
+        // بطاقة الوصول بعد تأكيد المريض وصوله.
+        .centeredModal(item: arrivalCardBinding) { appointment in
+            ArrivalCardWindow(
+                appointment: appointment,
+                hospitalRecord: profileModel.profile?.hospitalRecord(id: appointment.hospitalRecordID),
+                medicalID: MedicalIDData(
+                    profile: profileModel.profile ?? MedicalProfile(name: patientDisplayName),
+                    medications: homeModel.medications,
+                    caregiverName: caregiverDisplayName,
+                    caregiverPhone: caregiverPhone,
+                    homeAddress: settingsModel.settings.homeAddress,
+                    emergencyContacts: profileModel.profile?.emergencyContacts ?? []
+                ),
+                onConfirm: {
+                    homeModel.markArrived(appointment.id)
+                    publishCareNote("وصل \(patientDisplayName) إلى موعد \(appointment.title) وأكّد حضوره.", tag: .other)
+                    arrivalMonitor.acknowledgeArrival()
+                    confirmedArrivalID = nil
+                },
+                onDismiss: {
+                    arrivalMonitor.acknowledgeArrival()
+                    confirmedArrivalID = nil
+                }
+            )
+        }
+    }
+
     /// نوافذ الترحيب و«ما الجديد» وقبول الشركاء، وتذكيرات الماء.
     private func engagementWiring(_ view: some View) -> some View {
         view
@@ -696,6 +829,28 @@ struct ContentView: View {
         }
         .centeredModal(isPresented: $isShowingWhatsNew) {
             WhatsNewWindow(note: ReleaseNotes.current, onDismiss: markReleaseNotesSeen)
+        }
+        // استطلاع الرأي يظهر تلقائياً بعد مدة استخدام فعلية (SurveyPrompt.requiredUsage) ولا يُلحّ.
+        .centeredModal(isPresented: $isShowingSurveyPrompt) {
+            SurveyWindow(uid: cloudUID, trigger: .auto, onDismiss: { isShowingSurveyPrompt = false })
+        }
+        // عند حدوث خطأ جسيم: نافذة لإرسال بلاغ إلى المطور بموافقة المستخدم ووصفه.
+        .centeredModal(item: Binding(
+            get: { AppHealthService.shared.pendingPrompt },
+            set: { if $0 == nil { AppHealthService.shared.dismissPrompt() } }
+        )) { issue in
+            BugReportWindow(
+                issue: issue,
+                onSend: { note in await AppHealthService.shared.submitPrompt(note: note, uid: cloudUID) },
+                onSendByMail: { note in
+                    if let url = AppHealthService.shared.mailURL(for: issue, note: note) { UIApplication.shared.open(url) }
+                },
+                onIgnore: {
+                    AppHealthService.shared.setStatus(.ignored, for: issue.id)
+                    AppHealthService.shared.dismissPrompt()
+                },
+                onDismiss: { AppHealthService.shared.dismissPrompt() }
+            )
         }
         // بطاقة المزاج والأعراض اليومية: مرة واحدة في اليوم، بلا كتابة إطلاقاً.
         .centeredModal(isPresented: $isShowingDailyCheckIn) {
@@ -722,35 +877,6 @@ struct ContentView: View {
         }
         // المزاج والألم وتنبيهات إعادة الصرف تصل للشركاء ضمن ملخص الرعاية.
         .onChange(of: dailyCheckInStore.entries) { scheduleCareShare() }
-        // المواعيد: تحويل العناوين إلى إحداثيات ثم مراقبة نطاق ٥٠ متراً حول المستشفى في نافذة الموعد.
-        .onChange(of: homeModel.items.filter { $0.type == .appointment }.map { "\($0.id)|\($0.location ?? "")|\($0.time.timeIntervalSince1970)|\($0.hasDestination)|\($0.status.rawValue)" }, initial: true) {
-            Task { await syncAppointmentArrival() }
-        }
-        // بطاقة الوصول عند دخول نطاق المستشفى.
-        .centeredModal(item: Binding(
-            get: { arrivalMonitor.arrivedAppointmentID.flatMap { homeModel.item(withID: $0) } },
-            set: { if $0 == nil { arrivalMonitor.acknowledgeArrival() } }
-        )) { appointment in
-            ArrivalCardWindow(
-                appointment: appointment,
-                hospitalRecord: profileModel.profile?.hospitalRecord(id: appointment.hospitalRecordID),
-                medicalID: MedicalIDData(
-                    profile: profileModel.profile ?? MedicalProfile(name: patientDisplayName),
-                    medications: homeModel.medications,
-                    caregiverName: caregiverDisplayName,
-                    caregiverPhone: caregiverPhone,
-                    homeAddress: settingsModel.settings.homeAddress,
-                    emergencyContacts: profileModel.profile?.emergencyContacts ?? []
-                ),
-                onConfirm: {
-                    homeModel.markArrived(appointment.id)
-                    publishCareNote("وصل \(patientDisplayName) إلى موعد \(appointment.title) وأكّد حضوره.", tag: .other)
-                    arrivalMonitor.acknowledgeArrival()
-                },
-                onDismiss: { arrivalMonitor.acknowledgeArrival() }
-            )
-        }
-
         .onChange(of: homeModel.medications.map { "\($0.name)|\($0.remainingCount)" }) { scheduleCareShare() }
 
         .onChange(of: scenePhase, initial: true) { _, phase in
@@ -771,6 +897,23 @@ struct ContentView: View {
                 try? await Task.sleep(for: .seconds(4))
                 guard !Task.isCancelled, scenePhase == .active else { return }
                 presentDailyCheckInIfNeeded()
+                presentSurveyIfDue()
+            }
+        }
+        // عدّ زمن الاستخدام الفعلي لاستطلاع الرأي التلقائي: يبدأ مع المقدمة وينتهي مع الخلفية.
+        .onChange(of: scenePhase, initial: true) { _, phase in
+            guard auth.isSignedIn, profileModel.profile != nil else { return }
+            if phase == .active { SurveyPrompt.sessionBegan() } else { SurveyPrompt.sessionEnded() }
+        }
+        // إحصائيات الاستخدام للوحة المطور (جلسات وزمن يومي فقط)، بموافقة «مشاركة إحصائيات مجهولة الهوية».
+        .onChange(of: scenePhase, initial: true) { _, phase in
+            guard auth.isSignedIn, let uid = cloudUID else { return }
+            let enabled = settingsModel.settings.shareAnonymousAnalytics
+            if phase == .active {
+                UsageStatsService.sessionBegan()
+                if enabled { Task { await UsageStatsService.flush(uid: uid) } }
+            } else {
+                UsageStatsService.sessionEnded(uid: uid, enabled: enabled)
             }
         }
         .centeredModal(item: $joinedFollower) { follower in
@@ -852,6 +995,22 @@ struct ContentView: View {
         .onChange(of: hydrationPlan, initial: true) { _, plan in
             HydrationReminderScheduler.sync(plan)
         }
+        // بعد حذف الحساب تُمسح بيانات القرص بينما نماذج الذاكرة تحمل القديم؛ الإغلاق يمنع إعادة كتابتها.
+        .alert("تم حذف الحساب", isPresented: Binding(get: { auth.accountWasDeleted }, set: { _ in })) {
+            Button("إغلاق التطبيق", role: .cancel) { exit(0) }
+        } message: {
+            Text("حُذف حسابك وبياناتك نهائياً. سيُغلق التطبيق الآن لإكمال التنظيف، ويمكنك فتحه من جديد في أي وقت.")
+        }
+        // الجرعة التكيفية: تنبيه حر استباقي قبل جرعات أدوية الضغط والمدرّات، يُعاد حسابه عند فتح التطبيق وتغيّر الجرعات.
+        .task(id: heatAlertKey) {
+            guard auth.isSignedIn, scenePhase == .active else { return }
+            await HeatAlertAgent.sync(
+                items: homeModel.items,
+                profile: profileModel.profile,
+                location: safeZoneMonitor.currentLocation ?? safeZoneMonitor.homeLocation,
+                isEnabled: settingsModel.settings.heatAlerts
+            )
+        }
         // مزامنة المواعيد مع التقويم عند تغيّر الخيارين أو المواعيد؛ بعد تسجيل الدخول فقط.
         .onChange(of: calendarSyncKey, initial: true) { _, key in
             guard auth.isSignedIn else { return }
@@ -890,18 +1049,32 @@ struct ContentView: View {
     /// جرعات اليوم والغد تُرسل إلى Apple Watch مع كل تغيير، وعند كل عودة إلى التطبيق (قد يتبدل اليوم).
     private func watchWiring(_ view: some View) -> some View {
         view
-            .onChange(of: homeModel.items, initial: true) { WatchSyncService.shared.push(items: homeModel.items) }
+            .onChange(of: homeModel.items, initial: true) {
+                WatchSyncService.shared.push(items: homeModel.items)
+                WidgetSyncService.push(items: homeModel.items)   // ويدجت شاشة القفل والشاشة الرئيسية
+            }
             .onChange(of: scenePhase) { _, phase in
                 guard phase == .active else { return }
                 WatchSyncService.shared.push(items: homeModel.items)
             }
     }
 
-    private func lifecycleWiring(_ view: some View) -> some View {
+    /// تغيّر الجرعات أو الملف الطبي يعيد حساب خطة منسق الإشعارات (وتغيّرها يعيد بناء التذكيرات عبر reminderPlan).
+    private func notificationAgentWiring(_ view: some View) -> some View {
         view
+            .onChange(of: homeModel.items) { _, _ in notificationAgent.refreshPlan(notificationAgentInput) }
+            .onChange(of: profileModel.profile) { _, _ in notificationAgent.refreshPlan(notificationAgentInput) }
+    }
+
+    private func lifecycleWiring(_ view: some View) -> some View {
+        notificationAgentWiring(view)
         // المساعد الذكي يفحص البيانات كلما عاد التطبيق إلى المقدمة ويرسل إشعاراً عن أي خلل جديد.
         .onChange(of: scenePhase, initial: true) { _, phase in
             guard phase == .active, auth.isSignedIn else { return }
+            // منسق الإشعارات: تسجيل فتح التطبيق، تفريغ الملخص المعروض، وإعادة حساب الخطة حسب الحالة والاستخدام.
+            notificationAgent.recordAppOpen()
+            notificationAgent.flushDigestIfShown()
+            notificationAgent.refreshPlan(notificationAgentInput)
             // إعادة بناء الإشعارات عند كل عودة، فقد تغيّر اليوم أو انتهى أفق الجدولة.
             reminderScheduler.scheduleSync(reminderPlan)
             // يُصفَّر عدّاد أكواب الماء إن تبدّل اليوم والتطبيق مفتوح منذ قبل منتصف الليل.
@@ -920,6 +1093,20 @@ struct ContentView: View {
                     profile: profileModel.profile,
                     isEnabled: settingsModel.settings.assistantNotifications
                 )
+            }
+            // تحذيرات هيئة الغذاء والدواء: تحديث من الموقع الرسمي كل ست ساعات، وإشعار بما يخصّ أدوية المريض.
+            Task { await refreshSFDAAlerts() }
+            // وكيل مراقبة التطبيق: رفع الأعطال المتراكمة إلى حساب المطور عند العودة للنشاط.
+            // الأعراض الجانبية من نشرات FDA الرسمية لأدوية المستخدم المجدولة (تُحفظ محلياً وتتجدد شهرياً).
+            Task { await DrugSideEffectStore.shared.refresh(medications: homeModel.medications.map(\.name)) }
+            Task { await AppHealthService.shared.uploadPendingReports(uid: cloudUID, enabled: settingsModel.settings.shareAnonymousAnalytics) }
+        }
+        // وكيل مراقبة التطبيق: الخلفية إغلاق طبيعي، والنشاط جلسة جارية (لرصد الانهيار عند الإقلاع التالي).
+        .onChange(of: scenePhase) { _, phase in
+            switch phase {
+            case .background: AppHealthService.shared.markSession(active: false)
+            case .active: AppHealthService.shared.markSession(active: true)
+            default: break
             }
         }
         // النسخ الاحتياطي على iCloud: عند تفعيله تُستعاد النسخة الأحدث ثم تُحفظ نسخة من البيانات الحالية.
@@ -964,6 +1151,7 @@ struct ContentView: View {
             guard auth.isSignedIn else { return }
             reminderScheduler.scheduleSync(plan)
         }
+
         // أزرار الإشعار (أخذت الدواء، تأجيل، تخطّي، طريقي إلى العيادة) تُنفَّذ هنا على البيانات.
         .onAppear {
             NotificationService.shared.onResponse = handleNotificationResponse
@@ -1091,6 +1279,14 @@ struct ContentView: View {
         guard !Calendar.current.isDateInToday(lastShown) else { return }
         lastDailyCheckInShownAt = Date.now.timeIntervalSince1970
         isShowingDailyCheckIn = true
+    }
+
+    /// يعرض استطلاع الرأي تلقائياً عند بلوغ مدة الاستخدام المطلوبة، لحساب حقيقي فقط ودون تراكب مع نافذة أخرى.
+    private func presentSurveyIfDue() {
+        guard auth.isSignedIn, cloudUID != nil, profileModel.profile != nil else { return }
+        guard !auth.pendingWelcome, !isShowingWhatsNew, !isShowingDailyCheckIn, joinedFollower == nil, incomingInvite == nil else { return }
+        guard SurveyPrompt.isDue else { return }
+        isShowingSurveyPrompt = true
     }
 
     // MARK: - وضع الضيف
@@ -1226,6 +1422,31 @@ struct ContentView: View {
         }
     }
 
+    /// أول موعد طبي معلّق حان وقته (خلال ساعتين الماضيتين) ولم تُعرض نافذته بعد؛ لا تُعرض فوق نافذة وصول قائمة.
+    private func presentDueAppointmentIfNeeded(now: Date = .now) {
+        guard dueAppointmentID == nil, arrivalMonitor.arrivedAppointmentID == nil, auth.isSignedIn else { return }
+        guard let due = homeModel.items
+            .filter({ $0.type == .appointment && $0.status == .pending && $0.arrivedAt == nil
+                && $0.time <= now && $0.time > now.addingTimeInterval(-2 * 3600) && !dueShownIDs.contains($0.id) })
+            .min(by: { $0.time < $1.time }) else { return }
+        dueShownIDs.insert(due.id)
+        dueAppointmentID = due.id
+    }
+
+    /// يفتح الخريطة بالتوجيه إلى موقع الموعد: بالإحداثيات المعروفة وإلا بالعنوان النصي، في التطبيق المفضّل (Apple افتراضياً).
+    private func startNavigation(to appointment: ReminderItem) {
+        let provider = MapsPreference.current.fixedProvider ?? .appleMaps
+        let request: MapsRequest
+        if let latitude = appointment.destinationLatitude, let longitude = appointment.destinationLongitude {
+            request = .directions(toLatitude: latitude, longitude: longitude, label: appointment.location ?? appointment.title)
+        } else if let location = appointment.location, !location.isEmpty {
+            request = .directions(to: location)
+        } else {
+            return
+        }
+        MapsLauncher.open(request, in: provider, using: openURL)
+    }
+
     /// يحوّل عناوين المواعيد الجديدة إلى إحداثيات ويحدّث نطاقات مراقبة الوصول.
     private func syncAppointmentArrival() async {
         let geocoded = await arrivalMonitor.geocode(homeModel.appointmentsNeedingGeocoding())
@@ -1289,6 +1510,7 @@ struct ContentView: View {
             return
         }
         if let (doseID, feeling) = ReminderScheduler.checkInAction(for: info) {
+            notificationAgent.recordResponse(kind: "checkIn", latencyMinutes: 0)
             handleDoseCheckIn(doseID: doseID, feeling: feeling)
         }
     }
@@ -1308,12 +1530,58 @@ struct ContentView: View {
         }
     }
 
-    /// يسجّل شعور المريض بعد الجرعة، ويعرض نصيحة قصيرة فوراً إن كان الشعور سلبياً.
+    /// يسجّل شعور المريض بعد الجرعة، ويعرض نصيحة قصيرة فوراً إن كان الشعور سلبياً،
+    /// ثم يمرّر التسجيل إلى المقيّم الدوائي ليحكم على تحمّل الدواء ويُصعّد للعائلة والطبيب عند الحاجة.
     private func handleDoseCheckIn(doseID: ReminderItem.ID, feeling: CheckInFeeling) {
         let doseTitle = homeModel.item(withID: doseID)?.title ?? "الدواء"
-        doseCheckInStore.save(DoseCheckIn(id: UUID(), doseItemID: doseID, doseTitle: doseTitle, date: .now, feeling: feeling))
-        guard let tip = feeling.reassuranceTip else { return }
-        NotificationService.shared.post(id: "checkinTip.\(doseID.uuidString)", title: feeling.title, body: tip, thread: "checkin")
+        let checkIn = DoseCheckIn(id: UUID(), doseItemID: doseID, doseTitle: doseTitle, date: .now, feeling: feeling)
+        doseCheckInStore.save(checkIn)
+        if let tip = feeling.reassuranceTip {
+            NotificationService.shared.post(id: "checkinTip.\(doseID.uuidString)", title: feeling.title, body: tip, thread: "checkin")
+        }
+        evaluateMedicationResponse(after: checkIn)
+    }
+
+    /// يجلب تحذيرات الهيئة ويُشعر المريض، ويُبلّغ العائلة بما يطابق أدويته (ملاحظة واحدة لكل تحذير).
+    private func refreshSFDAAlerts() async {
+        await sfdaAlerts.refresh()
+        let names = homeModel.medications.map(\.name)
+        let result = sfdaAlerts.notifyNewAlerts(medicationNames: names, enabled: settingsModel.settings.sfdaAlerts)
+        let keywords = SFDAAlertParser.medicationKeywords(names)
+        for alert in result.matched {
+            let matched = SFDAAlertParser.matchedMedications(alert, keywords: keywords).joined(separator: "، ")
+            publishCareNote("هيئة الغذاء والدواء أصدرت تحذيراً يخصّ \(matched): \(alert.title). يُستحسن مراجعة الصيدلي قبل الجرعة القادمة.", tag: .other)
+        }
+    }
+
+    /// المقيّم الدوائي: تقييم فوري بعد كل تسجيل، بلا أي تعديل تلقائي على الجرعات.
+    private func evaluateMedicationResponse(after checkIn: DoseCheckIn) {
+        let supervisor = AgentSupervisor.shared
+        let finding = MedicationResponseAgent.evaluate(
+            latest: checkIn, home: homeModel, doseCheckIns: doseCheckInStore.entries, profile: profileModel.profile
+        )
+        supervisor.log(.medicationResponse, "تقييم بعد الجرعة", outcome: .info, detail: "\(checkIn.doseTitle): \(checkIn.feeling.title) → \(finding.tolerance.title)")
+        guard checkIn.feeling.isNegative else { return }
+
+        if let message = finding.patientMessage {
+            NotificationService.shared.post(id: "response.\(checkIn.doseItemID.uuidString)", title: "عن \(checkIn.doseTitle)", body: message, thread: "checkin")
+        }
+        // ملاحظة واحدة للعائلة عن الدواء نفسه في الأسبوع، حتى لا تتكرر التنبيهات.
+        let weekLog: [AgentLogEntry] = supervisor.entries(for: .medicationResponse, days: 7)
+        let drugName: String = checkIn.doseTitle
+        let notifiedRecently: Bool = weekLog.contains { (entry: AgentLogEntry) -> Bool in
+            entry.action == "تنبيه العائلة" && entry.detail == drugName
+        }
+        if let note = finding.caregiverNote, !notifiedRecently {
+            publishCareNote(note, tag: .other)
+            supervisor.log(.medicationResponse, "تنبيه العائلة", outcome: .accepted, detail: drugName)
+        }
+        let escalatedRecently: Bool = weekLog.contains { (entry: AgentLogEntry) -> Bool in
+            entry.action == "تصعيد للطبيب" && entry.detail == drugName
+        }
+        if finding.suggestsDoctor, !escalatedRecently {
+            supervisor.log(.medicationResponse, "تصعيد للطبيب", outcome: .info, detail: drugName)
+        }
     }
 
     // MARK: - المزامنة السحابية

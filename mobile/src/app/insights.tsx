@@ -5,6 +5,10 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AdherenceChart } from '@/components/insights/AdherenceChart';
 import { InsightCard } from '@/components/insights/InsightCard';
+import { MedicationResponseSummaryCard } from '@/components/medications/MedicationResponseCard';
+import { useDoseCheckIns } from '@/lib/doseCheckIn';
+import { analyzeMedicationResponse } from '@/lib/medicationResponse';
+import { useSupervisor } from '@/lib/agentSupervisor';
 import { ScreenHeader } from '@/components/ScreenHeader';
 import { Card, CardHeader, Ionicons, PrimaryButton, T } from '@/components/ui';
 import { useInsights, weeklyAdherence, type BehaviorInsight, type CareTip, type InsightsReport } from '@/lib/insights';
@@ -19,10 +23,19 @@ import { metrics, useColors } from '@/theme';
 export default function InsightsScreen() {
   const colors = useColors();
   const insets = useSafeAreaInsets();
-  const { snapshot } = useStore();
+  const { snapshot, owner } = useStore();
   const { report, apply, dismiss } = useInsights();
   const now = useNow();
   const points = useMemo(() => weeklyAdherence(snapshot.items, 7, new Date(now)), [snapshot.items, now]);
+  const checkIns = useDoseCheckIns(owner);
+  const { policy } = useSupervisor();
+  const responseReport = useMemo(
+    () =>
+      analyzeMedicationResponse({
+        items: snapshot.items, medications: snapshot.medications, doseCheckIns: checkIns, profile: snapshot.profile, minimumCheckIns: policy.responseMinCheckIns, now: new Date(now),
+      }),
+    [snapshot.items, snapshot.medications, snapshot.profile, checkIns, policy.responseMinCheckIns, now]
+  );
   const actionable = report.insights.filter((i) => i.action);
   const [, setApplied] = useState(0);
 
@@ -41,6 +54,8 @@ export default function InsightsScreen() {
       >
         <HeaderCard report={report} />
         <TrendCard report={report} points={points} />
+
+        <MedicationResponseSummaryCard report={responseReport} />
 
         <Card>
           <CardHeader

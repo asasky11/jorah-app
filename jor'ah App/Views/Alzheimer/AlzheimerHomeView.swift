@@ -151,6 +151,7 @@ struct AlzheimerHomeView: View {
                             familiarCaregiverName: familiarVoice?.asset(for: dose.title).caregiverName,
                             justTookDose: justTookDose,
                             isLate: isLate,
+                            isDue: dose.time <= context.date,
                             isSpeaking: voice.isSpeaking || (familiarVoice?.isPlaying ?? false),
                             caregiverName: caregiverName,
                             canNotifyCaregiver: isLate && !caregiverPhone.isEmpty && didNotifyCaregiverForDose != dose.id,
@@ -815,6 +816,8 @@ private struct CurrentDoseCard: View {
     let justTookDose: Bool
 
     let isLate: Bool
+    /// قبل موعد الجرعة المجدول لا يمكن تأكيد التناول.
+    var isDue = true
     let isSpeaking: Bool
     let caregiverName: String
     let canNotifyCaregiver: Bool
@@ -898,7 +901,7 @@ private struct CurrentDoseCard: View {
             Button {
                 onTake()
             } label: {
-                Label(justTookDose ? "أحسنت! تم تسجيل الدواء" : "أخذت الدواء", systemImage: "checkmark")
+                Label(justTookDose ? "أحسنت! تم تسجيل الدواء" : (isDue ? "أخذت الدواء" : "بانتظار موعد الدواء"), systemImage: isDue ? "checkmark" : "clock")
                     .font(.system(size: 24, weight: .bold))
                     .foregroundStyle(.white)
                     .frame(maxWidth: .infinity)
@@ -906,7 +909,8 @@ private struct CurrentDoseCard: View {
                     .background(takeGreen, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
             }
             .buttonStyle(.pressable)
-            .disabled(justTookDose)
+            .disabled(justTookDose || !isDue)
+            .opacity(isDue ? 1 : 0.55)
 
             if canNotifyCaregiver {
                 Button {

@@ -167,7 +167,7 @@ struct TaskDistributionReview: Equatable {
         var broken: [BrokenHandoff] = []
         for file in instructions.values {
             for handoff in file.handoffs {
-                let known = handoff.target == "المشرف" || titles.contains { title in
+                let known = handoff.target.hasPrefix("المشرف") || titles.contains { title in
                     let short = title.components(separatedBy: " (").first ?? title
                     return handoff.target.contains(short) || short.contains(handoff.target)
                 } || SupervisedAgent.allCases.contains { handoff.target.contains($0.shortTitle) }
@@ -196,6 +196,9 @@ extension SupervisedAgent {
         case .familyCoordinator: "منسق العائلة"
         case .doctorReport: "مُعدّ التقرير"
         case .hydration: "مذكّر الماء"
+        case .medicationResponse: "المقيّم الدوائي"
+        case .appHealth: "مراقب التطبيق"
+        case .notifications: "منسق الإشعارات"
         }
     }
 }

@@ -129,12 +129,15 @@ final class InsightsAgent {
         guard await NotificationService.shared.requestAuthorizationIfNeeded() else { return }
 
         for insight in report.insights where insight.severity != .info && !wasNotifiedRecently(insight.id, now: now) {
-            NotificationService.shared.post(
-                id: "assistant.\(insight.id)",
-                title: insight.title,
-                body: insight.detail + " " + insight.suggestion,
-                level: insight.severity == .urgent ? .timeSensitive : .active
-            )
+            // العاجل يمرّ فوراً؛ غير العاجل يقرره منسق الإشعارات (الآن أو في الملخص) حسب حالة المستخدم.
+            NotificationAgent.shared.route(id: "assistant.\(insight.id)", title: insight.title, body: insight.detail + " " + insight.suggestion, kind: .assistant, urgent: insight.severity == .urgent) {
+                NotificationService.shared.post(
+                    id: "assistant.\(insight.id)",
+                    title: insight.title,
+                    body: insight.detail + " " + insight.suggestion,
+                    level: insight.severity == .urgent ? .timeSensitive : .active
+                )
+            }
             notified[insight.id] = now
             record(.insight, title: insight.title, body: insight.suggestion, at: now)
             AgentSupervisor.shared.log(.insights, "رصد نمط", outcome: .info, detail: insight.title)

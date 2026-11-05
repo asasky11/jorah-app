@@ -82,12 +82,13 @@ struct CalendarView: View {
                                 }
                         )
 
+                        let monthAppointments = model.appointments(inMonthOf: displayedMonth)
                         MonthSummaryCard(
                             adherence: model.monthlyAdherence(for: displayedMonth),
-                            appointmentsCount: model.appointments(inMonthOf: displayedMonth).count
+                            appointmentsCount: monthAppointments.count
                         )
 
-                        let conflicts = model.appointmentConflicts(inMonthOf: displayedMonth)
+                        let conflicts = model.appointmentConflicts(among: monthAppointments)
                         if !conflicts.isEmpty {
                             ConflictsCard(conflicts: conflicts) { id in openedAppointmentID = id }
                         }

@@ -15,10 +15,17 @@ export const VOICE_RATE = 0.85;
 /** هل تنطق النغمة التذكير بصوت مسموع؟ (SettingsModel.NotificationTone.speaksReminderAloud) */
 export const speaksReminderAloud = (tone: NotificationTone) => tone === 'familiarVoice';
 
+/** درجة صوت النطق (٠ إلى ١)؛ تضبطها شاشة الإعدادات من تفضيل المستخدم. */
+let speechVolume = 1;
+export const setSpeechVolume = (volume: number) => {
+  speechVolume = Math.min(1, Math.max(0, volume));
+};
+
 export function speakArabic(text: string, callbacks?: { onDone?: () => void; onStopped?: () => void }) {
   Speech.speak(text, {
     language: VOICE_LANGUAGE,
     rate: VOICE_RATE,
+    volume: speechVolume,
     onDone: callbacks?.onDone,
     onStopped: callbacks?.onStopped,
     onError: callbacks?.onDone,

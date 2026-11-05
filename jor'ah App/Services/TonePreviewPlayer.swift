@@ -15,8 +15,10 @@ final class TonePreviewPlayer {
 
     private init() {}
 
-    func preview(_ tone: NotificationTone) {
+    /// يشغّل عيّنة النغمة بدرجة الصوت المحددة (٠ إلى ١). نغمة النظام لا تتأثر لأن النظام يتحكم بها.
+    func preview(_ tone: NotificationTone, volume: Float = 1) {
         voice.stop()
+        voice.volume = volume
         let previous = pending
         switch tone {
         case .familiarVoice:
@@ -36,7 +38,7 @@ final class TonePreviewPlayer {
             guard let url = tone.soundFileURL else { return }
             pending = Task {
                 await previous?.value
-                await engine.play(url)
+                await engine.play(url, volume: volume)
             }
         }
     }
@@ -48,7 +50,7 @@ final class TonePreviewPlayer {
 private actor PlaybackEngine {
     private var player: AVAudioPlayer?
 
-    func play(_ url: URL) async {
+    func play(_ url: URL, volume: Float) async {
         stop()
 
         let session = AVAudioSession.sharedInstance()
@@ -66,6 +68,7 @@ private actor PlaybackEngine {
         }
 
         guard let newPlayer = try? AVAudioPlayer(contentsOf: url) else { return }
+        newPlayer.volume = volume
         newPlayer.prepareToPlay()
         newPlayer.play()
         player = newPlayer

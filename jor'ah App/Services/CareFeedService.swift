@@ -54,6 +54,7 @@ final class CareFeedService {
             status = .idle
             return true
         } catch {
+            AppHealthService.shared.report(.sync, "تعذر نشر حدث سجل العائلة: \(error.localizedDescription)", context: "careFeed")
             status = .failed(error.localizedDescription)
             return false
         }

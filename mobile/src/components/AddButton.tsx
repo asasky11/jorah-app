@@ -6,7 +6,7 @@ import { Ionicons } from '@/components/ui';
 import { useColors } from '@/theme';
 
 /** زر الإضافة (+) المرتفع في منتصف شريط التبويبات؛ يفتح نافذة اختيار النوع. */
-export function AddButton({ inline = false }: { inline?: boolean }) {
+export function AddButton({ inline = false, onLogSymptom }: { inline?: boolean; onLogSymptom?: () => void }) {
   const colors = useColors();
   const [open, setOpen] = useState(false);
   return (
@@ -32,7 +32,7 @@ export function AddButton({ inline = false }: { inline?: boolean }) {
       >
         <Ionicons name="add" size={30} color="#fff" />
       </Pressable>
-      <AddOptionsPopup visible={open} onClose={() => setOpen(false)} />
+      <AddOptionsPopup visible={open} onClose={() => setOpen(false)} onLogSymptom={onLogSymptom} />
     </>
   );
 }

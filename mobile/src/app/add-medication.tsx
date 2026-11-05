@@ -4,10 +4,13 @@ import { Alert, KeyboardAvoidingView, Linking, Platform, Pressable, ScrollView, 
 
 import { ScreenHeader } from '@/components/ScreenHeader';
 import { DrugLookupRow, FormRow, InteractionsList, useCatalogVersion } from '@/components/medications/ClinicalProfileCard';
+import { DrugCaptureRow } from '@/components/medications/DrugCaptureRow';
 import { PillPicker } from '@/components/medications/PillVisual';
 import { TimePickerSheet } from '@/components/medications/TimePickerSheet';
 import { Card, CardHeader, Chip, Divider, Field, Ionicons, PrimaryButton, T } from '@/components/ui';
-import { displayIngredient, drugClassTitles, isConfident, matches as catalogMatches, normalize, type DrugMatch } from '@/lib/drugCatalog';
+import { displayIngredient, drugClassTitles, isConfident, learnFromLookup, lookupDrug, lookupSourceTitles, matches as catalogMatches, normalize, type DrugMatch } from '@/lib/drugCatalog';
+import { logAgent } from '@/lib/agentSupervisor';
+import { doseText, dosageFormOf, dosageFormSpecs, dosageForms, type DosageForm } from '@/lib/dosageForm';
 import {
   defaultTimes,
   dosesOf,
@@ -60,7 +63,7 @@ function inferRule(times: string[]): { kind: RepeatKind; days: number[] } {
  */
 export default function AddMedication() {
   const colors = useColors();
-  const { name: editName } = useLocalSearchParams<{ name?: string }>();
+  const { name: editName, prefill } = useLocalSearchParams<{ name?: string; prefill?: string }>();
   const { snapshot, addMedication, deleteMedication, updateMedication } = useStore();
   const existingInfo = useMemo(() => (editName ? snapshot.medications.find((m) => m.name === editName) ?? null : null), [editName, snapshot.medications]);
   const isEditing = Boolean(existingInfo);
@@ -74,7 +77,7 @@ export default function AddMedication() {
     return { info: existingInfo, times: dailyMinutes.length ? dailyMinutes : defaultTimes(1), rule: inferRule(source.map((d) => d.time)) };
   });
 
-  const [name, setName] = useState(initial?.info.name ?? '');
+  const [name, setName] = useState(initial?.info.name ?? prefill ?? '');
   const [dosage, setDosage] = useState(initial?.info.dosage ?? '');
   const [shape, setShape] = useState<PillShape>(initial?.info.shape ?? 'round');
   const [color, setColor] = useState<PillColor>(initial?.info.color ?? 'white');
@@ -83,8 +86,21 @@ export default function AddMedication() {
   const [repeat, setRepeat] = useState<RepeatKind>(initial?.rule.kind ?? 'daily');
   const [days, setDays] = useState<number[]>(initial?.rule.days ?? [1, 2, 3, 4, 5, 6, 7]);
   const [isCritical, setCritical] = useState(initial?.info.isCritical ?? false);
+  const [dosageForm, setDosageForm] = useState<DosageForm>(initial ? dosageFormOf(initial.info) : 'tablet');
+  const [doseAmount, setDoseAmount] = useState<number>(initial?.info.doseAmount ?? dosageFormSpecs[initial ? dosageFormOf(initial.info) : 'tablet'].defaultDoseAmount);
   const [packageSize, setPackageSize] = useState(initial?.info.packageSize ?? 30);
   const [remaining, setRemaining] = useState(initial?.info.remainingCount ?? 30);
+  const formSpec = dosageFormSpecs[dosageForm];
+
+  /** تغيير الشكل يعيد مقدار الجرعة وسعة العبوة إلى القيم المناسبة له. */
+  const selectDosageForm = (form: DosageForm) => {
+    if (form === dosageForm) return;
+    const spec = dosageFormSpecs[form];
+    setDosageForm(form);
+    setDoseAmount(spec.defaultDoseAmount);
+    setPackageSize(spec.defaultPackageSize);
+    setRemaining(spec.defaultPackageSize);
+  };
   const [threshold, setThreshold] = useState(initial?.info.lowStockThreshold ?? 5);
   const [editingTime, setEditingTime] = useState<number | null>(null);
   const catalogVersion = useCatalogVersion();
@@ -114,7 +130,20 @@ export default function AddMedication() {
     [times, repeat, days]
   );
 
+  /** أي دواء يُجدول وليس في الكتالوج يُبحث عنه في المصادر الرسمية ويُضاف تلقائياً إن وُجد (بلا تأليف). */
+  const autoLearn = (name: string) => {
+    lookupDrug(name)
+      .then((result) => {
+        const entry = learnFromLookup(result);
+        logAgent('drugLookup', `تعرف تلقائي: ${name}`, 'accepted', `${entry.latinIngredient} · ${lookupSourceTitles[result.source]}${result.isClassVerified ? '' : ' · الفئة غير محددة'}`, result.confidence);
+      })
+      .catch((error: Error) => {
+        logAgent('drugLookup', `تعرف تلقائي: ${name}`, 'failed', error.message);
+      });
+  };
+
   const performSave = () => {
+    if (!isRecognized) autoLearn(trimmedName);
     if (existingInfo) {
       // تعديل: تُحذف البطاقة وجرعاتها القادمة ثم تُعاد جدولتها، ويُستعاد المخزون بعدها.
       deleteMedication(existingInfo.name);
@@ -128,6 +157,9 @@ export default function AddMedication() {
       color,
       instruction,
       isCritical,
+      dosageForm,
+      doseAmount,
+      consumedHalves: 0,
       packageSize: Math.max(1, packageSize),
       remainingCount: Math.min(Math.max(0, remaining), Math.max(1, packageSize)),
       lowStockThreshold: Math.max(0, threshold),
@@ -202,8 +234,12 @@ export default function AddMedication() {
             <CardHeader title="معلومات الدواء" icon="medical" tint={colors.success} />
             <View style={{ gap: 10 }}>
               <Field icon="text-outline" placeholder="الاسم التجاري كما على العبوة (مثال: بنادول ٥٠٠)" value={name} onChangeText={setName} />
+              <DrugCaptureRow
+                onRecognized={(drug) => setName(drug.strength && !drug.name.includes(drug.strength) ? `${drug.name} ${drug.strength}` : drug.name)}
+                onDictated={setName}
+              />
               <DrugRecognitionRow matches={nameMatches} onPick={pickMatch} />
-              {!isRecognized && [...trimmedName].length >= 3 ? <DrugLookupRow key={trimmedName} name={trimmedName} /> : null}
+              {!isRecognized && [...trimmedName].length >= 3 ? <DrugLookupRow name={trimmedName} /> : null}
               <Field icon="information-circle-outline" placeholder="الجرعة (مثال: قرص واحد بعد الأكل)" value={dosage} onChangeText={setDosage} />
             </View>
             <Divider />
@@ -216,6 +252,27 @@ export default function AddMedication() {
                 <Chip key={option} title={instructionTitles[option]} selected={instruction === option} onPress={() => setInstruction(option)} tint={colors.appointment} />
               ))}
             </View>
+          </Card>
+
+          <Card>
+            <CardHeader title="شكل الدواء" icon="medical" tint={colors.success} />
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+              {dosageForms.map((form) => (
+                <Chip key={form} title={dosageFormSpecs[form].title} icon={dosageFormSpecs[form].icon as never} selected={dosageForm === form} onPress={() => selectDosageForm(form)} tint={colors.success} />
+              ))}
+            </View>
+            {formSpec.doseAmountOptions.length > 1 ? (
+              <>
+                <Divider />
+                <T>مقدار الجرعة الواحدة</T>
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 8 }}>
+                  {formSpec.doseAmountOptions.map((option) => (
+                    <Chip key={option} title={doseText(dosageForm, option)} selected={doseAmount === option} onPress={() => setDoseAmount(option)} tint={colors.warning} />
+                  ))}
+                </View>
+              </>
+            ) : null}
+            <T size={12} color={colors.textSecondary} style={{ marginTop: 10 }}>{formSpec.usageGuidance}</T>
           </Card>
 
           <Card>
@@ -313,13 +370,15 @@ export default function AddMedication() {
 
           <Card>
             <CardHeader title="مخزون العلبة" icon="cube" tint={colors.success} />
-            <Stepper icon="cube-outline" title="حبات العلبة الكاملة" value={packageSize} min={1} max={365} onChange={(v) => { setPackageSize(v); setRemaining((r) => Math.min(r, v)); }} />
+            <Stepper icon="cube-outline" title={formSpec.packageLabel} value={packageSize} min={1} max={365} onChange={(v) => { setPackageSize(v); setRemaining((r) => Math.min(r, v)); }} />
             <Divider />
             <Stepper icon="list-outline" title="المتبقي الآن" value={remaining} min={0} max={packageSize} onChange={setRemaining} />
             <Divider />
             <Stepper icon="notifications-outline" title="تنبيه عند تبقّي" value={threshold} min={0} max={packageSize} onChange={setThreshold} />
             <T size={12} color={colors.textSecondary} style={{ marginTop: 8 }}>
-              يُخصم من المخزون مع كل جرعة مؤكدة، ويصلك تنبيه عندما يصل إلى الحد المحدد.
+              {formSpec.tracksQuantity
+                ? `يُخصم ${doseText(dosageForm, doseAmount)} من المخزون مع كل جرعة مؤكدة، ويصلك تنبيه عندما يصل إلى الحد المحدد.`
+                : 'المرهم يُتابَع بعدد أيام الاستخدام التي حددها الطبيب لا بالكمية.'}
             </T>
           </Card>
 

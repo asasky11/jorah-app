@@ -18,7 +18,8 @@ import { Alert, Linking, Platform } from 'react-native';
  * لذا لا نعرض MapView أصلاً ونكتفي بالبديل النصي ورابط فتح الخرائط.
  */
 export function canShowEmbeddedMap(): boolean {
-  if (Platform.OS === 'web') return false;
+  // على الويب تعمل الخريطة عبر Google Maps JavaScript API بمفتاح ويب منفصل مقيّد بنطاق الموقع.
+  if (Platform.OS === 'web') return Boolean(process.env.EXPO_PUBLIC_GOOGLE_MAPS_WEB_KEY?.trim());
   if (Platform.OS !== 'android') return true;
   const key = Constants.expoConfig?.android?.config?.googleMaps?.apiKey;
   return typeof key === 'string' && key.trim().length > 0;

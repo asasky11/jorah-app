@@ -59,6 +59,10 @@ export const metrics = {
   innerRadius: 14,
   buttonHeight: 48,
   minTouch: 44,
+  fieldHeight: 50,
+  chipHeight: 40,
+  /** سقف تكبير خط النظام حتى لا يتجاوز النص حدود الأزرار والخانات ثابتة الارتفاع. */
+  maxFontScale: 1.25,
 };
 
 export const fonts = {

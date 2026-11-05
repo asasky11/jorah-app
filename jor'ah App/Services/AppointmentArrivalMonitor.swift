@@ -1,14 +1,17 @@
 import CoreLocation
 import Foundation
 import Observation
+import UIKit
 import UserNotifications
 
 /// كشف الوصول التلقائي إلى موقع الموعد (مواصفة المواعيد ٣.٢): يحوّل عنوان المستشفى إلى إحداثيات،
 /// يراقب نطاق ٥٠ متراً حوله في الخلفية خلال نافذة الموعد، وعند الدخول يعلن «لقد وصلت» ويعرض بطاقة الوصول.
 @Observable
 final class AppointmentArrivalMonitor: NSObject, CLLocationManagerDelegate {
-    /// الموعد الذي وصل إليه المريض للتو وينتظر بطاقة الوصول.
+    /// الموعد الذي دخل المريض نطاقه للتو وينتظر سؤاله «هل وصلت إلى الموقع؟» ثم بطاقة الوصول.
     var arrivedAppointmentID: ReminderItem.ID?
+    /// الموعد الذي بدأ المريض التحرك نحوه (سرعة مشي أو قيادة) في نافذة الموعد؛ تفتح الواجهة له الخريطة تلقائياً.
+    var travelStartedAppointmentID: ReminderItem.ID?
     /// آخر مسافة معروفة بالأمتار إلى وجهة الموعد المراقَب الأقرب زمناً.
     private(set) var distanceToTargetMeters: Double?
     private(set) var isMonitoring = false
@@ -20,6 +23,13 @@ final class AppointmentArrivalMonitor: NSObject, CLLocationManagerDelegate {
     @ObservationIgnored private var monitored: [ReminderItem.ID: ReminderItem] = [:]
     @ObservationIgnored private var geocodedIDs: Set<ReminderItem.ID> = []
     @ObservationIgnored private var announcedIDs: Set<ReminderItem.ID> = []
+    @ObservationIgnored private var travelAnnouncedIDs: Set<ReminderItem.ID> = []
+
+    /// سرعة (م/ث) تدل على أن المريض في طريقه (مشي سريع فأكثر)، وأدنى بُعد عن الوجهة لاعتبار التحرك «انتقالاً».
+    private static let travelSpeed: CLLocationSpeed = 1.5
+    private static let travelMinimumDistance: CLLocationDistance = 200
+    /// بعد قول المريض «لم أصل بعد» يُعاد السؤال بعد هذه المدة إن بقي داخل النطاق.
+    private static let reaskDelay: Duration = .seconds(10 * 60)
 
     override init() {
         super.init()
@@ -84,6 +94,19 @@ final class AppointmentArrivalMonitor: NSObject, CLLocationManagerDelegate {
         arrivedAppointmentID = nil
     }
 
+    /// المريض أجاب «لم أصل بعد»: يُغلق السؤال ويُعاد بعد عشر دقائق إن كان ما زال داخل النطاق.
+    func declineArrival(_ id: ReminderItem.ID) {
+        arrivedAppointmentID = nil
+        Task { [weak self] in
+            try? await Task.sleep(for: Self.reaskDelay)
+            self?.announcedIDs.remove(id)
+        }
+    }
+
+    func acknowledgeTravelStart() {
+        travelStartedAppointmentID = nil
+    }
+
     // MARK: - CLLocationManagerDelegate
 
     func locationManager(_ manager: CLLocationManager, didEnterRegion region: CLRegion) {
@@ -102,8 +125,35 @@ final class AppointmentArrivalMonitor: NSObject, CLLocationManagerDelegate {
             let distance = current.distance(from: CLLocation(latitude: latitude, longitude: longitude))
             nearest = min(nearest ?? distance, distance)
             if distance <= Self.arrivalRadius { handleEntry(regionIdentifier: Self.regionPrefix + appointment.id.uuidString) }
+            handleTravel(to: appointment, from: current, distance: distance)
         }
         distanceToTargetMeters = nearest
+    }
+
+    /// التحرك نحو الموعد: سرعة مشي سريع أو أكثر وبُعد كافٍ عن الوجهة، خلال ساعة قبل الموعد إلى نصف ساعة بعده.
+    /// التطبيق المفتوح يفتح الخريطة تلقائياً؛ وفي الخلفية يصل إشعار بالمعنى نفسه (iOS لا يسمح بفتح تطبيق آخر من الخلفية).
+    private func handleTravel(to appointment: ReminderItem, from location: CLLocation, distance: CLLocationDistance) {
+        guard !travelAnnouncedIDs.contains(appointment.id),
+              appointment.arrivedAt == nil,
+              location.speed >= Self.travelSpeed,
+              distance > Self.travelMinimumDistance,
+              location.timestamp.timeIntervalSinceNow > -30,
+              appointment.time.timeIntervalSinceNow < 3600,
+              appointment.time.timeIntervalSinceNow > -1800 else { return }
+        travelAnnouncedIDs.insert(appointment.id)
+        if UIApplication.shared.applicationState == .active {
+            travelStartedAppointmentID = appointment.id
+        } else {
+            let content = UNMutableNotificationContent()
+            content.title = "يبدو أنك في الطريق إلى موعدك 🚗"
+            content.body = "موعد \(appointment.title) الساعة \(appointment.time.formatted(date: .omitted, time: .shortened)). افتح جرعة لبدء التوجيه على الخريطة."
+            content.sound = NotificationService.sound(for: NotificationService.shared.preferredTone)
+            content.interruptionLevel = .timeSensitive
+            content.threadIdentifier = "appointment"
+            content.userInfo = ["itemID": appointment.id.uuidString, "kind": "travel"]
+            content.attachAppLogo()
+            UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "travel.\(appointment.id.uuidString)", content: content, trigger: nil))
+        }
     }
 
     func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
@@ -118,8 +168,8 @@ final class AppointmentArrivalMonitor: NSObject, CLLocationManagerDelegate {
         announcedIDs.insert(id)
         arrivedAppointmentID = id
         let content = UNMutableNotificationContent()
-        content.title = "لقد وصلت إلى موقع المستشفى بنجاح 🏥"
-        content.body = "موعد \(appointment.title) مع \(appointment.detail). افتح جرعة لعرض بطاقة الوصول وبطاقة أدويتك للطبيب."
+        content.title = "هل وصلت إلى موقع الموعد؟ 🏥"
+        content.body = "يبدو أنك قرب موقع موعد \(appointment.title). افتح جرعة وأكّد وصولك لعرض بطاقة الوصول وبطاقة أدويتك للطبيب."
         content.sound = NotificationService.sound(for: NotificationService.shared.preferredTone)
         content.interruptionLevel = .timeSensitive
         content.threadIdentifier = "appointment"

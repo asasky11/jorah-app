@@ -14,6 +14,9 @@ enum SupervisedAgent: String, CaseIterable, Identifiable, Codable {
     case familyCoordinator
     case doctorReport
     case hydration
+    case medicationResponse
+    case appHealth
+    case notifications
 
     var id: Self { self }
 
@@ -28,6 +31,9 @@ enum SupervisedAgent: String, CaseIterable, Identifiable, Codable {
         case .familyCoordinator: "منسق العائلة"
         case .doctorReport: "مُعدّ تقرير الطبيب"
         case .hydration: "مذكّر شرب الماء"
+        case .medicationResponse: "المقيّم الدوائي (الاستجابة للعلاج)"
+        case .appHealth: "مراقب التطبيق (وكيل المطور)"
+        case .notifications: "منسق الإشعارات (حسب حالة المستخدم)"
         }
     }
 
@@ -42,6 +48,9 @@ enum SupervisedAgent: String, CaseIterable, Identifiable, Codable {
         case .familyCoordinator: "person.3.fill"
         case .doctorReport: "doc.text.fill"
         case .hydration: "drop.fill"
+        case .medicationResponse: "stethoscope"
+        case .appHealth: "ladybug.fill"
+        case .notifications: "bell.and.waves.left.and.right.fill"
         }
     }
 
@@ -57,6 +66,9 @@ enum SupervisedAgent: String, CaseIterable, Identifiable, Codable {
         case .familyCoordinator: "يوزّع تنبيهات التأخر على الأقرب أولاً، يسأل من يرافق الموعد، ويرسل النشرة المسائية ويرصد الأسئلة المتكررة."
         case .doctorReport: "يجمع الالتزام والأعراض والقياسات والملاحظات في تقرير للطبيب قبل الموعد بيوم."
         case .hydration: "يوزّع تذكيرات شرب الماء على ساعات اليقظة مع نصيحة توعوية."
+        case .medicationResponse: "يقيّم استجابة المريض للعلاج من شعوره بعد كل جرعة والتزامه وفئة الدواء، ويحكم على تحمّل كل دواء ويُصعّد للطبيب والعائلة عند الحاجة."
+        case .appHealth: "يلتقط الانهيارات والأخطاء والأعطال الصامتة، يشخّصها ويقترح إصلاحها، ويحفظ سجل المطور ويرفع التقارير إلى حساب المطور."
+        case .notifications: "يقرر متى وكيف يصل كل إشعار حسب حالة المستخدم واستخدامه للتطبيق: تنبيه تمهيدي، متابعات، ساعات هدوء، وملخص لغير العاجل ضمن قيود المشرف."
         }
     }
 
@@ -71,6 +83,9 @@ enum SupervisedAgent: String, CaseIterable, Identifiable, Codable {
         case .familyCoordinator: ["تنبيه الأقرب أولاً عند تأخر الجرعة", "بطاقة «من يرافقه؟» لكل موعد جديد", "النشرة المسائية في التاسعة", "تنبيه القريب الذي يُسأل عنه كثيراً"]
         case .doctorReport: ["نسبة الالتزام وأسوأ فترة", "الأعراض بعد الجرعات والبطاقة اليومية", "الربط السياقي للملاحظات بالأدوية والنوم", "ملخص إنجليزي وPDF"]
         case .hydration: ["توزيع التذكيرات بين الاستيقاظ والنوم", "نصيحة اليوم", "تسجيل الأكواب"]
+        case .medicationResponse: ["نسبة الشعور غير المريح بعد كل دواء", "ربط الشعور بفئة الدواء من الكتالوج", "اتجاه التحمّل أسبوعاً بأسبوع", "خطر السقوط لكبار السن", "حكم عام وتوصيات غير تنفيذية", "تقييم فوري بعد كل تسجيل"]
+        case .appHealth: ["التقاط الانهيارات والأخطاء غير المعالَجة", "رصد انهيار الجلسة السابقة", "تسجيل أعطال الخدمات الصامتة", "تشخيص واقتراح الإصلاح", "رفع التقارير إلى حساب المطور", "شاشة سجل الأخطاء والإصلاحات"]
+        case .notifications: ["خطة بأربعة أوضاع حسب الحالة والاستخدام", "تنبيه تمهيدي ومتابعات ضمن حد المشرف", "ساعات هدوء من روتين النوم", "ملخص لغير العاجل بساعة النشاط", "سقف يومي وتصعيد عند الخمول", "تعلّم ساعات النشاط وسرعة الاستجابة"]
         }
     }
 }
@@ -139,8 +154,36 @@ struct SupervisorPolicy: Codable, Equatable {
     var careAgentToneSensitivity = 2
     /// مهلة الآخرين بعد تنبيه الأقرب بتأخر الجرعة (دقائق).
     var nearestFirstDelayMinutes = 10
+    /// أقل عدد متابعات بعد الجرعة قبل أن يحكم المقيّم الدوائي على تحمّل الدواء.
+    var responseMinCheckIns = 3
+    /// قيود منسق الإشعارات: سقف غير العاجل يومياً، ساعات الهدوء، أقصى عدد متابعات، وساعات الخمول قبل التصعيد.
+    var notificationsDailyCap = 8
+    var notificationsQuietHours = true
+    var notificationsMaxFollowUps = 3
+    var notificationsInactiveEscalationHours = 12
 
     static let standard = SupervisorPolicy()
+
+    init() {}
+
+    /// فك ترميز متسامح: السياسة المحفوظة قبل إضافة حقل جديد تبقى صالحة وتأخذ القيمة الافتراضية له.
+    init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let standard = SupervisorPolicy()
+        overdueGraceMinutes = try container.decodeIfPresent(Int.self, forKey: .overdueGraceMinutes) ?? standard.overdueGraceMinutes
+        repeatQuestionThreshold = try container.decodeIfPresent(Int.self, forKey: .repeatQuestionThreshold) ?? standard.repeatQuestionThreshold
+        drugLookupMinConfidence = try container.decodeIfPresent(Int.self, forKey: .drugLookupMinConfidence) ?? standard.drugLookupMinConfidence
+        autoApplySuggestedTimes = try container.decodeIfPresent(Bool.self, forKey: .autoApplySuggestedTimes) ?? standard.autoApplySuggestedTimes
+        simplifiedFollowUpMinutes = try container.decodeIfPresent([Int].self, forKey: .simplifiedFollowUpMinutes) ?? standard.simplifiedFollowUpMinutes
+        insightsLookbackDays = try container.decodeIfPresent(Int.self, forKey: .insightsLookbackDays) ?? standard.insightsLookbackDays
+        careAgentToneSensitivity = try container.decodeIfPresent(Int.self, forKey: .careAgentToneSensitivity) ?? standard.careAgentToneSensitivity
+        nearestFirstDelayMinutes = try container.decodeIfPresent(Int.self, forKey: .nearestFirstDelayMinutes) ?? standard.nearestFirstDelayMinutes
+        responseMinCheckIns = try container.decodeIfPresent(Int.self, forKey: .responseMinCheckIns) ?? standard.responseMinCheckIns
+        notificationsDailyCap = try container.decodeIfPresent(Int.self, forKey: .notificationsDailyCap) ?? standard.notificationsDailyCap
+        notificationsQuietHours = try container.decodeIfPresent(Bool.self, forKey: .notificationsQuietHours) ?? standard.notificationsQuietHours
+        notificationsMaxFollowUps = try container.decodeIfPresent(Int.self, forKey: .notificationsMaxFollowUps) ?? standard.notificationsMaxFollowUps
+        notificationsInactiveEscalationHours = try container.decodeIfPresent(Int.self, forKey: .notificationsInactiveEscalationHours) ?? standard.notificationsInactiveEscalationHours
+    }
 }
 
 // MARK: - التقييم
@@ -206,6 +249,8 @@ struct SupervisorInput {
     var zoneEvents: [ZoneEvent] = []
     var careEvents: [CareFeedEvent] = []
     var doseCheckIns: [DoseCheckIn] = []
+    var dailyCheckIns: [DailyCheckIn] = []
+    var profile: MedicalProfile? = nil
     var appointments: [ReminderItem] { home.items.filter { $0.type == .appointment } }
     var now: Date = .now
 }
@@ -385,7 +430,16 @@ final class AgentSupervisor {
             if !confidences.isEmpty {
                 metrics.append(.init(title: "متوسط الثقة", value: "\(Int(confidences.reduce(0, +) / Double(confidences.count)))"))
             }
-            metrics.append(.init(title: "الأدوية المتعلَّمة", value: "\(DrugCatalog.learnedEntries.count)"))
+            let learned = DrugCatalog.learnedEntries
+            let official = learned.filter { $0.source != nil }.count
+            let unverifiedClass = learned.filter { $0.isClassVerified == false }.count
+            metrics.append(.init(title: "الأدوية المتعلَّمة", value: "\(learned.count)"))
+            if let officialShare = rate(official, learned.count) { metrics.append(.init(title: "منها بمصدر رسمي موثّق", value: "\(officialShare)٪", isGood: officialShare >= 80, key: "officialShare", number: Double(officialShare))) }
+            metrics.append(.init(title: "بفئة غير محددة", value: "\(unverifiedClass)", isGood: unverifiedClass <= 2, key: "unverifiedClass", number: Double(unverifiedClass)))
+            let autoLearned = log.filter { $0.action.hasPrefix("تعرف تلقائي") && $0.outcome == .accepted }.count
+            metrics.append(.init(title: "أُضيفت تلقائياً عند الجدولة", value: "\(autoLearned)"))
+            if unverifiedClass >= 3 { issues.append("\(unverifiedClass) أدوية متعلَّمة بلا فئة موثّقة؛ تعارضاتها لا تُحسب. اطلب من الصيدلي تأكيد فئتها.") }
+            if let officialShare = rate(official, learned.count), officialShare < 80, learned.count >= 3 { issues.append("بعض التعريفات المتعلَّمة بلا مصدر رسمي مسجل (أُضيفت قبل اعتماد المصادر)؛ يُفضَّل إعادة التحقق منها.") }
             let rejectedLowConfidence = lookups.filter { $0.outcome == .overridden && ($0.value ?? 100) < 70 }.count
             if rejectedLowConfidence >= 2 && policy.drugLookupMinConfidence < 70 {
                 issues.append("نتائج بثقة أقل من ٧٠ رُفضت \(rejectedLowConfidence) مرات.")
@@ -513,6 +567,97 @@ final class AgentSupervisor {
             let logged = log.filter { $0.action == "تسجيل ماء" }.count
             metrics.append(.init(title: "أكواب مسجّلة (٣٠ يوماً)", value: "\(logged)", isGood: logged >= 30, key: "cupsLogged", number: Double(logged)))
             if logged > 0 { score = min(100, 50 + logged * 2) }
+
+        case .medicationResponse:
+            let report = MedicationResponseAgent.analyze(
+                home: input.home, doseCheckIns: input.doseCheckIns, dailyCheckIns: input.dailyCheckIns,
+                profile: input.profile, minimumCheckIns: policy.responseMinCheckIns, now: input.now, periodDays: 30
+            )
+            let evaluations = log.filter { $0.action == "تقييم بعد الجرعة" }
+            let doctorFlags = Set(log.filter { $0.action == "تصعيد للطبيب" }.compactMap(\.detail)).count
+            let caregiverNotes = log.filter { $0.action == "تنبيه العائلة" }.count
+            metrics.append(.init(title: "متابعات الشهر", value: "\(report.checkIns)"))
+            metrics.append(.init(title: "تقييمات فورية", value: "\(evaluations.count)"))
+            if let coverage = report.coverage {
+                let percent = Int((coverage * 100).rounded())
+                metrics.append(.init(title: "الجرعات التي سُجّل شعور بعدها", value: "\(percent)٪", isGood: percent >= 30, key: "coverage", number: Double(percent)))
+            }
+            if let negativeRate = report.negativeRate {
+                let percent = Int((negativeRate * 100).rounded())
+                metrics.append(.init(title: "شعور غير مريح", value: "\(percent)٪", isGood: percent <= 40, key: "negativeRate", number: Double(percent)))
+            }
+            metrics.append(.init(title: "أدوية تستدعي الطبيب", value: "\(doctorFlags)", isGood: doctorFlags <= 2, key: "doctorFlags", number: Double(doctorFlags)))
+            metrics.append(.init(title: "ملاحظات للعائلة", value: "\(caregiverNotes)"))
+            metrics.append(.init(title: "الحكم العام", value: report.overall.title, isGood: report.overall != .review))
+            for drug in report.flagged.prefix(3) { issues.append("\(drug.name): \(drug.summary)") }
+            if let coverage = report.coverage, coverage < 0.3 {
+                issues.append("المتابعات بعد الجرعة قليلة؛ التقييم يعتمد على عيّنة صغيرة. شجّع المريض على اللمسة بعد الإشعار.")
+            }
+            // أحكام كثيرة من عيّنات صغيرة: رفع الحد الأدنى للمتابعات يقلل الإنذارات الكاذبة.
+            let smallSampleFlags = report.flagged.filter { $0.checkIns < 5 }.count
+            if smallSampleFlags >= 3, policy.responseMinCheckIns < 5 {
+                issues.append("\(smallSampleFlags) أدوية حُكم عليها من أقل من ٥ متابعات.")
+                corrections.append(.init(id: "response.min5", title: "رفع الحد الأدنى للمتابعات إلى ٥", rationale: "تقليل الأحكام المتسرعة من عيّنات صغيرة.") { $0.responseMinCheckIns = 5 })
+            } else if policy.responseMinCheckIns > 3, report.checkIns >= 20, report.flagged.isEmpty {
+                corrections.append(.init(id: "response.min3", title: "إعادة الحد الأدنى للمتابعات إلى ٣", rationale: "البيانات كافية الآن والإنذارات الكاذبة توقفت.") { $0.responseMinCheckIns = 3 })
+            }
+            if report.checkIns >= 3 {
+                var value = 100 - Int(((report.negativeRate ?? 0) * 60).rounded()) - doctorFlags * 10
+                if let coverage = report.coverage, coverage < 0.3 { value -= 15 }
+                score = max(30, min(100, value))
+            }
+
+        case .notifications:
+            let agent = NotificationAgent.shared
+            let usage = agent.signals(now: input.now)
+            let currentPlan = agent.plan
+            let response = agent.responseRate(items: input.home.items, now: input.now, days: 14)
+            let missedRate = rate(doses.filter { $0.status == .pending }.count, doses.count)
+            if let currentPlan { metrics.append(.init(title: "الوضع الحالي", value: currentPlan.mode.title)) }
+            if let response { metrics.append(.init(title: "استجابة خلال ٣٠ دقيقة", value: "\(response)٪", isGood: response >= 60, key: "responseRate", number: Double(response))) }
+            if let median = usage.medianResponseMinutes { metrics.append(.init(title: "وسيط زمن الاستجابة", value: "\(median) د")) }
+            metrics.append(.init(title: "غير عاجل يومياً", value: usage.nonUrgentPerDay.formatted(.number.precision(.fractionLength(1))), isGood: usage.nonUrgentPerDay <= 6, key: "nonUrgentPerDay", number: usage.nonUrgentPerDay))
+            metrics.append(.init(title: "وصل في ساعات الهدوء", value: "\(usage.quietHourDeliveries)", isGood: usage.quietHourDeliveries == 0, key: "quietHourDeliveries", number: Double(usage.quietHourDeliveries)))
+            metrics.append(.init(title: "جُمّع في الملخص (٣٠ يوماً)", value: "\(usage.digestedCount)"))
+            if let missedRate { metrics.append(.init(title: "فائتة بلا تأكيد", value: "\(missedRate)٪", isGood: missedRate <= 15, key: "missedRate", number: Double(missedRate))) }
+            metrics.append(.init(title: "فتح التطبيق (٧ أيام)", value: "\(usage.opensLast7Days)"))
+            if let response, response < 40, doses.count >= 10 {
+                issues.append("الاستجابة لإشعارات الجرعات ضعيفة؛ الإشعارات كثيرة أو تصل في وقت غير مناسب.")
+                if policy.notificationsDailyCap > 5 {
+                    corrections.append(.init(id: "notifications.cap5", title: "خفض سقف غير العاجل إلى ٥ يومياً", rationale: "تقليل الضجيج حتى تبرز تذكيرات الجرعات.") { $0.notificationsDailyCap = 5 })
+                }
+            }
+            if usage.quietHourDeliveries > 0, !policy.notificationsQuietHours {
+                issues.append("وصلت إشعارات غير عاجلة ليلاً.")
+                corrections.append(.init(id: "notifications.quiet", title: "تفعيل ساعات الهدوء", rationale: "غير العاجل يُؤجَّل إلى الصباح.") { $0.notificationsQuietHours = true })
+            }
+            if let missedRate, missedRate >= 30, doses.count >= 10, currentPlan?.mode == .caregiverLed, policy.notificationsMaxFollowUps < 5 {
+                issues.append("التفويت مرتفع رغم المتابعات؛ يمكن زيادة عدد المتابعات بعد الجرعة.")
+                corrections.append(.init(id: "notifications.followUps5", title: "رفع حد المتابعات إلى ٥", rationale: "متابعة أطول لمريض الوضع المبسّط حتى يُؤكَّد التناول.") {
+                    $0.notificationsMaxFollowUps = 5
+                    $0.simplifiedFollowUpMinutes = [10, 20, 30, 45, 60]
+                })
+            }
+            if let inactive = usage.inactiveHours, inactive >= 24, policy.notificationsInactiveEscalationHours > 12 {
+                corrections.append(.init(id: "notifications.escalate12", title: "تصعيد للعائلة بعد ١٢ ساعة خمول", rationale: "المستخدم يغيب عن التطبيق طويلاً.") { $0.notificationsInactiveEscalationHours = 12 })
+            }
+            if let response, doses.count >= 5 {
+                score = max(20, min(100, response + (usage.quietHourDeliveries == 0 ? 10 : -10) - (usage.nonUrgentPerDay > 6 ? 15 : 0)))
+            }
+
+        case .appHealth:
+            let health = AppHealthService.shared.summary(now: input.now)
+            metrics.append(.init(title: "أعطال الشهر", value: "\(health.total)"))
+            metrics.append(.init(title: "مفتوحة", value: "\(health.open)", isGood: health.open <= 3))
+            metrics.append(.init(title: "انهيارات", value: "\(health.crashes)", isGood: health.crashes == 0, key: "crashes", number: Double(health.crashes)))
+            metrics.append(.init(title: "حرجة مفتوحة", value: "\(health.critical)", isGood: health.critical == 0, key: "openCritical", number: Double(health.critical)))
+            if let reportedShare = rate(health.reported, health.total) {
+                metrics.append(.init(title: "رُفعت إلى المطور", value: "\(reportedShare)٪", isGood: reportedShare >= 90, key: "reportedShare", number: Double(reportedShare)))
+            }
+            metrics.append(.init(title: "أُصلحت", value: "\(health.fixed)"))
+            if health.crashes > 0 { issues.append("\(health.crashes) انهيار خلال الشهر؛ راجع سجل المطور وعالج العطل الحرج قبل التحديث التالي.") }
+            if health.high > 0 { issues.append("\(health.high) أعطال مرتفعة الخطورة مفتوحة.") }
+            if health.total > 0 { score = max(20, 100 - health.crashes * 25 - health.critical * 20 - health.high * 10 - max(0, health.open - 3) * 5) }
         }
 
         return AgentReview(agent: agent, score: score, metrics: metrics, issues: issues, corrections: corrections.filter { appliedCorrections[$0.id] == nil }, activityCount: log.count)

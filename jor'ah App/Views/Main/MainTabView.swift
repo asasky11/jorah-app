@@ -1,7 +1,8 @@
 import SwiftUI
+import OSLog
 
 /// تبويبات التطبيق الرئيسية في شريط التنقل السفلي.
-enum MainTab: CaseIterable, Identifiable, Equatable {
+enum MainTab: CaseIterable, Identifiable, Hashable {
     case home
     case calendar
     case medications
@@ -59,8 +60,19 @@ struct MainTabView: View {
     let onActivateSimplifiedMode: () -> Void
 
     @State private var selectedTab: MainTab = .home
+    /// التبويبات التي زارها المستخدم؛ تبقى مبنية ولا تُبنى قبل أول زيارة.
+    @State private var visitedTabs: Set<MainTab> = [.home]
     @State private var isShowingAddOptions = false
+    /// نافذة تسجيل عرض أو أثر جانبي، تُفتح من زر «أعراض» في الشريط السفلي.
+    @State private var isLoggingSymptom = false
+    @Environment(SymptomLogStore.self) private var symptomLog: SymptomLogStore?
     @State private var addSelection: ReminderType?
+    /// اسم دواء مُختار من الكتالوج ليُملأ مسبقاً في نموذج الإضافة.
+    @State private var addMedicationPrefill = ""
+    /// نافذة استيراد عدة أدوية من صورة وصفة، تُفتح من قائمة الإضافة.
+    @State private var isImportingPrescription = false
+    /// نافذة الماء المطلوبة من بطاقة الرئيسية؛ تُعرض هنا لتكون فوق شريط التنقل.
+    @State private var hydrationWindow: HydrationWindow?
     /// يُخفى شريط التنقل عندما تُفتح شاشة تفاصيل بالدفع الجانبي.
     @State private var isDetailPresented = false
 
@@ -71,54 +83,59 @@ struct MainTabView: View {
     @State private var announcingCampaign: AwarenessCampaign?
 
     var body: some View {
-        Group {
-            switch selectedTab {
-            case .home:
-                HomeView(
-                    model: model,
-                    agent: insightsAgent,
-                    userName: userName,
-                    isDetailPresented: $isDetailPresented,
-                    onOpenProfile: { withAnimation(.spring(duration: 0.25)) { selectedTab = .profile } },
-                    onAddCheckup: { addSelection = .appointment },
-                    suggestsSimplifiedMode: (profileModel.profile?.needsSimplifiedMode ?? false) && !(profileModel.profile?.isAlzheimerModeEnabled ?? false),
-                    onEnableSimplifiedMode: { profileModel.update { $0.isAlzheimerModeEnabled = true } }
-                )
+        mainContent
+            .onChange(of: selectedTab, initial: true) { _, tab in
+                visitedTabs.insert(tab)
+                AppHealthService.shared.currentRoute = "\(tab)"
+            }
+    }
 
-            case .calendar:
-                CalendarView(model: model, isDetailPresented: $isDetailPresented)
-            case .medications:
-                MedicationsView(model: model, profile: profileModel.profile, caregiverNames: caregiverModel.caregivers.map(\.name), isDetailPresented: $isDetailPresented)
-
-
-            case .profile:
-                ProfileHubView(
-                    userName: userName,
-                    caregiverModel: caregiverModel,
-                    profileModel: profileModel,
-                    settingsModel: settingsModel,
-                    auth: auth,
-                    home: model,
-                    safeZoneMonitor: safeZoneMonitor,
-                    returnHomeMedia: returnHomeMedia,
-                    insightsAgent: insightsAgent,
-                    isDetailPresented: $isDetailPresented
-                )
+    private var mainContent: some View {
+        // التبويبات تبقى حية بعد أول زيارة وتُخفى بالشفافية بدل أن تُهدم وتُبنى من جديد عند كل ضغطة،
+        // فلا يُعاد بناء الشاشة ولا تحميل بياناتها، وتبقى مواضع التمرير كما تُركت.
+        ZStack {
+            ForEach(MainTab.allCases) { tab in
+                if tab == selectedTab || visitedTabs.contains(tab) {
+                    TabHost(isActive: tab == selectedTab, content: tabContent(tab))
+                        .equatable()
+                        .opacity(tab == selectedTab ? 1 : 0)
+                        .allowsHitTesting(tab == selectedTab)
+                        .accessibilityHidden(tab != selectedTab)
+                }
             }
         }
+        // تلاشٍ قصير للتبويبات فقط؛ كان المعدِّل السابق على الحاوية كلها فيحرّك الشريط والنوافذ معها،
+        // ويتداخل مع `withAnimation` في الضغط فتتسابق حركتان على التبديل نفسه.
+        .animation(.easeOut(duration: 0.15), value: selectedTab)
         // الشريط طبقة علوية؛ أما حجز مساحته فيتم داخل قوائم كل تبويب عبر `tabBarInset()`
         // لأن الهامش الآمن لا يصل إلى محتوى NavigationStack.
         .overlay(alignment: .bottom) {
             if !isDetailPresented {
-                FloatingTabBar(selectedTab: $selectedTab) {
+                FloatingTabBar(selectedTab: $selectedTab, onAdd: {
                     isShowingAddOptions = true
-                }
+                })
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
         .animation(.spring(duration: 0.3), value: isDetailPresented)
-        .animation(.easeInOut(duration: 0.2), value: selectedTab)
         // نوافذ الإدخال تظهر في وسط الشاشة فوق كل شيء، وفق قاعدة التطبيق.
+        .environment(\.presentHydrationWindow) { hydrationWindow = $0 }
+        .centeredModal(item: $hydrationWindow) { window in
+            HydrationWindowContent(window: window, onDismiss: { hydrationWindow = nil })
+        }
+        .centeredModal(isPresented: $isLoggingSymptom) {
+            SymptomLogWindow(
+                medications: model.medications.map(\.name),
+                onSave: { entries in
+                    symptomLog?.add(entries)
+                    isLoggingSymptom = false
+                },
+                onDismiss: { isLoggingSymptom = false }
+            )
+        }
+        .centeredModal(isPresented: $isImportingPrescription) {
+            PrescriptionImportWindow(model: model, onDismiss: { isImportingPrescription = false })
+        }
         .centeredModal(item: $addSelection) { type in
             switch type {
             case .medication:
@@ -127,7 +144,8 @@ struct MainTabView: View {
                     profile: profileModel.profile,
                     caregiverName: caregiverModel.caregivers.first(where: { $0.status == .active })?.name ?? caregiverModel.caregivers.first?.name ?? "شريك الرعاية",
                     caregiverPhone: profileModel.profile?.caregiverPhone.isEmpty == false ? profileModel.profile?.caregiverPhone ?? "" : caregiverModel.caregivers.first(where: { !$0.phone.isEmpty })?.phone ?? "",
-                    onDismiss: { addSelection = nil }
+                    initialName: addMedicationPrefill,
+                    onDismiss: { addSelection = nil; addMedicationPrefill = "" }
                 )
             case .appointment:
                 AddAppointmentView(model: model, profile: profileModel.profile, onDismiss: { addSelection = nil })
@@ -141,6 +159,14 @@ struct MainTabView: View {
                         addSelection = type
                     },
                     onDismiss: { isShowingAddOptions = false },
+                    onImportPrescription: {
+                        isShowingAddOptions = false
+                        isImportingPrescription = true
+                    },
+                    onLogSymptom: {
+                        isShowingAddOptions = false
+                        isLoggingSymptom = true
+                    },
                     onActivateSimplifiedMode: {
                         isShowingAddOptions = false
                         onActivateSimplifiedMode()
@@ -168,6 +194,47 @@ struct MainTabView: View {
         .tint(JorahColor.tint)
     }
 
+    @ViewBuilder
+    private func tabContent(_ tab: MainTab) -> some View {
+        switch tab {
+        case .home:
+            HomeView(
+                model: model,
+                agent: insightsAgent,
+                userName: userName,
+                isDetailPresented: $isDetailPresented,
+                onOpenProfile: { withAnimation(.spring(duration: 0.25)) { selectedTab = .profile } },
+                onAddCheckup: { addSelection = .appointment },
+                suggestsSimplifiedMode: (profileModel.profile?.needsSimplifiedMode ?? false) && !(profileModel.profile?.isAlzheimerModeEnabled ?? false),
+                onEnableSimplifiedMode: { profileModel.update { $0.isAlzheimerModeEnabled = true } }
+            )
+
+        case .calendar:
+            CalendarView(model: model, isDetailPresented: $isDetailPresented)
+        case .medications:
+            MedicationsView(model: model, profile: profileModel.profile, caregiverNames: caregiverModel.caregivers.map(\.name), isDetailPresented: $isDetailPresented, onLogSymptom: { isLoggingSymptom = true }, onAddMedication: { name in
+                addMedicationPrefill = name
+                PendingMedicationName.value = name
+                addSelection = .medication
+            })
+
+
+        case .profile:
+            ProfileHubView(
+                userName: userName,
+                caregiverModel: caregiverModel,
+                profileModel: profileModel,
+                settingsModel: settingsModel,
+                auth: auth,
+                home: model,
+                safeZoneMonitor: safeZoneMonitor,
+                returnHomeMedia: returnHomeMedia,
+                insightsAgent: insightsAgent,
+                isDetailPresented: $isDetailPresented
+            )
+        }
+    }
+
     private func dismissAnnouncement(_ campaign: AwarenessCampaign) {
         announcedCampaignKey = campaign.yearKey()
         announcingCampaign = nil
@@ -183,10 +250,27 @@ extension View {
     }
 }
 
+/// يمنع إعادة حساب التبويبات المخفية عند كل تبديل: جذر التبويب يستقبل إغلاقات لا تُقارَن، فكان كل تغيّر في
+/// `MainTabView` يعيد حساب التبويبات الأربعة المبنية. هنا يُتخطى التبويب ما دام مخفياً قبل التغيير وبعده؛
+/// ويُعاد حسابه بمدخلات حديثة عند ظهوره، وتبقى تحديثاته من بياناته الخاصة (`@Observable`) تعمل كالمعتاد.
+private struct TabHost<Content: View>: View, Equatable {
+    let isActive: Bool
+    let content: Content
+
+    var body: some View { content }
+
+    static func == (lhs: TabHost, rhs: TabHost) -> Bool {
+        !lhs.isActive && !rhs.isActive
+    }
+}
+
 /// شريط تنقل سفلي عائم زجاجي بارتفاع 64 نقطة، يتوسطه زر الإضافة المرتفع.
+/// التوزيع متماثل: تبويبان، فراغ الزر، تبويبان؛ فيقع الزر تماماً فوق الفراغ وبعرض متساوٍ للتبويبات الأربعة.
 struct FloatingTabBar: View {
     @Binding var selectedTab: MainTab
     let onAdd: () -> Void
+
+    private static let signposter = OSSignposter(subsystem: "com.jorah.app", category: .pointsOfInterest)
 
     private let barHeight: CGFloat = 64
     private let raise: CGFloat = 22
@@ -221,9 +305,12 @@ struct FloatingTabBar: View {
     }
 
     private func select(_ tab: MainTab) {
+        // يقيس المدة حتى تفرغ الخيط الرئيسي بعد الضغط؛ تظهر في Instruments (Points of Interest) باسم TabSwitch.
+        let state = Self.signposter.beginInterval("TabSwitch", "\(String(describing: tab))")
         withAnimation(.spring(duration: 0.25)) {
             selectedTab = tab
         }
+        Task { @MainActor in Self.signposter.endInterval("TabSwitch", state) }
     }
 }
 

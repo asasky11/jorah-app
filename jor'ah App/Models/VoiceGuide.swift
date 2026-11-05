@@ -9,6 +9,9 @@ import Observation
 final class VoiceGuide: NSObject, AVSpeechSynthesizerDelegate {
     private(set) var isSpeaking = false
 
+    /// درجة صوت النطق من ٠ إلى ١.
+    var volume: Float = 1
+
     private let synthesizer = AVSpeechSynthesizer()
 
     override init() {
@@ -27,6 +30,7 @@ final class VoiceGuide: NSObject, AVSpeechSynthesizerDelegate {
         utterance.voice = AVSpeechSynthesisVoice(language: "ar-SA") ?? AVSpeechSynthesisVoice(language: "ar")
         // أبطأ قليلاً من المعدل الافتراضي ليكون أوضح لكبار السن.
         utterance.rate = AVSpeechUtteranceDefaultSpeechRate * 0.85
+        utterance.volume = volume
         utterance.preUtteranceDelay = 0.1
         isSpeaking = true
 

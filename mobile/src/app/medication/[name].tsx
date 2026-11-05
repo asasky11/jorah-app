@@ -5,6 +5,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ScreenHeader } from '@/components/ScreenHeader';
 import { ClinicalProfileCard, FormRow } from '@/components/medications/ClinicalProfileCard';
+import { MedicationResponseCard } from '@/components/medications/MedicationResponseCard';
 import { PillVisual } from '@/components/medications/PillVisual';
 import { StockBar } from '@/components/medications/StockBar';
 import { Card, CardHeader, Divider, EmptyState, Ionicons, PrimaryButton, T, type IconName } from '@/components/ui';
@@ -21,6 +22,7 @@ import {
   type MedicationInfo,
   type ReminderItem,
 } from '@/lib/model';
+import { dosageFormOf, dosageFormSpecs } from '@/lib/dosageForm';
 import { useStore } from '@/lib/store';
 import { useNow } from '@/lib/useNow';
 import { metrics, useColors } from '@/theme';
@@ -117,13 +119,16 @@ export default function MedicationDetails() {
           <CardHeader title="مخزون العلبة" icon="cube" tint={isLowStock(info) ? colors.alert : colors.success} />
           <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 6 }}>
             <T weight="bold" size={40} color={isLowStock(info) ? colors.alert : colors.textPrimary}>{toArabicDigits(info.remainingCount)}</T>
-            <T size={14} color={colors.textSecondary}>حبة متبقية من {toArabicDigits(info.packageSize)}</T>
+            <T size={14} color={colors.textSecondary}>{dosageFormSpecs[dosageFormOf(info)].packageUnit} متبقية من {toArabicDigits(info.packageSize)}</T>
           </View>
           <View style={{ marginTop: 6 }}>
             <StockBar info={info} />
           </View>
           <T size={13} color={colors.textSecondary} style={{ marginTop: 8 }}>
-            {isLowStock(info) ? 'اقترب نفاد العلبة. ستصلك رسالة تذكير لإعادة التعبئة.' : `سيصلك تنبيه عندما يتبقى ${toArabicDigits(info.lowStockThreshold)} حبات أو أقل.`}
+            {dosageFormSpecs[dosageFormOf(info)].usageGuidance}
+          </T>
+          <T size={13} color={colors.textSecondary} style={{ marginTop: 8 }}>
+            {isLowStock(info) ? 'اقترب نفاد العلبة. ستصلك رسالة تذكير لإعادة التعبئة.' : `سيصلك تنبيه عندما يتبقى ${toArabicDigits(info.lowStockThreshold)} ${dosageFormSpecs[dosageFormOf(info)].packageUnit} أو أقل.`}
           </T>
           <View style={{ marginTop: 12 }}>
             <PrimaryButton title="تعبئة العلبة" icon="refresh" tint={colors.success} height={48} onPress={() => setRefilling(true)} />
@@ -158,6 +163,8 @@ export default function MedicationDetails() {
         </Card>
 
         <ClinicalProfileCard info={info} otherMedicationNames={otherNames} />
+
+        <MedicationResponseCard medicationName={info.name} doses={doses} now={now} />
 
         <AdherenceHistoryCard history={history} />
 
@@ -256,10 +263,10 @@ function Legend({ color, title }: { color: string; title: string }) {
   );
 }
 
-/** سجل الجرعات: الأحدث أولاً، مع إجراءات سريعة للجرعات المعلّقة التي حان وقتها. */
+/** سجل الجرعات: كل الجرعات المجدولة للاستخدام مرتبة من الأقدم إلى الأحدث، مع إجراءات سريعة للجرعات المعلّقة التي حان وقتها. */
 function DoseLogCard({ doses, now, onTaken, onSnooze, onSkip }: { doses: ReminderItem[]; now: number; onTaken: (id: string) => void; onSnooze: (id: string) => void; onSkip: (id: string) => void }) {
   const colors = useColors();
-  const recent = [...doses].sort((a, b) => new Date(b.time).getTime() - new Date(a.time).getTime()).slice(0, 14);
+  const recent = [...doses].sort((a, b) => new Date(a.time).getTime() - new Date(b.time).getTime());
   return (
     <Card>
       <CardHeader title="سجل الجرعات" icon="clipboard" tint={colors.tint} />
@@ -361,7 +368,7 @@ function RefillWindow({ visible, info, onClose, onFull, onSave }: { visible: boo
           <View style={{ padding: metrics.screenMargin, gap: metrics.cardSpacing }}>
             <Card>
               <CardHeader title={info.name} icon="cube" tint={colors.success} />
-              {step('cube-outline', 'حبات العلبة الكاملة', packageSize, 1, 365, (v) => { setPackageSize(v); setRemaining((r) => Math.min(r, v)); })}
+              {step('cube-outline', dosageFormSpecs[dosageFormOf(info)].packageLabel, packageSize, 1, 365, (v) => { setPackageSize(v); setRemaining((r) => Math.min(r, v)); })}
               <Divider />
               {step('list-outline', 'المتبقي الآن', remaining, 0, packageSize, setRemaining)}
               <Divider />

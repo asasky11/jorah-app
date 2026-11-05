@@ -159,6 +159,7 @@ final class CalendarSyncService {
         saveMapping(mapping, for: target)
 
         if let lastError, synced == 0 {
+            AppHealthService.shared.report(.sync, "مزامنة التقويم (\(target)): \(lastError)", context: "calendarSync")
             statuses[target] = .failed(lastError)
         } else {
             statuses[target] = .synced(count: synced, calendar: calendar.title)

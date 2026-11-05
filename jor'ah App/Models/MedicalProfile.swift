@@ -129,6 +129,8 @@ struct MedicalProfile: Codable, Equatable {
     var ageGroup: AgeGroup = .from40To59
     var conditions: Set<ChronicCondition> = []
     var healthNotes: String = ""
+    /// حساسية الأدوية والأطعمة المعروفة، تظهر للطبيب في تقرير الحالة.
+    var allergies: String = ""
     /// وضع رعاية الزهايمر الميسّر: واجهة مبسطة وربط بمقدم رعاية.
     var isAlzheimerModeEnabled = false
     var caregiverPhone: String = ""
@@ -178,7 +180,7 @@ struct MedicalProfile: Codable, Equatable {
 /// فك ترميز متسامح: الملفات المحفوظة قبل إضافة حقل جديد تأخذ قيمته الافتراضية.
 extension MedicalProfile {
     private enum CodingKeys: String, CodingKey {
-        case name, ageGroup, conditions, healthNotes, isAlzheimerModeEnabled, caregiverPhone, prefersLightInterface, photoData, routine, healthClusterID, bloodType, birthDate, hospitalRecords, emergencyContacts, isDemoData
+        case name, ageGroup, conditions, healthNotes, allergies, isAlzheimerModeEnabled, caregiverPhone, prefersLightInterface, photoData, routine, healthClusterID, bloodType, birthDate, hospitalRecords, emergencyContacts, isDemoData
     }
 
     init(from decoder: any Decoder) throws {
@@ -188,6 +190,7 @@ extension MedicalProfile {
         ageGroup = try container.decodeIfPresent(AgeGroup.self, forKey: .ageGroup) ?? .from40To59
         conditions = try container.decodeIfPresent(Set<ChronicCondition>.self, forKey: .conditions) ?? []
         healthNotes = try container.decodeIfPresent(String.self, forKey: .healthNotes) ?? ""
+        allergies = try container.decodeIfPresent(String.self, forKey: .allergies) ?? ""
         isAlzheimerModeEnabled = try container.decodeIfPresent(Bool.self, forKey: .isAlzheimerModeEnabled) ?? false
         caregiverPhone = try container.decodeIfPresent(String.self, forKey: .caregiverPhone) ?? ""
         prefersLightInterface = try container.decodeIfPresent(Bool.self, forKey: .prefersLightInterface) ?? false

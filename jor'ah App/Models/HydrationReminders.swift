@@ -96,6 +96,15 @@ struct HydrationEntry: Codable, Identifiable, Equatable {
     }
 }
 
+/// مجموع ما شُرب في يوم مضى، يُحفظ عند تبدّل اليوم لبناء إحصاءات الفترات السابقة.
+struct HydrationDay: Codable, Identifiable, Equatable {
+    /// بداية اليوم.
+    let day: Date
+    var totalML: Int
+
+    var id: Date { day }
+}
+
 /// سجل شرب الماء اليومي: كل كمية سُجّلت بوقتها، يُصفَّر تلقائياً مع تبدّل اليوم، ليُبنى عليه إحصاء اليوم.
 @Observable
 final class HydrationLogModel {
@@ -120,14 +129,23 @@ final class HydrationLogModel {
     /// آخر كمية سُجّلت، لعرض زر التراجع السريع؛ لا شيء إن لم يُسجَّل شيء اليوم.
     var lastLoggedAmount: Int? { entriesToday.last?.amountML }
 
+    /// مجاميع الأيام السابقة (بلا اليوم الحالي)، الأقدم أولاً، بحد أقصى ١٢٠ يوماً.
+    private(set) var history: [HydrationDay] = []
+
     private let defaults: UserDefaults
     private let calendar: Calendar
     private static let entriesKey = "jorah.hydration.entriesToday"
     private static let dayKey = "jorah.hydration.loggedDay"
+    private static let historyKey = "jorah.hydration.history"
+    private static let maxHistoryDays = 120
 
     init(defaults: UserDefaults = .standard, calendar: Calendar = .current) {
         self.defaults = defaults
         self.calendar = calendar
+        if let data = defaults.data(forKey: Self.historyKey),
+           let saved = try? JSONDecoder().decode([HydrationDay].self, from: data) {
+            history = saved
+        }
         refreshIfNeeded()
     }
 
@@ -165,10 +183,72 @@ final class HydrationLogModel {
                 entriesToday = saved
             }
         } else {
+            archivePreviousDay()
             entriesToday = []
             defaults.set(today, forKey: Self.dayKey)
             persist()
         }
+    }
+
+    /// يحفظ مجموع اليوم المنقضي في السجل التاريخي قبل تصفير اليوم الجديد.
+    private func archivePreviousDay() {
+        guard let savedDay = defaults.object(forKey: Self.dayKey) as? Date,
+              let data = defaults.data(forKey: Self.entriesKey),
+              let saved = try? JSONDecoder().decode([HydrationEntry].self, from: data) else { return }
+        let total = saved.reduce(0) { $0 + $1.amountML }
+        guard total > 0 else { return }
+        let day = calendar.startOfDay(for: savedDay)
+        history.removeAll { calendar.isDate($0.day, inSameDayAs: day) }
+        history.append(HydrationDay(day: day, totalML: total))
+        history.sort { $0.day < $1.day }
+        if history.count > Self.maxHistoryDays { history.removeFirst(history.count - Self.maxHistoryDays) }
+        if let encoded = try? JSONEncoder().encode(history) { defaults.set(encoded, forKey: Self.historyKey) }
+    }
+
+    // MARK: - الإحصاءات
+
+    /// آخر `count` أياماً من الأقدم إلى اليوم، ويكون الأخير اليوم الحالي بمجموعه الحي؛ الأيام بلا تسجيل بصفر.
+    func recentDays(_ count: Int, now: Date = .now) -> [HydrationDay] {
+        let today = calendar.startOfDay(for: now)
+        return (0..<count).reversed().compactMap { offset in
+            guard let day = calendar.date(byAdding: .day, value: -offset, to: today) else { return nil }
+            if offset == 0 { return HydrationDay(day: day, totalML: mlToday) }
+            let total = history.first { calendar.isDate($0.day, inSameDayAs: day) }?.totalML ?? 0
+            return HydrationDay(day: day, totalML: total)
+        }
+    }
+
+    /// ملخص فترة: المتوسط على الأيام المسجَّلة فقط، وعدد أيام بلوغ الهدف، وأفضل يوم.
+    struct Summary: Equatable {
+        let days: [HydrationDay]
+        let loggedDays: Int
+        let averageML: Int
+        let daysMetGoal: Int
+        let best: HydrationDay?
+    }
+
+    func summary(days count: Int, now: Date = .now) -> Summary {
+        let days = recentDays(count, now: now)
+        let logged = days.filter { $0.totalML > 0 }
+        let average = logged.isEmpty ? 0 : logged.reduce(0) { $0 + $1.totalML } / logged.count
+        return Summary(
+            days: days,
+            loggedDays: logged.count,
+            averageML: average,
+            daysMetGoal: days.filter { $0.totalML >= Self.dailyGoalML }.count,
+            best: logged.max { $0.totalML < $1.totalML }
+        )
+    }
+
+    /// كمية مقترحة ليومك القادم بناءً على متوسط أيامك السبعة الماضية المسجَّلة (بدون اليوم): تزيد ٢٥٠ مل تدريجياً
+    /// فوق المتوسط بدل القفز للهدف الكامل، ولا تتجاوز الهدف. `nil` إن لم يوجد سجل سابق كافٍ (يومان على الأقل).
+    func suggestedTargetML(now: Date = .now) -> Int? {
+        let past = recentDays(8, now: now).dropLast().filter { $0.totalML > 0 }
+        guard past.count >= 2 else { return nil }
+        let average = past.reduce(0) { $0 + $1.totalML } / past.count
+        if average >= Self.dailyGoalML - 100 { return Self.dailyGoalML }
+        let stepped = ((average + 250) + 25) / 50 * 50
+        return min(Self.dailyGoalML, max(1000, stepped))
     }
 
     private func persist() {

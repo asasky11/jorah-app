@@ -30,7 +30,7 @@ struct MedicationDetailsView: View {
 
             if let info = model.medicationInfo(named: medicationName) {
                 let doses = model.doses(of: medicationName)
-                ScrollView {
+                ScrollView(.vertical) {
                     VStack(spacing: JorahMetrics.cardSpacing) {
                         MedicationHeroCard(info: info, nextDose: doses.first { $0.status == .pending }?.time)
 
@@ -45,6 +45,8 @@ struct MedicationDetailsView: View {
 
                         ClinicalProfileCard(info: info, otherMedicationNames: model.medications.map(\.name).filter { $0 != info.name })
 
+                        MedicationResponseCard(medicationName: info.name, home: model, profile: profile)
+
 
                         AdherenceHistoryCard(history: model.adherenceHistory(of: medicationName))
 
@@ -56,9 +58,11 @@ struct MedicationDetailsView: View {
                     .padding(.bottom, 16)
                     .frame(maxWidth: 560)
                     .frame(maxWidth: .infinity)
+                    // يثبّت العرض على عرض الشاشة فلا تنزاح البطاقات أفقياً مع السحب.
+                    .containerRelativeFrame(.horizontal)
                 }
                 .scrollIndicators(.hidden)
-                .scrollBounceBehavior(.basedOnSize)
+                .scrollBounceBehavior(.basedOnSize, axes: .vertical)
                 .safeAreaInset(edge: .bottom) {
                     MedicationActionBar(
                         onEdit: { isEditing = true },
@@ -254,8 +258,8 @@ private struct ScheduleCard: View {
                         .foregroundStyle(JorahColor.warning)
                 }
                 // كل وقت مع أيقونة فترته (صباح، ظهر، مساء، ليل) ليُقرأ الجدول بلمحة.
-                ScrollView(.horizontal) {
-                    HStack(spacing: 6) {
+                // سطر واحد إن اتسع، وإلا يُلتفّ على أسطر؛ بلا تمرير أفقي متداخل يتنازع مع التمرير الرأسي.
+                WrappingLayout {
                         ForEach(Array(displayTimes.enumerated()), id: \.offset) { _, time in
                             HStack(spacing: 4) {
                                 Image(systemName: DayPeriod(date: time).symbolName)
@@ -271,9 +275,7 @@ private struct ScheduleCard: View {
                             .background(Color.primary.opacity(0.06), in: Capsule())
                             .accessibilityLabel("\(DayPeriod(date: time).title) \(time.formatted(date: .omitted, time: .shortened))")
                         }
-                    }
                 }
-                .scrollIndicators(.hidden)
             }
             .frame(minHeight: JorahMetrics.minTouchTarget)
             FormDivider()
@@ -311,6 +313,40 @@ private struct ScheduleCard: View {
     }
 }
 
+
+/// تخطيط يلفّ العناصر على أسطر متعددة حسب العرض المتاح.
+struct WrappingLayout: Layout {
+    var spacing: CGFloat = 6
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        arrange(width: proposal.width ?? .infinity, subviews: subviews).size
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let result = arrange(width: bounds.width, subviews: subviews)
+        let isRTL = subviews.layoutDirection == .rightToLeft
+        for (index, origin) in result.origins.enumerated() {
+            // الواجهة عربية: تبدأ الأسطر من اليمين، فنعكس الموضع الأفقي.
+            let width = subviews[index].sizeThatFits(.unspecified).width
+            let x = isRTL ? bounds.maxX - origin.x - width : bounds.minX + origin.x
+            subviews[index].place(at: CGPoint(x: x, y: bounds.minY + origin.y), proposal: .unspecified)
+        }
+    }
+
+    private func arrange(width: CGFloat, subviews: Subviews) -> (size: CGSize, origins: [CGPoint]) {
+        var origins: [CGPoint] = []
+        var x: CGFloat = 0, y: CGFloat = 0, rowHeight: CGFloat = 0, maxX: CGFloat = 0
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if x > 0, x + size.width > width { x = 0; y += rowHeight + spacing; rowHeight = 0 }
+            origins.append(CGPoint(x: x, y: y))
+            x += size.width + spacing
+            rowHeight = max(rowHeight, size.height)
+            maxX = max(maxX, x - spacing)
+        }
+        return (CGSize(width: maxX, height: y + rowHeight), origins)
+    }
+}
 
 /// سجل الالتزام لآخر سبعة أيام: مربع لكل يوم بلون حالته.
 private struct AdherenceHistoryCard: View {
@@ -385,7 +421,7 @@ private struct LegendDot: View {
     }
 }
 
-/// سجل الجرعات: الأحدث أولاً، مع إجراءات سريعة للجرعات المعلّقة التي حان وقتها،
+/// سجل الجرعات: كل الجرعات المجدولة للاستخدام مرتبة من الأقدم إلى الأحدث، مع إجراءات سريعة للجرعات المعلّقة التي حان وقتها،
 /// وتغيير وقت أي جرعة قادمة وحدها من قائمتها.
 private struct DoseLogCard: View {
     let doses: [ReminderItem]
@@ -397,7 +433,7 @@ private struct DoseLogCard: View {
 
     var body: some View {
         FormCard(title: "سجل الجرعات", symbolName: "list.clipboard.fill", tint: JorahColor.tint) {
-            let recent = Array(doses.sorted { $0.time > $1.time }.prefix(14))
+            let recent = doses.sorted { $0.time < $1.time }
             ForEach(Array(recent.enumerated()), id: \.element.id) { index, dose in
                 HStack(spacing: 12) {
                     StatusBadge(status: dose.status, isCritical: dose.isCritical)
@@ -438,7 +474,6 @@ private struct DoseLogCard: View {
                     } else if dose.status == .pending {
                         Menu {
                             Button("تغيير وقت هذه الجرعة", systemImage: "clock.badge") { onMove(dose) }
-                            Button("تم التناول الآن", systemImage: "checkmark.circle") { model.markTaken(dose.id) }
                         } label: {
                             DoseStatusText(status: dose.status, isUpcoming: true)
                         }

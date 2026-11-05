@@ -88,7 +88,12 @@ export default function Onboarding() {
               <Ionicons name={page.icon} size={56} color={tint} />
             </View>
           ) : (
-            <Image source={require('../../assets/icon.png')} style={{ width: 136, height: 136, borderRadius: 30 }} accessibilityLabel="شعار جرعة" />
+            <View style={{ alignItems: 'center', gap: 12 }}>
+              <Image source={require('../../assets/icon.png')} style={{ width: 136, height: 136, borderRadius: 30 }} accessibilityLabel="شعار جرعة" />
+              <T weight="semibold" size={17} color={colors.textSecondary}>
+                تجربة صحية رقمية
+              </T>
+            </View>
           )}
         </View>
 

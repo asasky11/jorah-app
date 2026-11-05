@@ -5,7 +5,7 @@ import { Card, Ionicons, T, type IconName } from '@/components/ui';
 import { metrics, useColors } from '@/theme';
 
 /** نافذة اختيار نوع الإضافة (دواء أو موعد) كما في AddOptionsPopup في iOS. */
-export function AddOptionsPopup({ visible, onClose }: { visible: boolean; onClose: () => void }) {
+export function AddOptionsPopup({ visible, onClose, onLogSymptom }: { visible: boolean; onClose: () => void; onLogSymptom?: () => void }) {
   const colors = useColors();
   const options: { title: string; detail: string; icon: IconName; tint: string; route: '/add-medication' | '/add-appointment' }[] = [
     { title: 'دواء / جرعة', detail: 'شكل الحبة، الأوقات، والتكرار', icon: 'medkit', tint: colors.success, route: '/add-medication' },
@@ -43,6 +43,32 @@ export function AddOptionsPopup({ visible, onClose }: { visible: boolean; onClos
                 <Ionicons name="chevron-back" size={18} color={colors.textSecondary} />
               </Pressable>
             ))}
+            {onLogSymptom ? (
+              <Pressable
+                onPress={() => {
+                  onClose();
+                  setTimeout(onLogSymptom, 150);
+                }}
+                accessibilityLabel="تسجيل عرض أو أثر جانبي"
+                style={({ pressed }) => ({
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: 12,
+                  padding: 12,
+                  borderRadius: metrics.innerRadius,
+                  backgroundColor: pressed ? colors.field : 'transparent',
+                })}
+              >
+                <View style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: colors.warning + '22', alignItems: 'center', justifyContent: 'center' }}>
+                  <Ionicons name="pulse" size={22} color={colors.warning} />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <T weight="semibold" size={16}>تسجيل عرض أو أثر جانبي</T>
+                  <T size={13} color={colors.textSecondary}>ليظهر للطبيب في التقرير</T>
+                </View>
+                <Ionicons name="chevron-back" size={18} color={colors.textSecondary} />
+              </Pressable>
+            ) : null}
           </Card>
         </Pressable>
       </Pressable>

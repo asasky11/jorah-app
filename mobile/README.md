@@ -84,4 +84,4 @@ npx eas-cli@latest build --platform android
 
 مزامنة التقويم، تخطيط القلب (غير متاح عبر Health Connect)،
 وإشعارات شركاء الرعاية عندما يكون التطبيق مغلقاً (تحتاج Cloud Function كما في iOS).
-خرائط Google تحتاج مفتاح `GOOGLE_MAPS_API_KEY` في البيئة عند البناء؛ بدونه تظهر الإحداثيات مع رابط فتح الخرائط.
+خرائط Google على أندرويد تحتاج مفتاح `GOOGLE_MAPS_API_KEY` (Maps SDK for Android) في البيئة عند البناء، وعلى الويب مفتاح `EXPO_PUBLIC_GOOGLE_MAPS_WEB_KEY` (Maps JavaScript API مقيّد بنطاق الموقع)؛ بدون المفتاح تظهر الإحداثيات مع رابط فتح الخرائط.
