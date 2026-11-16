@@ -1,0 +1,1165 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>جرعة | Jor'ah — صفحة العرض التفاعلي (Interactive Prototype)</title>
+  <meta name="description" content="العرض التفاعلي والنموذج الأولي لتطبيق جرعة — جرّب جدولة الأدوية المرنة، منع التأكيد بالخطأ، تسجيل القراءات الحيوية، وإحصائيات الماء واستعرض شاشات التطبيق.">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>💊</text></svg>">
+  <style>
+    :root {
+      --bg: #0B1519;
+      --surface: #122128;
+      --card: #182C35;
+      --card-hover: #1E3641;
+      --border: #25404C;
+      --primary: #2D8A6B;
+      --primary-light: #3CC094;
+      --navy: #0E3A5A;
+      --text: #ECF4F1;
+      --text-secondary: #93A8B3;
+      --warning: #F0B429;
+      --alert: #E05252;
+      --purple: #7C5CBF;
+      --radius: 18px;
+    }
+
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+
+    body {
+      font-family: -apple-system, 'SF Arabic', 'Segoe UI', Tahoma, 'Noto Sans Arabic', sans-serif;
+      background: radial-gradient(circle at top right, #12382D 0%, var(--bg) 45%, #0D1926 100%);
+      color: var(--text);
+      line-height: 1.7;
+      min-height: 100vh;
+    }
+
+    a { color: inherit; text-decoration: none; }
+
+    /* شريط علوي */
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 50;
+      background: rgba(18, 33, 40, 0.88);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border-bottom: 1px solid var(--border);
+      padding: 14px 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 800;
+      font-size: 20px;
+    }
+
+    .brand-icon {
+      width: 38px;
+      height: 38px;
+      border-radius: 12px;
+      background: linear-gradient(135deg, var(--primary), var(--navy));
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 20px;
+    }
+
+    .top-links {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .top-links a {
+      font-size: 13px;
+      font-weight: 600;
+      padding: 7px 14px;
+      border-radius: 999px;
+      background: rgba(255,255,255,0.05);
+      border: 1px solid var(--border);
+      color: var(--text-secondary);
+      transition: all 0.2s;
+    }
+
+    .top-links a:hover, .top-links a.active {
+      color: #fff;
+      background: var(--primary);
+      border-color: var(--primary-light);
+    }
+
+    /* القسم الترحيبي */
+    .hero {
+      max-width: 1220px;
+      margin: 0 auto;
+      padding: 36px 24px 16px;
+      text-align: center;
+    }
+
+    .hero-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      background: rgba(45, 138, 107, 0.18);
+      border: 1px solid rgba(60, 192, 148, 0.4);
+      color: var(--primary-light);
+      padding: 5px 16px;
+      border-radius: 999px;
+      font-size: 13px;
+      font-weight: 700;
+      margin-bottom: 14px;
+    }
+
+    .hero h1 {
+      font-size: clamp(26px, 4vw, 38px);
+      font-weight: 800;
+      margin-bottom: 10px;
+      background: linear-gradient(135deg, #FFFFFF, var(--primary-light), var(--warning));
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      background-clip: text;
+    }
+
+    .hero p {
+      color: var(--text-secondary);
+      max-width: 720px;
+      margin: 0 auto 20px;
+      font-size: 15px;
+    }
+
+    /* التخطيط الرئيسي: الهاتف التفاعلي + لوحة التحكم والشاشات */
+    .workspace {
+      max-width: 1240px;
+      margin: 0 auto;
+      padding: 12px 24px 64px;
+      display: grid;
+      grid-template-columns: 400px 1fr;
+      gap: 32px;
+      align-items: start;
+    }
+
+    @media (max-width: 960px) {
+      .workspace {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    /* حاوية الهاتف التفاعلي */
+    .phone-column {
+      position: sticky;
+      top: 84px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 14px;
+    }
+
+    @media (max-width: 960px) {
+      .phone-column {
+        position: static;
+      }
+    }
+
+    .mode-switcher {
+      display: flex;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      padding: 4px;
+      gap: 4px;
+      width: 100%;
+      max-width: 375px;
+    }
+
+    .mode-btn {
+      flex: 1;
+      border: none;
+      background: transparent;
+      color: var(--text-secondary);
+      font-family: inherit;
+      font-size: 12.5px;
+      font-weight: 700;
+      padding: 8px 10px;
+      border-radius: 999px;
+      cursor: pointer;
+      transition: all 0.2s;
+    }
+
+    .mode-btn.active {
+      background: var(--primary);
+      color: #fff;
+      box-shadow: 0 4px 12px rgba(45, 138, 107, 0.35);
+    }
+
+    /* إطار الآيفون */
+    .iphone-frame {
+      width: 375px;
+      height: 760px;
+      background: #091318;
+      border-radius: 48px;
+      border: 10px solid #22353E;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65), 0 0 0 2px rgba(60, 192, 148, 0.22);
+      position: relative;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .dynamic-island {
+      width: 110px;
+      height: 24px;
+      background: #000;
+      border-radius: 20px;
+      margin: 8px auto 4px;
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 12px;
+      font-size: 10px;
+      color: #8A9EA8;
+    }
+
+    .phone-screen {
+      flex: 1;
+      overflow-y: auto;
+      padding: 10px 14px 86px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      scrollbar-width: none;
+    }
+    .phone-screen::-webkit-scrollbar { display: none; }
+
+    /* عناصر المحاكاة داخل الهاتف */
+    .sim-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 6px 4px;
+    }
+
+    .sim-greeting h3 { font-size: 17px; font-weight: 800; }
+    .sim-greeting p { font-size: 11.5px; color: var(--text-secondary); }
+
+    .sim-ring {
+      background: rgba(45, 138, 107, 0.16);
+      border: 1.5px solid var(--primary-light);
+      color: var(--primary-light);
+      padding: 6px 12px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 800;
+    }
+
+    .sim-card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 14px;
+      transition: all 0.25s;
+    }
+
+    .sim-card.highlight {
+      border-color: rgba(60, 192, 148, 0.55);
+      box-shadow: 0 8px 24px rgba(45, 138, 107, 0.16);
+    }
+
+    .sim-card.warning-border {
+      border-color: rgba(240, 180, 41, 0.65);
+      background: rgba(240, 180, 41, 0.08);
+    }
+
+    .sim-badge {
+      display: inline-block;
+      font-size: 11px;
+      font-weight: 700;
+      padding: 3px 10px;
+      border-radius: 999px;
+    }
+
+    .btn-row {
+      display: flex;
+      gap: 8px;
+      margin-top: 10px;
+      flex-wrap: wrap;
+    }
+
+    .sim-btn {
+      flex: 1;
+      border: none;
+      border-radius: 12px;
+      padding: 9px 12px;
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: transform 0.15s, opacity 0.2s;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+    }
+    .sim-btn:active { transform: scale(0.97); }
+    .sim-btn.primary { background: var(--primary); color: #fff; }
+    .sim-btn.warning { background: rgba(240, 180, 41, 0.16); color: var(--warning); border: 1px solid rgba(240, 180, 41, 0.4); }
+    .sim-btn.danger { background: rgba(224, 82, 82, 0.15); color: #FF8080; border: 1px solid rgba(224, 82, 82, 0.35); }
+    .sim-btn.ghost { background: rgba(255, 255, 255, 0.06); color: var(--text); border: 1px solid var(--border); }
+
+    /* شريط التبويب السفلي داخل الهاتف */
+    .sim-tabbar {
+      position: absolute;
+      bottom: 0;
+      right: 0;
+      left: 0;
+      height: 70px;
+      background: rgba(16, 29, 36, 0.96);
+      backdrop-filter: blur(12px);
+      border-top: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-around;
+      padding: 0 8px 6px;
+      z-index: 20;
+    }
+
+    .tab-item {
+      background: none;
+      border: none;
+      color: var(--text-secondary);
+      font-family: inherit;
+      font-size: 10.5px;
+      font-weight: 700;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 2px;
+      cursor: pointer;
+    }
+    .tab-item.active { color: var(--primary-light); }
+    .tab-item span.icon { font-size: 18px; }
+
+    .fab-add {
+      width: 48px;
+      height: 48px;
+      border-radius: 50%;
+      background: linear-gradient(135deg, var(--primary-light), var(--primary));
+      color: #fff;
+      border: none;
+      font-size: 26px;
+      font-weight: 700;
+      cursor: pointer;
+      box-shadow: 0 6px 18px rgba(45, 138, 107, 0.5);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      transform: translateY(-10px);
+    }
+
+    /* شريط التراجع السفلي داخل الهاتف */
+    .sim-toast {
+      position: absolute;
+      bottom: 78px;
+      right: 12px;
+      left: 12px;
+      background: #0E3A5A;
+      border: 1px solid var(--primary-light);
+      border-radius: 14px;
+      padding: 10px 12px;
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 12px;
+      z-index: 25;
+      box-shadow: 0 10px 24px rgba(0,0,0,0.45);
+    }
+    .sim-toast.show { display: flex; }
+
+    /* نافذة منبثقة داخل الهاتف */
+    .sim-modal-backdrop {
+      position: absolute;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.72);
+      backdrop-filter: blur(4px);
+      z-index: 30;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+    }
+    .sim-modal-backdrop.show { display: flex; }
+
+    .sim-modal {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 22px;
+      padding: 16px;
+      width: 100%;
+      max-height: 88%;
+      overflow-y: auto;
+    }
+
+    /* القسم الأيسر: المزايا التفاعلية + معرض الـ ١٨ شاشة */
+    .details-column {
+      display: flex;
+      flex-direction: column;
+      gap: 24px;
+    }
+
+    .panel {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 22px;
+      padding: 24px;
+    }
+
+    .panel h2 {
+      font-size: 20px;
+      margin-bottom: 6px;
+      color: #fff;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .panel p.sub {
+      font-size: 13.5px;
+      color: var(--text-secondary);
+      margin-bottom: 16px;
+    }
+
+    .scenario-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 12px;
+    }
+
+    .scenario-btn {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 14px;
+      text-align: right;
+      color: var(--text);
+      font-family: inherit;
+      cursor: pointer;
+      transition: all 0.2s;
+    }
+
+    .scenario-btn:hover {
+      background: var(--card-hover);
+      border-color: var(--primary-light);
+      transform: translateY(-2px);
+    }
+
+    .scenario-btn strong {
+      display: block;
+      font-size: 14px;
+      margin-bottom: 4px;
+      color: var(--primary-light);
+    }
+
+    .scenario-btn span {
+      font-size: 12px;
+      color: var(--text-secondary);
+      display: block;
+    }
+
+    /* شبكة لقطات الشاشات الـ ١٨ */
+    .screens-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(155px, 1fr));
+      gap: 14px;
+    }
+
+    .screen-thumb {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 10px;
+      cursor: pointer;
+      transition: all 0.2s;
+      text-align: center;
+    }
+
+    .screen-thumb:hover, .screen-thumb.active {
+      border-color: var(--primary-light);
+      background: var(--card-hover);
+      transform: translateY(-3px);
+    }
+
+    .screen-thumb img {
+      width: 100%;
+      height: 220px;
+      object-fit: cover;
+      border-radius: 10px;
+      margin-bottom: 8px;
+      background: #091318;
+    }
+
+    .screen-thumb .num {
+      display: inline-block;
+      background: var(--primary);
+      color: #fff;
+      font-size: 10px;
+      font-weight: 800;
+      padding: 1px 8px;
+      border-radius: 999px;
+      margin-bottom: 4px;
+    }
+
+    .screen-thumb h4 {
+      font-size: 12.5px;
+      font-weight: 700;
+      color: var(--text);
+    }
+
+    .chip-row {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+      margin: 8px 0;
+    }
+
+    .chip {
+      border: 1px solid var(--border);
+      background: rgba(255,255,255,0.04);
+      color: var(--text);
+      padding: 5px 10px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-family: inherit;
+      cursor: pointer;
+    }
+    .chip.active {
+      background: var(--primary);
+      border-color: var(--primary-light);
+      color: #fff;
+      font-weight: 700;
+    }
+
+    .input-field {
+      width: 100%;
+      padding: 9px 12px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: #0B1519;
+      color: #fff;
+      font-family: inherit;
+      font-size: 13px;
+      margin-top: 6px;
+    }
+
+    footer {
+      text-align: center;
+      padding: 28px 16px 40px;
+      color: var(--text-secondary);
+      border-top: 1px solid var(--border);
+      font-size: 13px;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- الشريط العلوي -->
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-icon">💊</div>
+      <span>جرعة | Jor'ah — العرض التفاعلي</span>
+    </div>
+    <nav class="top-links">
+      <a href="prototype.html" class="active">✨ المحاكي التفاعلي</a>
+      <a href="jorah-screens.html">📱 دليل الشاشات (١٨ شاشة)</a>
+      <a href="jorah-overview.html">📘 نظرة شاملة</a>
+      <a href="index.html">🔒 الخصوصية والشروط</a>
+      <a href="https://jorah-app.web.app" target="_blank" rel="noopener">🌐 فتح تطبيق الويب الكامل ↗</a>
+    </nav>
+  </header>
+
+  <!-- المقدمة -->
+  <section class="hero">
+    <div class="hero-badge">⚡ نموذج أولي تفاعلي مباشر — iOS &amp; Android Kotlin</div>
+    <h1>جرّب مزايا تطبيق «جرعة» مباشرة في المتصفح</h1>
+    <p>
+      تفاعل مع شاشة الهاتف أدناه لتجربة تأكيد الجرعات، وحارس منع التأكيد المبكر بالخطأ، والتراجع الفوري، وتعديل الجدولة المرن بالتكامل بين وكيل الجدولة ووكيل الإشعارات، وتسجيل قراءات السكر والضغط والوزن، وإحصائيات الماء.
+    </p>
+  </section>
+
+  <!-- مساحة العمل التفاعلية -->
+  <main class="workspace">
+
+    <!-- عمود الهاتف التفاعلي -->
+    <div class="phone-column">
+      <div class="mode-switcher">
+        <button class="mode-btn active" id="btnModeSim" onclick="setPhoneMode('sim')">⚡ محاكاة تفاعلية</button>
+        <button class="mode-btn" id="btnModeScreens" onclick="setPhoneMode('screens')">🖼️ شاشات iOS الحقيقية</button>
+        <button class="mode-btn" id="btnModeLive" onclick="setPhoneMode('live')">🌐 تطبيق الويب</button>
+      </div>
+
+      <div class="iphone-frame">
+        <div class="dynamic-island">
+          <span>9:41</span>
+          <span>💊 جرعة</span>
+        </div>
+
+        <!-- ١. وضع المحاكاة التفاعلية المباشرة -->
+        <div class="phone-screen" id="simView">
+          <div class="sim-header">
+            <div class="sim-greeting">
+              <h3>أهلاً عبدالله 👋</h3>
+              <p>الأحد ١٥ نوفمبر ٢٠٢٦ · المتابعة اليومية</p>
+            </div>
+            <div class="sim-ring" id="progressBadge">١ / ٣ جرعات</div>
+          </div>
+
+          <!-- شريط تصحيح الجدولة الذكية (يظهر عند التناول المبكر أو المتأخر) -->
+          <div class="sim-card warning-border" id="correctionBanner" style="display: none;">
+            <div style="display:flex; justify-content:space-between; align-items:center;">
+              <strong style="font-size:13px; color:var(--warning);" id="bannerTitle">🪄 تصحيح مرن لجدولة جلوكوفاج</strong>
+              <button onclick="dismissBanner()" style="background:none;border:none;color:var(--text-secondary);cursor:pointer;">✕</button>
+            </div>
+            <p style="font-size:11.5px; color:var(--text-secondary); margin-top:4px;" id="bannerSummary">
+              سُجِّل تناول الجرعة خارج موعدها؛ يقترح وكيل الجدولة ووكيل الإشعارات موازنة المواعيد القادمة لحفظ الفاصل الآمن.
+            </p>
+            <div class="btn-row">
+              <button class="sim-btn warning" onclick="applyScheduleShift('اليوم فقط')">ضبط جرعات اليوم</button>
+              <button class="sim-btn primary" onclick="applyScheduleShift('يومياً')">اعتماد الوقت يومياً</button>
+              <button class="sim-btn danger" onclick="undoDose(0)">↩ تراجع عن التناول</button>
+            </div>
+          </div>
+
+          <!-- بطاقة الجرعة التالية -->
+          <div class="sim-card highlight" id="nextDoseCard">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+              <span class="sim-badge" id="nextDoseStatusBadge" style="background:rgba(240,180,41,0.18); color:var(--warning);">
+                ⏳ مجدولة بعد ساعتين (متاح للتسجيل المبكر)
+              </span>
+              <span style="font-size:12px; font-weight:800;" id="nextDoseTimeLabel">02:00 م</span>
+            </div>
+            <h4 style="font-size:16px; font-weight:800;">جلوكوفاج 500 ملغ</h4>
+            <p style="font-size:12px; color:var(--text-secondary);">حبة واحدة بعد الغداء · المخزون: <strong id="stockCount0">28</strong> حبة</p>
+
+            <div class="btn-row">
+              <button class="sim-btn primary" id="nextDoseTakeBtn" onclick="handleDoseTap(0)">
+                ✓ تم التناول مبكراً
+              </button>
+              <button class="sim-btn ghost" onclick="openFlexibleModal(0)">
+                🕒 وقت مرن وجدولة
+              </button>
+            </div>
+          </div>
+
+          <!-- بطاقة شرب الماء وإحصائيات السوائل -->
+          <div class="sim-card">
+            <div style="display:flex; justify-content:space-between; align-items:center;">
+              <div>
+                <h4 style="font-size:14px; font-weight:800;">💧 شرب الماء اليومي</h4>
+                <p style="font-size:11.5px; color:var(--text-secondary);" id="waterSummaryText">
+                  اليوم: <strong>1250 مل</strong> (1.25 لتر · 5/8 أكواب)
+                </p>
+              </div>
+              <button class="sim-btn ghost" style="flex:0; white-space:nowrap;" onclick="openWaterStatsModal()">
+                📊 الإحصائيات
+              </button>
+            </div>
+            <div class="btn-row">
+              <button class="sim-btn primary" onclick="changeWater(1)">+ كوب (250 مل)</button>
+              <button class="sim-btn ghost" style="flex:0.4;" onclick="changeWater(-1)">−</button>
+            </div>
+          </div>
+
+          <!-- قائمة أدوية اليوم -->
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-top:4px;">
+            <h4 style="font-size:14px; font-weight:800;">أدوية اليوم</h4>
+            <span style="font-size:11px; color:var(--text-secondary);">اضغط للتجربة أو التراجع</span>
+          </div>
+
+          <div id="doseListContainer" style="display:flex; flex-direction:column; gap:10px;"></div>
+
+          <!-- آخر القراءات الحيوية المسجلة -->
+          <div class="sim-card">
+            <div style="display:flex; justify-content:space-between; align-items:center;">
+              <h4 style="font-size:14px; font-weight:800;">❤️ آخر القراءات الحيوية</h4>
+              <button class="sim-btn primary" style="flex:0; white-space:nowrap; padding:6px 10px;" onclick="openVitalsModal()">
+                + تسجيل قراءة
+              </button>
+            </div>
+            <div id="vitalsList" style="margin-top:8px; font-size:12px; color:var(--text-secondary); display:flex; flex-direction:column; gap:5px;">
+              <div>🩸 السكر: <strong style="color:#fff;">118 mg/dL</strong> (صائم)</div>
+              <div>💓 الضغط: <strong style="color:#fff;">122/78 mmHg</strong></div>
+              <div>⚖️ الوزن: <strong style="color:#fff;">74.5 كجم</strong></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- ٢. وضع عرض لقطات شاشات iOS الحقيقية داخل الإطار -->
+        <div class="phone-screen" id="screensView" style="display:none; padding:8px;">
+          <div style="text-align:center; padding:4px 6px;">
+            <span class="sim-badge" style="background:var(--primary); color:#fff;" id="activeScreenBadge">الشاشة 01 / 18</span>
+            <h4 style="font-size:14px; margin-top:4px;" id="activeScreenTitle">الشاشة الرئيسية — المتابعة اليومية</h4>
+            <p style="font-size:11px; color:var(--text-secondary); margin-bottom:8px;" id="activeScreenDesc">
+              الترحيب بالاسم، حلقة تقدم الجرعات، بطاقة الجرعة التالية، شرب الماء، وجدول أدوية اليوم.
+            </p>
+          </div>
+          <img id="activeScreenImg" src="screens/01-home.png" alt="شاشة التطبيق" style="width:100%; border-radius:20px; border:1px solid var(--border);">
+        </div>
+
+        <!-- ٣. وضع تطبيق الويب الحي -->
+        <div id="liveView" style="display:none; flex:1; flex-direction:column;">
+          <iframe src="https://jorah-app.web.app" title="تطبيق جرعة التفاعلي" style="width:100%; flex:1; border:none; background:#091318;"></iframe>
+        </div>
+
+        <!-- شريط التراجع الفوري (١٠ ثوانٍ) -->
+        <div class="sim-toast" id="undoToast">
+          <span id="toastText">تم تأكيد تناول الدواء</span>
+          <button class="sim-btn warning" style="flex:0; padding:5px 10px;" onclick="undoLastAction()">تراجع</button>
+        </div>
+
+        <!-- نافذة حارس منع التأكيد بالخطأ / الوقت المرن / القراءات / إحصائيات الماء -->
+        <div class="sim-modal-backdrop" id="modalBackdrop">
+          <div class="sim-modal" id="modalContent"></div>
+        </div>
+
+        <!-- شريط التنقل السفلي مع زر الإضافة (+) البارز -->
+        <div class="sim-tabbar">
+          <button class="tab-item active" onclick="setPhoneMode('sim')">
+            <span class="icon">🏠</span>
+            <span>اليوم</span>
+          </button>
+          <button class="tab-item" onclick="previewScreenshot(2)">
+            <span class="icon">📅</span>
+            <span>التقويم</span>
+          </button>
+          <button class="fab-add" title="إضافة قراءات السكر والضغط والوزن أو دواء" onclick="openPlusMenuModal()">+</button>
+          <button class="tab-item" onclick="previewScreenshot(1)">
+            <span class="icon">💊</span>
+            <span>الأدوية</span>
+          </button>
+          <button class="tab-item" onclick="previewScreenshot(3)">
+            <span class="icon">👤</span>
+            <span>ملفي</span>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- العمود الأيسر: سيناريوهات التجربة السريعة + معرض الشاشات الـ ١٨ -->
+    <div class="details-column">
+
+      <!-- لوحة سيناريوهات التجربة السريعة -->
+      <section class="panel">
+        <h2>🧪 جرّب السيناريوهات التفاعلية بضغطة واحدة</h2>
+        <p class="sub">اضغط على أي سيناريو لتطبيقه فوراً داخل شاشة الهاتف التفاعلية على اليمين:</p>
+        <div class="scenario-grid">
+          <button class="scenario-btn" onclick="triggerScenario('earlyGuard')">
+            <strong>🛡️ حارس منع التأكيد بالخطأ</strong>
+            <span>اختبر الضغط على «تم التناول مبكراً» لجرعة لم يحن وقتها بعد وظهور رسالة التحقق قبل الخصم من المخزون.</span>
+          </button>
+          <button class="scenario-btn" onclick="triggerScenario('flexibleSchedule')">
+            <strong>🕒 الجدولة المرنة وتصحيح التوقيت</strong>
+            <span>سجّل تناول العلاج متقدماً أو متأخراً وشاهد تكامل وكيل الجدولة ووكيل الإشعارات لإزاحة جرعات اليوم.</span>
+          </button>
+          <button class="scenario-btn" onclick="triggerScenario('undoTaken')">
+            <strong>↩️ التراجع عن تناول علاج بالخطأ</strong>
+            <span>ألغِ تأكيد أي جرعة مأخوذة مباشرة من البطاقة مع استرجاع حبة الدواء (+1) وإعادة تفعيل التنبيه.</span>
+          </button>
+          <button class="scenario-btn" onclick="triggerScenario('vitalsPlus')">
+            <strong>➕ إدخال قراءات السكر والضغط والوزن</strong>
+            <span>افتح زر الإضافة (+) في الشريط السفلي لإدخال قراءات السكر أو الضغط أو الوزن في مكان بارز وسريع.</span>
+          </button>
+          <button class="scenario-btn" onclick="triggerScenario('waterStats')">
+            <strong>💧 إحصائيات الماء اليومية والكلية</strong>
+            <span>استعرض كمية الماء المستهلكة اليوم بالملليتر واللتر، وإجمالي اللترات على مدار فترة التسجيل الكاملة.</span>
+          </button>
+          <button class="scenario-btn" onclick="setPhoneMode('live')">
+            <strong>🌐 تشغيل تطبيق الويب الكامل</strong>
+            <span>افتح نسخة Firebase Hosting الحية داخل الهاتف أو في نافذة مستقلة.</span>
+          </button>
+        </div>
+      </section>
+
+      <!-- معرض جميع شاشات التطبيق (١٨ شاشة حقيقية) -->
+      <section class="panel">
+        <h2>📱 استعراض شاشات تطبيق «جرعة» (١٨ شاشة)</h2>
+        <p class="sub">اضغط على أي شاشة لعرضها بالحجم الكامل داخل الهاتف التفاعلي:</p>
+        <div class="screens-grid" id="screensGrid"></div>
+      </section>
+
+    </div>
+  </main>
+
+  <footer>
+    <p>💊 تطبيق جرعة — Jor'ah App · يعمل على iOS (SwiftUI) وAndroid (Kotlin / Jetpack Compose) والويب</p>
+    <p style="margin-top:6px;">جميع الحقوق محفوظة لتطبيق جرعة</p>
+  </footer>
+
+  <script>
+    // بيانات جرعات المحاكاة
+    const doses = [
+      { id: 0, name: 'جلوكوفاج 500 ملغ', detail: 'حبة واحدة بعد الغداء', time: '02:00 م', isDue: false, status: 'pending', takenAt: null, stock: 28 },
+      { id: 1, name: 'كونكور 5 ملغ', detail: 'حبة واحدة صباحاً', time: '08:00 ص', isDue: true, status: 'taken', takenAt: '08:05 ص', stock: 19 },
+      { id: 2, name: 'فيتامين د 1000 وحدة', detail: 'كبسولة بعد العشاء', time: '09:00 م', isDue: false, status: 'pending', takenAt: null, stock: 42 }
+    ];
+
+    let waterCupsToday = 5;
+    const historyCupsTotal = 48; // 7 أيام سابقة
+    let lastUndoIndex = null;
+    let toastTimer = null;
+
+    const appScreens = [
+      { num: '01', file: 'screens/01-home.png', title: 'الشاشة الرئيسية — المتابعة اليومية', desc: 'الترحيب بالاسم، حلقة تقدم الجرعات، شريط الأسبوع، بطاقة الجرعة التالية، شرب الماء، وأدوية اليوم.' },
+      { num: '02', file: 'screens/02-medications.png', title: 'الأدوية والمخزون', desc: 'قائمة الأدوية، شكل الحبة ولونها، كمية المخزون المتبقية، وتعديل الجدولة.' },
+      { num: '03', file: 'screens/03-calendar.png', title: 'التقويم الشهري', desc: 'عرض شهري شامل للأدوية والمواعيد الطبية وسجل الالتزام.' },
+      { num: '04', file: 'screens/04-profile.png', title: 'ملفي', desc: 'بوابة الوصول السريع للملف الطبي، بطاقة الطوارئ، تقرير الطبيب، وشركاء الرعاية.' },
+      { num: '05', file: 'screens/05-caregivers.png', title: 'شركاء الرعاية والعائلة', desc: 'مشاركة المتابعة اللحظية مع أفراد العائلة وتنبيهات الجرعات الفائتة.' },
+      { num: '06', file: 'screens/06-medical-profile.png', title: 'ملفي الطبي', desc: 'الحالات الصحية، الحساسية، فصيلة الدم، والملاحظات الطبية.' },
+      { num: '07', file: 'screens/07-medical-id.png', title: 'بطاقة التعريف الطبية', desc: 'بطاقة طوارئ سريعة تحوي أهم المعلومات الطبية وأرقام الطوارئ.' },
+      { num: '08', file: 'screens/08-doctor-report.png', title: 'تقرير الطبيب', desc: 'ملخص نسبة الالتزام بالجرعات والقراءات الحيوية والأعراض لمشاركته مع الطبيب.' },
+      { num: '09', file: 'screens/09-health.png', title: 'صحتي والقراءات الحيوية', desc: 'متابعة السكر والضغط والوزن ومؤشرات Apple Health / Health Connect.' },
+      { num: '10', file: 'screens/10-assessments.png', title: 'التقييمات الصحية', desc: 'استبيانات متابعة الصحة الدورية وتقييم الأعراض.' },
+      { num: '11', file: 'screens/11-insights.png', title: 'مساعد الرعاية الذكي', desc: 'توصيات وكيل الرعاية الذكي وتحليل أنماط الالتزام بالجرعات.' },
+      { num: '12', file: 'screens/12-settings.png', title: 'الإعدادات وخطة الإشعارات', desc: 'ضبط التنبيهات، الوضع المبسّط، والخصوصية.' },
+      { num: '13', file: 'screens/13-location.png', title: 'موقعي الآن والنطاق الآمن', desc: 'حماية مرضى الزهايمر وكبار السن عبر النطاق الجغرافي الآمن.' },
+      { num: '14', file: 'screens/14-alerts.png', title: 'التنبيهات والإشعارات', desc: 'مركز التنبيهات للجرعات المتأخرة والمخزون المنخفض وتنبيهات هيئة الغذاء والدواء.' },
+      { num: '15', file: 'screens/15-appointment.png', title: 'تفاصيل الموعد الطبي', desc: 'بيانات العيادة والطبيب والموقع الجغرافي والمرفقات.' },
+      { num: '16', file: 'screens/16-add-sheet.png', title: 'قائمة الإضافة السريعة (+)', desc: 'إضافة دواء، موعد طبي، قراءة حيوية (سكر/ضغط/وزن)، أو كوب ماء.' },
+      { num: '17', file: 'screens/17-add-medication.png', title: 'جدولة دواء جديد', desc: 'إدخال الدواء أو تصوير العبوة واختيار أوقات الجرعات بدعم وكيل الجدولة.' },
+      { num: '18', file: 'screens/18-add-appointment.png', title: 'إضافة موعد طبي', desc: 'تسجيل موعد جديد أو استخراجه تلقائياً من رسالة نصية.' }
+    ];
+
+    function renderSim() {
+      const takenCount = doses.filter(d => d.status === 'taken').length;
+      document.getElementById('progressBadge').textContent = `${takenCount} / ${doses.length} جرعات`;
+      document.getElementById('stockCount0').textContent = doses[0].stock;
+
+      // تحديث بطاقة الجرعة التالية
+      const nextDose = doses[0];
+      const statusBadge = document.getElementById('nextDoseStatusBadge');
+      const takeBtn = document.getElementById('nextDoseTakeBtn');
+      document.getElementById('nextDoseTimeLabel').textContent = nextDose.time;
+
+      if (nextDose.status === 'taken') {
+        statusBadge.style.background = 'rgba(45,138,107,0.22)';
+        statusBadge.style.color = '#3CC094';
+        statusBadge.textContent = `✅ تم التناول (${nextDose.takenAt || 'الآن'})`;
+        takeBtn.className = 'sim-btn danger';
+        takeBtn.textContent = '↩ تراجع عن التناول';
+      } else {
+        statusBadge.style.background = 'rgba(240,180,41,0.18)';
+        statusBadge.style.color = '#F0B429';
+        statusBadge.textContent = '⏳ مجدولة بعد ساعتين (متاح للتسجيل المبكر)';
+        takeBtn.className = 'sim-btn primary';
+        takeBtn.textContent = '✓ تم التناول مبكراً';
+      }
+
+      // تحديث قائمة الأدوية
+      const container = document.getElementById('doseListContainer');
+      container.innerHTML = doses.map((d, idx) => {
+        const isTaken = d.status === 'taken';
+        return `
+          <div class="sim-card" style="padding:12px;">
+            <div style="display:flex; justify-content:space-between; align-items:center;">
+              <div>
+                <strong style="font-size:13.5px;">${d.name}</strong>
+                <div style="font-size:11px; color:var(--text-secondary);">
+                  ${d.time} · ${isTaken ? `<span style="color:var(--primary-light);">تم التناول (${d.takenAt})</span>` : 'في الانتظار'} · المخزون: ${d.stock}
+                </div>
+              </div>
+              <span style="font-size:18px;">${isTaken ? '✅' : '⏳'}</span>
+            </div>
+            <div class="btn-row" style="margin-top:8px;">
+              ${isTaken ? `
+                <button class="sim-btn warning" onclick="undoDose(${idx})">↩ تراجع عن التناول</button>
+                <button class="sim-btn ghost" onclick="openFlexibleModal(${idx})">🕒 تعديل وقت التناول</button>
+              ` : `
+                <button class="sim-btn primary" onclick="handleDoseTap(${idx})">${d.isDue ? '✓ تم التناول' : '✓ تناول مبكراً'}</button>
+                <button class="sim-btn ghost" onclick="openFlexibleModal(${idx})">🕒 خيارات التوقيت</button>
+              `}
+            </div>
+          </div>
+        `;
+      }).join('');
+
+      // تحديث الماء
+      const ml = waterCupsToday * 250;
+      const liters = (ml / 1000).toFixed(2);
+      document.getElementById('waterSummaryText').innerHTML =
+        `اليوم: <strong>${ml} مل</strong> (${liters} لتر · ${waterCupsToday}/8 أكواب)`;
+    }
+
+    function handleDoseTap(idx) {
+      const dose = doses[idx];
+      if (dose.status === 'taken') {
+        undoDose(idx);
+        return;
+      }
+      // إذا لم يحن موعد الجرعة بعد، يظهر حارس منع التأكيد بالخطأ
+      if (!dose.isDue) {
+        showModal(`
+          <h4 style="font-size:15px; margin-bottom:6px; color:var(--warning);">🛡️ تأكيد تناول ${dose.name} قبل موعدها؟</h4>
+          <p style="font-size:12px; color:var(--text-secondary); margin-bottom:12px;">
+            موعد الجرعة المجدول هو <strong>${dose.time}</strong>. يمنع هذا التأكيد تسجيل الدواء بالخطأ عند لمس الشاشة أثناء التصفح.
+          </p>
+          <div style="display:flex; flex-direction:column; gap:8px;">
+            <button class="sim-btn primary" onclick="confirmTakeDose(${idx}, 'الآن (مبكراً)', true)">✓ نعم، تناولت الجرعة الآن</button>
+            <button class="sim-btn warning" onclick="openFlexibleModal(${idx})">🕒 تحديد وقت التناول وتعديل الجدولة</button>
+            <button class="sim-btn ghost" onclick="closeModal()">إلغاء</button>
+          </div>
+        `);
+      } else {
+        confirmTakeDose(idx, 'في الموعد', false);
+      }
+    }
+
+    function confirmTakeDose(idx, timeLabel, isOffSchedule) {
+      closeModal();
+      const dose = doses[idx];
+      if (dose.status !== 'taken') {
+        dose.status = 'taken';
+        dose.takenAt = timeLabel;
+        dose.stock = Math.max(0, dose.stock - 1);
+      }
+      lastUndoIndex = idx;
+      if (isOffSchedule) {
+        const banner = document.getElementById('correctionBanner');
+        document.getElementById('bannerTitle').textContent = `🪄 تصحيح مرن لجدولة ${dose.name}`;
+        document.getElementById('bannerSummary').textContent =
+          `تم تسجيل تناول ${dose.name} (${timeLabel}). يقترح وكيل الجدولة ووكيل الإشعارات ضبط المواعيد القادمة لحفظ الفاصل الزمني الآمن.`;
+        banner.style.display = 'block';
+      }
+      renderSim();
+      showToast(`تم تأكيد تناول ${dose.name}`);
+    }
+
+    function undoDose(idx) {
+      const dose = doses[idx];
+      if (dose.status === 'taken') {
+        dose.status = 'pending';
+        dose.takenAt = null;
+        dose.stock += 1;
+      }
+      document.getElementById('correctionBanner').style.display = 'none';
+      hideToast();
+      renderSim();
+    }
+
+    function undoLastAction() {
+      if (lastUndoIndex !== null) {
+        undoDose(lastUndoIndex);
+      }
+    }
+
+    function openFlexibleModal(idx) {
+      const dose = doses[idx];
+      showModal(`
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+          <h4 style="font-size:15px;">🕒 تسجيل وقت التناول وتعديل الجدولة</h4>
+          <button onclick="closeModal()" style="background:none;border:none;color:var(--text-secondary);cursor:pointer;">✕</button>
+        </div>
+        <p style="font-size:12px; color:var(--text-secondary);">الدواء: <strong style="color:#fff;">${dose.name}</strong> (الموعد المجدول: ${dose.time})</p>
+        <p style="font-size:12px; font-weight:700; margin-top:10px;">متى تناولت العلاج فعلياً؟</p>
+        <div class="chip-row">
+          <button class="chip active" onclick="selectChip(this)">الآن</button>
+          <button class="chip" onclick="selectChip(this)">قبل ١٥ د</button>
+          <button class="chip" onclick="selectChip(this)">قبل ٣٠ د</button>
+          <button class="chip" onclick="selectChip(this)">قبل ساعة</button>
+        </div>
+        <div style="background:rgba(240,180,41,0.1); border:1px solid rgba(240,180,41,0.35); border-radius:12px; padding:10px; margin:10px 0; font-size:11.5px;">
+          <strong style="color:var(--warning); display:block; margin-bottom:3px;">🤖 توصية وكيل الجدولة ووكيل الإشعارات:</strong>
+          إزاحة الجرعات المتبقية اليوم تلقائياً للحفاظ على الفاصل الآمن (٨ ساعات على الأقل) وإعادة جدولة الإشعارات.
+        </div>
+        <div style="display:flex; flex-direction:column; gap:8px;">
+          <button class="sim-btn primary" onclick="confirmTakeDose(${idx}, 'وقت مرن + ضبط اليوم', true)">✓ حفظ وضبط جرعات اليوم</button>
+          <button class="sim-btn warning" onclick="confirmTakeDose(${idx}, 'اعتماد يومي جديد', true); applyScheduleShift('يومياً');">📅 اعتماد هذا الوقت يومياً</button>
+          <button class="sim-btn ghost" onclick="closeModal()">إلغاء</button>
+        </div>
+      `);
+    }
+
+    function selectChip(btn) {
+      btn.parentElement.querySelectorAll('.chip').forEach(c => c.classList.remove('active'));
+      btn.classList.add('active');
+    }
+
+    function applyScheduleShift(modeLabel) {
+      doses[0].time = '03:15 م';
+      document.getElementById('correctionBanner').style.display = 'none';
+      renderSim();
+      showToast(`تم تحديث جدولة الدواء وإشعاراته (${modeLabel})`);
+    }
+
+    function dismissBanner() {
+      document.getElementById('correctionBanner').style.display = 'none';
+    }
+
+    function changeWater(delta) {
+      waterCupsToday = Math.max(0, waterCupsToday + delta);
+      renderSim();
+    }
+
+    function openWaterStatsModal() {
+      const todayMl = waterCupsToday * 250;
+      const totalCups = historyCupsTotal + waterCupsToday;
+      const totalLiters = ((totalCups * 250) / 1000).toFixed(1);
+      const weekLiters = (((38 + waterCupsToday) * 250) / 1000).toFixed(1);
+      showModal(`
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+          <h4 style="font-size:15px;">💧 إحصائيات الماء اليومية والكلية</h4>
+          <button onclick="closeModal()" style="background:none;border:none;color:var(--text-secondary);cursor:pointer;">✕</button>
+        </div>
+        <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-bottom:12px;">
+          <div class="sim-card" style="padding:10px;">
+            <span style="font-size:11px; color:var(--text-secondary);">كمية اليوم الكلية</span>
+            <strong style="display:block; font-size:15px; color:var(--primary-light);">${todayMl} مل (${(todayMl/1000).toFixed(2)} لتر)</strong>
+          </div>
+          <div class="sim-card" style="padding:10px;">
+            <span style="font-size:11px; color:var(--text-secondary);">آخر ٧ أيام</span>
+            <strong style="display:block; font-size:15px; color:#fff;">${weekLiters} لتر</strong>
+          </div>
+          <div class="sim-card" style="padding:10px;">
+            <span style="font-size:11px; color:var(--text-secondary);">الإجمالي طوال فترة التسجيل</span>
+            <strong style="display:block; font-size:15px; color:var(--warning);">${totalLiters} لتر (${totalCups} كوب)</strong>
+          </div>
+          <div class="sim-card" style="padding:10px;">
+            <span style="font-size:11px; color:var(--text-secondary);">المتوسط اليومي</span>
+            <strong style="display:block; font-size:15px; color:#fff;">1.7 لتر / يوم</strong>
+          </div>
+        </div>
+        <button class="sim-btn primary" style="width:100%;" onclick="changeWater(1); openWaterStatsModal();">+ تسجيل كوب ماء الآن (250 مل)</button>
+      `);
+    }
+
+    function openPlusMenuModal() {
+      setPhoneMode('sim');
+      showModal(`
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+          <h4 style="font-size:15px;">➕ الإضافة السريعة</h4>
+          <button onclick="closeModal()" style="background:none;border:none;color:var(--text-secondary);cursor:pointer;">✕</button>
+        </div>
+        <div style="display:flex; flex-direction:column; gap:8px;">
+          <button class="sim-btn primary" onclick="openVitalsModal()">❤️ تسجيل قراءة (السكر / الضغط / الوزن)</button>
+          <button class="sim-btn ghost" onclick="changeWater(1); closeModal();">💧 تسجيل كوب ماء (250 مل)</button>
+          <button class="sim-btn ghost" onclick="closeModal(); previewScreenshot(16);">💊 إضافة دواء جديد</button>
+          <button class="sim-btn ghost" onclick="closeModal(); previewScreenshot(17);">📅 إضافة موعد طبي</button>
+        </div>
+      `);
+    }
+
+    function openVitalsModal() {
+      showModal(`
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+          <h4 style="font-size:15px;">❤️ تسجيل القراءات الحيوية</h4>
+          <button onclick="closeModal()" style="background:none;border:none;color:var(--text-secondary);cursor:pointer;">✕</button>
+        </div>
+        <label style="font-size:12px;">🩸 قراءة السكر (mg/dL)</label>
+        <input id="inputGlucose" class="input-field" type="number" value="115" dir="ltr">
+        <label style="font-size:12px; display:block; margin-top:8px;">💓 ضغط الدم (الانقباضي / الانبساطي)</label>
+        <input id="inputBP" class="input-field" type="text" value="120/78" dir="ltr">
+        <label style="font-size:12px; display:block; margin-top:8px;">⚖️ الوزن (كجم)</label>
+        <input id="inputWeight" class="input-field" type="number" step="0.1" value="74.2" dir="ltr">
+        <div class="btn-row" style="margin-top:12px;">
+          <button class="sim-btn primary" onclick="saveVitals()">✓ حفظ القراءات</button>
+          <button class="sim-btn ghost" onclick="closeModal()">إلغاء</button>
+        </div>
+      `);
+    }
+
+    function saveVitals() {
+      const g = document.getElementById('inputGlucose').value || '115';
+      const bp = document.getElementById('inputBP').value || '120/78';
+      const w = document.getElementById('inputWeight').value || '74.2';
+      document.getElementById('vitalsList').innerHTML = `
+        <div>🩸 السكر: <strong style="color:var(--primary-light);">${g} mg/dL</strong> (محدّث الآن)</div>
+        <div>💓 الضغط: <strong style="color:var(--primary-light);">${bp} mmHg</strong></div>
+        <div>⚖️ الوزن: <strong style="color:var(--primary-light);">${w} كجم</strong></div>
+      `;
+      closeModal();
+      showToast('تم حفظ قراءات السكر والضغط والوزن بنجاح');
+    }
+
+    function showModal(html) {
+      document.getElementById('modalContent').innerHTML = html;
+      document.getElementById('modalBackdrop').classList.add('show');
+    }
+
+    function closeModal() {
+      document.getElementById('modalBackdrop').classList.remove('show');
+    }
+
+    function showToast(msg) {
+      const toast = document.getElementById('undoToast');
+      document.getElementById('toastText').textContent = msg;
+      toast.classList.add('show');
+      if (toastTimer) clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => toast.classList.remove('show'), 10000);
+    }
+
+    function hideToast() {
+      document.getElementById('undoToast').classList.remove('show');
+    }
+
+    function setPhoneMode(mode) {
+      document.getElementById('simView').style.display = mode === 'sim' ? 'flex' : 'none';
+      document.getElementById('screensView').style.display = mode === 'screens' ? 'flex' : 'none';
+      document.getElementById('liveView').style.display = mode === 'live' ? 'flex' : 'none';
+      document.getElementById('btnModeSim').classList.toggle('active', mode === 'sim');
+      document.getElementById('btnModeScreens').classList.toggle('active', mode === 'screens');
+      document.getElementById('btnModeLive').classList.toggle('active', mode === 'live');
+    }
+
+    function previewScreenshot(index) {
+      const s = appScreens[index];
+      if (!s) return;
+      setPhoneMode('screens');
+      document.getElementById('activeScreenBadge').textContent = `الشاشة ${s.num} / 18`;
+      document.getElementById('activeScreenTitle').textContent = s.title;
+      document.getElementById('activeScreenDesc').textContent = s.desc;
+      document.getElementById('activeScreenImg').src = s.file;
+      document.querySelectorAll('.screen-thumb').forEach((el, i) => {
+        el.classList.toggle('active', i === index);
+      });
+    }
+
+    function triggerScenario(kind) {
+      setPhoneMode('sim');
+      if (kind === 'earlyGuard') {
+        doses[0].status = 'pending';
+        renderSim();
+        handleDoseTap(0);
+      } else if (kind === 'flexibleSchedule') {
+        openFlexibleModal(0);
+      } else if (kind === 'undoTaken') {
+        doses[0].status = 'taken';
+        doses[0].takenAt = 'الآن';
+        renderSim();
+        showToast('جرّب الضغط على «تراجع عن التناول» في البطاقة أو الشريط السفلي');
+      } else if (kind === 'vitalsPlus') {
+        openVitalsModal();
+      } else if (kind === 'waterStats') {
+        openWaterStatsModal();
+      }
+    }
+
+    // بناء شبكة الشاشات الـ ١٨
+    const grid = document.getElementById('screensGrid');
+    grid.innerHTML = appScreens.map((s, idx) => `
+      <div class="screen-thumb ${idx === 0 ? 'active' : ''}" onclick="previewScreenshot(${idx})">
+        <img src="${s.file}" alt="${s.title}" loading="lazy">
+        <span class="num">${s.num}</span>
+        <h4>${s.title}</h4>
+      </div>
+    `).join('');
+
+    renderSim();
+  </script>
+</body>
+</html>
