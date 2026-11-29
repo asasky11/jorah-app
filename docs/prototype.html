@@ -250,6 +250,58 @@
     .sim-greeting h3 { font-size: 17px; font-weight: 800; }
     .sim-greeting p { font-size: 11.5px; color: var(--text-secondary); }
 
+    .sky-card {
+      background: linear-gradient(135deg, rgba(45, 138, 107, 0.18), var(--card) 68%);
+      border-color: rgba(60, 192, 148, 0.35);
+      padding: 12px;
+    }
+
+    .sky-card-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .sky-clock { min-width: 0; }
+    .sky-label { color: var(--text-secondary); font-size: 10px; }
+    .sky-clock time { display: block; font-size: 28px; font-weight: 800; line-height: 1.25; }
+    .sky-date { color: var(--text-secondary); font-size: 10px; line-height: 1.5; }
+
+    .sky-phase {
+      display: flex;
+      flex: 0 0 62px;
+      flex-direction: column;
+      align-items: center;
+      gap: 2px;
+      color: var(--text-secondary);
+      font-size: 10px;
+    }
+
+    .sky-phase-icon { font-size: 30px; line-height: 1.2; }
+
+    .sky-times {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+      margin-top: 10px;
+      padding-top: 9px;
+      border-top: 1px solid var(--border);
+    }
+
+    .sky-event {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 4px;
+      font-size: 10px;
+      color: var(--text-secondary);
+    }
+
+    .sky-event strong { color: var(--text); font-size: 11px; }
+    .sky-location-button { width: 100%; margin-top: 10px; }
+    .sky-status { margin-top: 6px; color: var(--text-secondary); font-size: 9px; line-height: 1.5; }
+
     .sim-ring {
       background: rgba(45, 138, 107, 0.16);
       border: 1.5px solid var(--primary-light);
@@ -313,6 +365,7 @@
     .sim-btn.warning { background: rgba(240, 180, 41, 0.16); color: var(--warning); border: 1px solid rgba(240, 180, 41, 0.4); }
     .sim-btn.danger { background: rgba(224, 82, 82, 0.15); color: #FF8080; border: 1px solid rgba(224, 82, 82, 0.35); }
     .sim-btn.ghost { background: rgba(255, 255, 255, 0.06); color: var(--text); border: 1px solid var(--border); }
+    .sim-btn:disabled { cursor: wait; opacity: 0.6; }
 
     /* شريط التبويب السفلي داخل الهاتف */
     .sim-tabbar {
@@ -577,10 +630,7 @@
       <span>جرعة | Jor'ah — العرض التفاعلي</span>
     </div>
     <nav class="top-links">
-      <a href="prototype.html" class="active">✨ المحاكي التفاعلي</a>
-      <a href="jorah-screens.html">📱 دليل الشاشات (١٨ شاشة)</a>
-      <a href="jorah-overview.html">📘 نظرة شاملة</a>
-      <a href="index.html">🔒 الخصوصية والشروط</a>
+      <a href="./" class="active">✨ المحاكي التفاعلي</a>
       <a href="https://jorah-app.web.app" target="_blank" rel="noopener">🌐 فتح تطبيق الويب الكامل ↗</a>
     </nav>
   </header>
@@ -607,7 +657,7 @@
 
       <div class="iphone-frame">
         <div class="dynamic-island">
-          <span>9:41</span>
+          <span id="statusBarTime">--:--</span>
           <span>💊 جرعة</span>
         </div>
 
@@ -616,10 +666,34 @@
           <div class="sim-header">
             <div class="sim-greeting">
               <h3>أهلاً عبدالله 👋</h3>
-              <p>الأحد ١٥ نوفمبر ٢٠٢٦ · المتابعة اليومية</p>
+              <p>المتابعة اليومية</p>
             </div>
             <div class="sim-ring" id="progressBadge">١ / ٣ جرعات</div>
           </div>
+
+          <section class="sim-card sky-card" aria-label="الوقت والتاريخ والشروق والغروب">
+            <div class="sky-card-top">
+              <div class="sky-clock">
+                <span class="sky-label">الوقت والتاريخ</span>
+                <time id="localClock">--:--</time>
+                <p class="sky-date" id="localDate">جارٍ تحديث التاريخ...</p>
+              </div>
+              <div class="sky-phase" aria-live="polite">
+                <span class="sky-phase-icon" id="skyIcon" aria-hidden="true">📍</span>
+                <span id="skyPhase">بانتظار الموقع</span>
+              </div>
+            </div>
+            <div class="sky-times">
+              <div class="sky-event"><span>🌅 الشروق</span><strong id="sunriseTime">—</strong></div>
+              <div class="sky-event"><span>🌇 الغروب</span><strong id="sunsetTime">—</strong></div>
+            </div>
+            <button class="sim-btn ghost sky-location-button" id="solarLocationButton" onclick="requestSolarLocation()">
+              📍 تحديد الشروق والغروب حسب موقعي
+            </button>
+            <p class="sky-status" id="solarStatus" role="status" aria-live="polite">
+              لا يُطلب الموقع إلا عند الضغط. تُحسب الأوقات على جهازك دون إرسال الإحداثيات.
+            </p>
+          </section>
 
           <!-- شريط تصحيح الجدولة الذكية (يظهر عند التناول المبكر أو المتأخر) -->
           <div class="sim-card warning-border" id="correctionBanner" style="display: none;">
@@ -710,7 +784,7 @@
               الترحيب بالاسم، حلقة تقدم الجرعات، بطاقة الجرعة التالية، شرب الماء، وجدول أدوية اليوم.
             </p>
           </div>
-          <img id="activeScreenImg" src="screens/01-home.png" alt="شاشة التطبيق" style="width:100%; border-radius:20px; border:1px solid var(--border);">
+          <img id="activeScreenImg" src="screens/store-ready/01-home.jpg" alt="شاشة التطبيق" style="width:100%; border-radius:20px; border:1px solid var(--border);">
         </div>
 
         <!-- ٣. وضع تطبيق الويب الحي -->
@@ -814,27 +888,191 @@
     const historyCupsTotal = 48; // 7 أيام سابقة
     let lastUndoIndex = null;
     let toastTimer = null;
+    let solarLocation = null;
+    let solarDayKey = '';
+    let solarTimes = null;
 
     const appScreens = [
-      { num: '01', file: 'screens/01-home.png', title: 'الشاشة الرئيسية — المتابعة اليومية', desc: 'الترحيب بالاسم، حلقة تقدم الجرعات، شريط الأسبوع، بطاقة الجرعة التالية، شرب الماء، وأدوية اليوم.' },
-      { num: '02', file: 'screens/02-medications.png', title: 'الأدوية والمخزون', desc: 'قائمة الأدوية، شكل الحبة ولونها، كمية المخزون المتبقية، وتعديل الجدولة.' },
-      { num: '03', file: 'screens/03-calendar.png', title: 'التقويم الشهري', desc: 'عرض شهري شامل للأدوية والمواعيد الطبية وسجل الالتزام.' },
-      { num: '04', file: 'screens/04-profile.png', title: 'ملفي', desc: 'بوابة الوصول السريع للملف الطبي، بطاقة الطوارئ، تقرير الطبيب، وشركاء الرعاية.' },
-      { num: '05', file: 'screens/05-caregivers.png', title: 'شركاء الرعاية والعائلة', desc: 'مشاركة المتابعة اللحظية مع أفراد العائلة وتنبيهات الجرعات الفائتة.' },
-      { num: '06', file: 'screens/06-medical-profile.png', title: 'ملفي الطبي', desc: 'الحالات الصحية، الحساسية، فصيلة الدم، والملاحظات الطبية.' },
-      { num: '07', file: 'screens/07-medical-id.png', title: 'بطاقة التعريف الطبية', desc: 'بطاقة طوارئ سريعة تحوي أهم المعلومات الطبية وأرقام الطوارئ.' },
-      { num: '08', file: 'screens/08-doctor-report.png', title: 'تقرير الطبيب', desc: 'ملخص نسبة الالتزام بالجرعات والقراءات الحيوية والأعراض لمشاركته مع الطبيب.' },
-      { num: '09', file: 'screens/09-health.png', title: 'صحتي والقراءات الحيوية', desc: 'متابعة السكر والضغط والوزن ومؤشرات Apple Health / Health Connect.' },
-      { num: '10', file: 'screens/10-assessments.png', title: 'التقييمات الصحية', desc: 'استبيانات متابعة الصحة الدورية وتقييم الأعراض.' },
-      { num: '11', file: 'screens/11-insights.png', title: 'مساعد الرعاية الذكي', desc: 'توصيات وكيل الرعاية الذكي وتحليل أنماط الالتزام بالجرعات.' },
-      { num: '12', file: 'screens/12-settings.png', title: 'الإعدادات وخطة الإشعارات', desc: 'ضبط التنبيهات، الوضع المبسّط، والخصوصية.' },
-      { num: '13', file: 'screens/13-location.png', title: 'موقعي الآن والنطاق الآمن', desc: 'حماية مرضى الزهايمر وكبار السن عبر النطاق الجغرافي الآمن.' },
-      { num: '14', file: 'screens/14-alerts.png', title: 'التنبيهات والإشعارات', desc: 'مركز التنبيهات للجرعات المتأخرة والمخزون المنخفض وتنبيهات هيئة الغذاء والدواء.' },
-      { num: '15', file: 'screens/15-appointment.png', title: 'تفاصيل الموعد الطبي', desc: 'بيانات العيادة والطبيب والموقع الجغرافي والمرفقات.' },
-      { num: '16', file: 'screens/16-add-sheet.png', title: 'قائمة الإضافة السريعة (+)', desc: 'إضافة دواء، موعد طبي، قراءة حيوية (سكر/ضغط/وزن)، أو كوب ماء.' },
-      { num: '17', file: 'screens/17-add-medication.png', title: 'جدولة دواء جديد', desc: 'إدخال الدواء أو تصوير العبوة واختيار أوقات الجرعات بدعم وكيل الجدولة.' },
-      { num: '18', file: 'screens/18-add-appointment.png', title: 'إضافة موعد طبي', desc: 'تسجيل موعد جديد أو استخراجه تلقائياً من رسالة نصية.' }
+      { num: '01', file: 'screens/store-ready/01-home.jpg', title: 'الشاشة الرئيسية — المتابعة اليومية', desc: 'الترحيب بالاسم، حلقة تقدم الجرعات، شريط الأسبوع، بطاقة الجرعة التالية، شرب الماء، وأدوية اليوم.' },
+      { num: '02', file: 'screens/store-ready/02-medications.jpg', title: 'الأدوية والمخزون', desc: 'قائمة الأدوية، شكل الحبة ولونها، كمية المخزون المتبقية، وتعديل الجدولة.' },
+      { num: '03', file: 'screens/store-ready/03-calendar.jpg', title: 'التقويم الشهري', desc: 'عرض شهري شامل للأدوية والمواعيد الطبية وسجل الالتزام.' },
+      { num: '04', file: 'screens/store-ready/04-profile.jpg', title: 'ملفي', desc: 'بوابة الوصول السريع للملف الطبي، بطاقة الطوارئ، تقرير الطبيب، وشركاء الرعاية.' },
+      { num: '05', file: 'screens/store-ready/05-caregivers.jpg', title: 'شركاء الرعاية والعائلة', desc: 'مشاركة المتابعة اللحظية مع أفراد العائلة وتنبيهات الجرعات الفائتة.' },
+      { num: '06', file: 'screens/store-ready/06-medical-profile.jpg', title: 'ملفي الطبي', desc: 'الحالات الصحية، الحساسية، فصيلة الدم، والملاحظات الطبية.' },
+      { num: '07', file: 'screens/store-ready/07-medical-id.jpg', title: 'بطاقة التعريف الطبية', desc: 'بطاقة طوارئ سريعة تحوي أهم المعلومات الطبية وأرقام الطوارئ.' },
+      { num: '08', file: 'screens/store-ready/08-doctor-report.jpg', title: 'تقرير الطبيب', desc: 'ملخص نسبة الالتزام بالجرعات والقراءات الحيوية والأعراض لمشاركته مع الطبيب.' },
+      { num: '09', file: 'screens/store-ready/09-health.jpg', title: 'صحتي والقراءات الحيوية', desc: 'متابعة السكر والضغط والوزن ومؤشرات Apple Health / Health Connect.' },
+      { num: '10', file: 'screens/store-ready/10-assessments.jpg', title: 'التقييمات الصحية', desc: 'استبيانات متابعة الصحة الدورية وتقييم الأعراض.' },
+      { num: '11', file: 'screens/store-ready/11-insights.jpg', title: 'مساعد الرعاية الذكي', desc: 'توصيات وكيل الرعاية الذكي وتحليل أنماط الالتزام بالجرعات.' },
+      { num: '12', file: 'screens/store-ready/12-settings.jpg', title: 'الإعدادات وخطة الإشعارات', desc: 'ضبط التنبيهات، الوضع المبسّط، والخصوصية.' },
+      { num: '13', file: 'screens/store-ready/13-location.jpg', title: 'موقعي الآن والنطاق الآمن', desc: 'حماية مرضى الزهايمر وكبار السن عبر النطاق الجغرافي الآمن.' },
+      { num: '14', file: 'screens/store-ready/14-alerts.jpg', title: 'التنبيهات والإشعارات', desc: 'مركز التنبيهات للجرعات المتأخرة والمخزون المنخفض وتنبيهات هيئة الغذاء والدواء.' },
+      { num: '15', file: 'screens/store-ready/15-appointment.jpg', title: 'تفاصيل الموعد الطبي', desc: 'بيانات العيادة والطبيب والموقع الجغرافي والمرفقات.' },
+      { num: '16', file: 'screens/store-ready/16-add-sheet.jpg', title: 'قائمة الإضافة السريعة (+)', desc: 'إضافة دواء، موعد طبي، قراءة حيوية (سكر/ضغط/وزن)، أو كوب ماء.' },
+      { num: '17', file: 'screens/store-ready/17-add-medication.jpg', title: 'جدولة دواء جديد', desc: 'إدخال الدواء أو تصوير العبوة واختيار أوقات الجرعات بدعم وكيل الجدولة.' },
+      { num: '18', file: 'screens/store-ready/18-add-appointment.jpg', title: 'إضافة موعد طبي', desc: 'تسجيل موعد جديد أو استخراجه تلقائياً من رسالة نصية.' }
     ];
+
+    function localDateKey(date) {
+      return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+    }
+
+    function formatLocalTime(date) {
+      return new Intl.DateTimeFormat('ar-SA-u-nu-arab', { hour: 'numeric', minute: '2-digit' }).format(date);
+    }
+
+    function updateClockDisplay(now = new Date()) {
+      const time = formatLocalTime(now);
+      document.getElementById('statusBarTime').textContent = time;
+      document.getElementById('localClock').textContent = time;
+
+      const weekday = new Intl.DateTimeFormat('ar-SA-u-nu-arab', { weekday: 'long' }).format(now);
+      const gregorianDate = new Intl.DateTimeFormat('ar-SA-u-nu-arab', {
+        day: 'numeric',
+        month: 'long',
+        year: 'numeric',
+        calendar: 'gregory'
+      }).format(now);
+      let dateText = `${weekday}، ${gregorianDate} م`;
+      try {
+        const hijriDate = new Intl.DateTimeFormat('ar-SA-u-ca-islamic-umalqura-nu-arab', {
+          day: 'numeric',
+          month: 'long',
+          year: 'numeric'
+        }).format(now);
+        dateText = `${weekday}، ${hijriDate} | ${gregorianDate} م`;
+      } catch {
+        // Keep the Gregorian date visible when the browser lacks the Hijri calendar.
+      }
+      document.getElementById('localDate').textContent = dateText;
+
+      if (solarLocation && solarDayKey !== localDateKey(now)) {
+        solarTimes = calculateSolarTimes(now, solarLocation.latitude, solarLocation.longitude);
+        solarDayKey = localDateKey(now);
+      }
+      renderSolarTimes(now);
+    }
+
+    function normalizeAngle(value) {
+      return ((value % 360) + 360) % 360;
+    }
+
+    function normalizeHours(value) {
+      return ((value % 24) + 24) % 24;
+    }
+
+    function solarEventDate(date, utcHours) {
+      const targetKey = localDateKey(date);
+      const timestampBase = Date.UTC(date.getFullYear(), date.getMonth(), date.getDate());
+      let eventDate = new Date(timestampBase + utcHours * 60 * 60 * 1000);
+
+      for (let attempt = 0; attempt < 2 && localDateKey(eventDate) !== targetKey; attempt += 1) {
+        const eventKey = localDateKey(eventDate);
+        eventDate = new Date(eventDate.getTime() + (eventKey < targetKey ? 86400000 : -86400000));
+      }
+      return eventDate;
+    }
+
+    function calculateSolarTimes(date, latitude, longitude) {
+      const year = date.getFullYear();
+      const dayNumber = Math.floor((Date.UTC(year, date.getMonth(), date.getDate()) - Date.UTC(year, 0, 0)) / 86400000);
+      const longitudeHour = longitude / 15;
+      const timeOfDay = dayNumber + ((6 - longitudeHour) / 24);
+      const meanAnomaly = (0.9856 * timeOfDay) - 3.289;
+      const trueLongitude = normalizeAngle(
+        meanAnomaly + (1.916 * Math.sin(meanAnomaly * Math.PI / 180))
+          + (0.020 * Math.sin(2 * meanAnomaly * Math.PI / 180)) + 282.634
+      );
+      let rightAscension = normalizeAngle(Math.atan(0.91764 * Math.tan(trueLongitude * Math.PI / 180)) * 180 / Math.PI);
+      rightAscension += (Math.floor(trueLongitude / 90) * 90) - (Math.floor(rightAscension / 90) * 90);
+      rightAscension /= 15;
+
+      const sinDeclination = 0.39782 * Math.sin(trueLongitude * Math.PI / 180);
+      const cosDeclination = Math.cos(Math.asin(sinDeclination));
+      const latitudeRadians = latitude * Math.PI / 180;
+      const cosHourAngle = (
+        Math.cos(90.833 * Math.PI / 180) - (sinDeclination * Math.sin(latitudeRadians))
+      ) / (cosDeclination * Math.cos(latitudeRadians));
+
+      if (cosHourAngle > 1) return { kind: 'night', sunrise: null, sunset: null };
+      if (cosHourAngle < -1) return { kind: 'day', sunrise: null, sunset: null };
+
+      function eventDate(isSunrise) {
+        const hourAngle = isSunrise
+          ? 360 - (Math.acos(cosHourAngle) * 180 / Math.PI)
+          : Math.acos(cosHourAngle) * 180 / Math.PI;
+        const localMeanTime = hourAngle / 15 + rightAscension - (0.06571 * timeOfDay) - 6.622;
+        return solarEventDate(date, normalizeHours(localMeanTime - longitudeHour));
+      }
+
+      return { kind: 'normal', sunrise: eventDate(true), sunset: eventDate(false) };
+    }
+
+    function renderSolarTimes(now = new Date()) {
+      const icon = document.getElementById('skyIcon');
+      const phase = document.getElementById('skyPhase');
+      const sunrise = document.getElementById('sunriseTime');
+      const sunset = document.getElementById('sunsetTime');
+
+      if (!solarTimes) return;
+
+      if (solarTimes.kind === 'day') {
+        icon.textContent = '☀️';
+        phase.textContent = 'نهار مستمر';
+        sunrise.textContent = 'مستمرة';
+        sunset.textContent = 'لا تغرب';
+        return;
+      }
+      if (solarTimes.kind === 'night') {
+        icon.textContent = '🌙';
+        phase.textContent = 'ليل مستمر';
+        sunrise.textContent = 'لا تشرق';
+        sunset.textContent = 'لا تغرب';
+        return;
+      }
+
+      sunrise.textContent = formatLocalTime(solarTimes.sunrise);
+      sunset.textContent = formatLocalTime(solarTimes.sunset);
+      const isDay = now >= solarTimes.sunrise && now < solarTimes.sunset;
+      icon.textContent = isDay ? '☀️' : '🌙';
+      phase.textContent = isDay ? 'نهار' : 'ليل';
+    }
+
+    function requestSolarLocation() {
+      const button = document.getElementById('solarLocationButton');
+      const status = document.getElementById('solarStatus');
+      if (!window.isSecureContext || !navigator.geolocation) {
+        status.textContent = 'يتطلب تحديد الشروق والغروب موقعاً آمناً (HTTPS) ومتصفحاً يدعم الموقع.';
+        return;
+      }
+
+      button.disabled = true;
+      status.textContent = 'جارٍ تحديد الموقع لحساب مواقيت اليوم...';
+      navigator.geolocation.getCurrentPosition(
+        (position) => {
+          solarLocation = {
+            latitude: position.coords.latitude,
+            longitude: position.coords.longitude
+          };
+          solarDayKey = '';
+          updateClockDisplay();
+          button.disabled = false;
+          button.textContent = 'تحديث مواقيت الشمس والقمر';
+          status.textContent = 'حُسبت المواعيد على جهازك. لا تُرسل إحداثيات موقعك إلى أي خدمة.';
+        },
+        (error) => {
+          button.disabled = false;
+          if (error.code === 1) {
+            status.textContent = 'لم يُسمح بالوصول إلى الموقع. فعّل إذن الموقع في المتصفح ثم أعد المحاولة.';
+          } else if (error.code === 3) {
+            status.textContent = 'انتهت مهلة تحديد الموقع. تحقق من إعدادات الموقع ثم أعد المحاولة.';
+          } else {
+            status.textContent = 'تعذر تحديد الموقع. تحقق من إعدادات جهازك ثم أعد المحاولة.';
+          }
+        },
+        { enableHighAccuracy: false, maximumAge: 300000, timeout: 15000 }
+      );
+    }
 
     function renderSim() {
       const takenCount = doses.filter(d => d.status === 'taken').length;
@@ -1159,6 +1397,8 @@
       </div>
     `).join('');
 
+    updateClockDisplay();
+    window.setInterval(updateClockDisplay, 1000);
     renderSim();
   </script>
 </body>

@@ -208,7 +208,7 @@ https://asasky11.github.io/jorah-app/#privacy
 https://asasky11.github.io/jorah-app/#terms
 
 ## البريد الإلكتروني للدعم
-support@jorah.app
+abdullahdeveloper2030@gmail.com
 
 ## المطور
 عبدالله المولد — Abdullah Almuwallad
