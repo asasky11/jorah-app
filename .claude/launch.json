@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "prototype",
+      "runtimeExecutable": "sh",
+      "runtimeArgs": ["-c", "cd prototype && exec python3 -m http.server 8787"],
+      "port": 8787
+    }
+  ]
+}
